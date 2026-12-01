@@ -130,6 +130,15 @@ model WeWinSaleSnapshot {
   @@map("wewin_sale_snapshot")
 }
 
+/// Weekly staff working schedule pushed by Apps Script (WEWIN MANAGEMENT).
+model WeWinWorkingSchedule {
+  weekStart DateTime @id @db.Date @map("week_start")
+  syncedAt  DateTime @map("synced_at")
+  people    Json
+
+  @@map("wewin_working_schedule")
+}
+
 /// WeWIN Workspace (teams / projects / tasks) — replaces Google Apps Script store.
 enum WorkspaceTaskStatus {
   todo

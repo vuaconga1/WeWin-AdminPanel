@@ -19,12 +19,13 @@ import {
   Monitor,
   Percent,
   Radio,
+  CalendarClock,
   TrendingUp,
 } from "lucide-react";
 import { FastbotsChats } from "@/components/fastbots-chats";
 import type { DashboardOverview } from "@/lib/aggregate-dashboard";
 
-type HubSection = "placement" | "chats" | "sale-pipeline";
+type HubSection = "placement" | "chats" | "sale-pipeline" | "working-schedule";
 
 const PLATFORMS = [
   {
@@ -219,14 +220,18 @@ export function HubHome() {
             ? "Chat History · Fastbots"
             : section === "sale-pipeline"
               ? "Sale Pipeline"
-              : "Dashboard tổng quan"}
+              : section === "working-schedule"
+                ? "Lịch làm việc"
+                : "Dashboard tổng quan"}
         </h1>
         <p className="mt-2 max-w-xl text-sm text-white/80">
           {section === "chats"
             ? "Hội thoại chatbot AI trên website (webhook Fastbots). Chi tiết đầy đủ vẫn trên Fastbots."
             : section === "sale-pipeline"
               ? "Tổng quan doanh thu và lead theo cơ sở NTL & XVNT. Mặc định mở Tổng quan."
-              : "Tổng hợp IELTS, Cambridge, Exam, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}
+              : section === "working-schedule"
+                ? "Lịch ca theo tuần của nhân viên, đồng bộ từ WEWIN MANAGEMENT."
+                : "Tổng hợp IELTS, Cambridge, Exam, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}
         </p>
         {section === "chats" ? (
           <MessageSquare
@@ -235,6 +240,11 @@ export function HubHome() {
           />
         ) : section === "sale-pipeline" ? (
           <TrendingUp
+            className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
+            aria-hidden
+          />
+        ) : section === "working-schedule" ? (
+          <CalendarClock
             className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
             aria-hidden
           />
@@ -268,6 +278,11 @@ export function HubHome() {
               label: "Sale Pipeline",
               Icon: TrendingUp,
             },
+            {
+              id: "working-schedule" as const,
+              label: "Lịch làm việc",
+              Icon: CalendarClock,
+            },
           ] as const
         ).map((tab) => {
           const active = section === tab.id;
@@ -298,6 +313,21 @@ export function HubHome() {
           <iframe
             title="Sale Pipeline WeWIN"
             src="/admin/sale-pipeline/view"
+            referrerPolicy="no-referrer"
+            className="block w-full border-0"
+            style={{
+              height: "calc(100dvh - 220px)",
+              minHeight: 520,
+            }}
+          />
+        </section>
+      ) : null}
+
+      {section === "working-schedule" ? (
+        <section className="overflow-hidden rounded-xl border border-wewin-border bg-white shadow-sm">
+          <iframe
+            title="Lịch làm việc WeWIN"
+            src="/admin/working-schedule/view"
             referrerPolicy="no-referrer"
             className="block w-full border-0"
             style={{

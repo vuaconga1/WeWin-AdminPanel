@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lịch làm việc nhân viên · WeWIN</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f3f5f8; color: #18263e; font: 14px/1.5 "Be Vietnam Pro", "Segoe UI", sans-serif }
+    main { max-width: 1500px; margin: auto; padding: clamp(12px, 3vw, 32px) }
+    header { background: #0d1b3e; color: white; border-radius: 16px; padding: 20px 24px }
+    header small { color: #e8d48b; font-weight: 700; letter-spacing: .1em }
+    h1 { margin: 4px 0 0; font-size: clamp(23px, 3vw, 32px) }
+    section { background: #fff; border: 1px solid #e0e6ee; border-radius: 14px; margin-top: 16px; padding: 16px }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px }
+    label { display: grid; gap: 4px; font-weight: 600 }
+    input, select, button { font: inherit; min-height: 44px; max-width: 100%; padding: 8px 12px; color: #0d1b3e; border: 1px solid #ccd5e2; border-radius: 8px; background: white }
+    .week-control { display: flex; align-items: stretch; max-width: 100%; border: 1px solid #ccd5e2; border-radius: 9px; background: #fff }
+    .week-control button { border: 0; white-space: nowrap }
+    .week-control button:enabled:hover { background: #edf2fa }
+    #week { display: grid; place-items: center; text-align: center; min-width: 10.5rem; padding: 7px 10px; border-inline: 1px solid #e0e6ee; font-variant-numeric: tabular-nums; font-weight: 700 }
+    button { cursor: pointer; font-weight: 600 }
+    button:disabled { opacity: .48; cursor: default }
+    :focus-visible { outline: 3px solid #2d74da; outline-offset: 2px }
+    #reload { background: #0d1b3e; color: white }
+    #hint { min-height: 22px; color: #4d6179 }
+    .table { overflow-x: auto }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; white-space: nowrap }
+    th, td { border-bottom: 1px solid #e5e9f0; padding: 10px; vertical-align: top }
+    th { background: #edf2fa; font-weight: 700 }
+    tbody tr:nth-child(even) td { background: #f9fbfe }
+    td:first-child, th:first-child { position: sticky; left: 0; z-index: 1; min-width: 140px; max-width: 190px; white-space: normal; background: white; box-shadow: 2px 0 #e6ebf4 }
+    th:first-child { background: #edf2fa }
+    .muted { color: #4d6179; font-size: 12px }
+    .hours { text-align: right; font-variant-numeric: tabular-nums }
+    .tag { padding: 3px 7px; border-radius: 5px; background: #fff2ce; color: #683b00 }
+    .tag.submitted { background: #e3f5ed; color: #145b3b }
+    .shift { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px; padding: 4px 7px 4px 6px; border-left: 3px solid; border-radius: 5px }
+    .shift + .shift { margin-top: 5px }
+    .shift-one { color: #653800; background: #fff4d5; border-color: #c78a1c }
+    .shift-two { color: #153e70; background: #e9f2ff; border-color: #4482c8 }
+    .shift b { font-size: 12px }
+    .shift-hours { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right }
+    @media(max-width: 600px) { main { padding: 10px } section { padding: 10px } th,td { padding: 8px } input { width: 100% } }
+    @media(max-width: 450px) { #week { min-width: 0; padding-inline: 6px } .week-control button { padding-inline: 6px } }
+  </style>
+</head>
+<body>
+<main>
+  <header><small>WEWIN EDUCATION</small><h1>Lịch làm việc nhân viên</h1></header>
+  <section>
+    <div class="toolbar">
+      <div class="week-control" role="group" aria-label="Chuyển tuần">
+        <button id="older" type="button">‹ Tuần trước</button>
+        <output id="week" aria-label="Tuần đang xem">—</output>
+        <button id="newer" type="button">Tuần sau ›</button>
+      </div>
+      <button id="current" type="button">Tuần này</button>
+      <label>Tìm nhân viên<input id="search" type="search" autocomplete="off" placeholder="Tên, ID hoặc team"></label>
+      <button id="reload" type="button">Làm mới</button>
+    </div>
+    <p id="hint" role="status"></p>
+    <div class="table" id="result" tabindex="0" aria-label="Bảng lịch đã nộp"></div>
+  </section>
+</main>
+<script>
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const labels = {submitted:'Đã nộp', not_submitted:'Chưa nộp', missing_link:'Thiếu link report',
+    missing_history:'Thiếu tab lịch sử', unreadable:'Không đọc được report',
+    report_mismatch:'Cần đối chiếu ID report', invalid_history:'Bản lịch không đủ dữ liệu'};
+  const weekday = ['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy','Chủ nhật'];
+  const number = new Intl.NumberFormat('vi-VN', {maximumFractionDigits:2});
+  const dayLabel = new Intl.DateTimeFormat('vi-VN', {day:'2-digit', month:'2-digit', timeZone:'UTC'});
+  const dateLabel = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short', timeZone:'UTC'});
+  const timeLabel = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short', timeStyle:'short', timeZone:'Asia/Bangkok'});
+  const normalize = v => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g,'d');
+  const escapeHTML = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const dayOf = (week, offset) => new Date(Date.parse(week + 'T00:00:00Z') + offset * 86400000);
+  let weeks = [], selectedWeek = '', data = null, request = 0;
+
+  async function api(week) {
+    const url = new URL('/api/admin/working-schedule', location.origin);
+    if (week) url.searchParams.set('week', week);
+    const res = await fetch(url, {credentials:'same-origin', cache:'no-store', headers:{Accept:'application/json'}});
+    if (res.status === 401 || res.status === 403) throw Error('Hãy đăng nhập bằng tài khoản admin.');
+    if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) throw Error('Chưa tải được lịch. Bấm Làm mới để thử lại.');
+    return res.json();
+  }
+
+  function currentWeek() {
+    const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Bangkok'}).format(new Date());
+    return weeks.find(key => key <= today) || weeks[0] || '';
+  }
+
+  function updateButtons() {
+    const i = weeks.indexOf(selectedWeek);
+    $('older').disabled = i < 0 || i === weeks.length - 1;
+    $('newer').disabled = i <= 0;
+    $('current').disabled = !selectedWeek || selectedWeek === currentWeek();
+    $('week').textContent = selectedWeek
+      ? dateLabel.format(dayOf(selectedWeek,0)) + ' – ' + dateLabel.format(dayOf(selectedWeek,6))
+      : '—';
+  }
+
+  function draw() {
+    const out = $('result');
+    if (!data) { out.replaceChildren(); return; }
+    const term = normalize($('search').value).trim();
+    const people = data.people.filter(p => normalize(p.name + ' ' + p.id + ' ' + p.team).includes(term));
+    const submitted = data.people.filter(p => p.status === 'submitted').length;
+    $('hint').textContent = submitted + '/' + data.people.length + ' đã nộp · Đồng bộ lúc ' + timeLabel.format(new Date(data.syncedAt)) +
+      (term ? ' · ' + people.length + ' kết quả' : '');
+    if (!people.length) { out.textContent = 'Không tìm thấy nhân viên phù hợp.'; return; }
+    const headers = weekday.map((name, i) => '<th scope="col">' + name +
+      '<br><span class="muted">' + dayLabel.format(dayOf(data.week, i)) + '</span></th>').join('');
+    const body = people.map(p => {
+      const days = p.days ? p.days.map(d => {
+        const shifts = d.shifts.map(s => '<span class="shift ' + (s.ca === 1 ? 'shift-one' : 'shift-two') +
+          '"><b>Ca ' + s.ca + '</b><span class="shift-hours">' +
+          escapeHTML(s.from || '—') + '–' + escapeHTML(s.to || '—') + '</span></span>').join('');
+        return '<td>' + (shifts || (d.hours === 0 ? '<span class="muted">Nghỉ</span>' : '<span class="muted">Thiếu giờ vào/ra</span>')) + '</td>';
+      }).join('') : '<td>—</td>'.repeat(7);
+      return '<tr><td><strong>' + escapeHTML(p.name || p.id) + '</strong><br><span class="muted">' +
+        escapeHTML(p.id + (p.team ? ' · ' + p.team : '')) + '</span></td>' + days + '<td class="hours">' +
+        (p.totalHours === null ? '—' : number.format(p.totalHours) + ' giờ') +
+        '</td><td><span class="tag ' + (p.status === 'submitted' ? 'submitted' : '') + '">' +
+        escapeHTML(labels[p.status] || 'Cần kiểm tra') + '</span></td></tr>';
+    }).join('');
+    out.innerHTML = '<table aria-label="Lịch làm việc theo tuần"><thead><tr><th scope="col">Nhân viên</th>' +
+      headers + '<th scope="col">Tổng giờ</th><th scope="col">Trạng thái</th></tr></thead><tbody>' + body + '</tbody></table>';
+  }
+
+  async function load(refreshIndex = false) {
+    const token = ++request;
+    data = null;
+    draw();
+    $('hint').textContent = 'Đang tải lịch…';
+    try {
+      if (refreshIndex) {
+        const index = await api();
+        if (token !== request) return;
+        weeks = index.weeks;
+        if (!weeks.includes(selectedWeek)) selectedWeek = currentWeek();
+      }
+      updateButtons();
+      if (!selectedWeek) {
+        $('hint').textContent = 'Chưa có tuần nào được đồng bộ.';
+        return;
+      }
+      const result = await api(selectedWeek);
+      if (token !== request) return;
+      data = result;
+      draw();
+    } catch (error) {
+      if (token === request) $('hint').textContent = error.message;
+    }
+  }
+
+  function moveWeek(offset) {
+    const next = weeks[weeks.indexOf(selectedWeek) + offset];
+    if (!next) return;
+    selectedWeek = next;
+    load();
+  }
+
+  $('older').addEventListener('click', () => moveWeek(1));
+  $('newer').addEventListener('click', () => moveWeek(-1));
+  $('current').addEventListener('click', () => { selectedWeek = currentWeek(); load(); });
+  $('search').addEventListener('input', draw);
+  $('reload').addEventListener('click', () => load(true));
+  updateButtons();
+  load(true);
+</script>
+</body>
+</html>
