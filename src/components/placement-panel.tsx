@@ -159,7 +159,7 @@ export function PlacementPanel({
           {(() => {
             const label =
               source === "cambridge"
-                ? "Cambridge"
+                ? "Placement Test"
                 : source === "ielts"
                   ? "IELTS"
                   : "Placement";

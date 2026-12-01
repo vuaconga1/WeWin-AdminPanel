@@ -9,11 +9,13 @@ import {
 } from "@/lib/workspace/constants";
 import { prisma } from "@/lib/db";
 import { isAdminRole, type SessionUser } from "@/lib/session";
+import { ensureActiveHrStaff } from "@/lib/workspace/ensure-hr-staff";
 import type {
   saveProjectSchema,
   saveStaffSchema,
   saveTaskSchema,
   saveTeamSchema,
+  updateMyHrProfileSchema,
 } from "@/lib/workspace/schemas";
 import type { z } from "zod";
 
@@ -338,6 +340,15 @@ function buildBoard(
 export async function getWorkspaceBoard(
   user: SessionUser,
 ): Promise<WorkspaceBoard> {
+  // STAFF panel accounts always belong in the HR directory; position/team come later.
+  if (user.role === "STAFF" && user.email) {
+    await ensureActiveHrStaff({
+      email: user.email,
+      username: user.username,
+      fullName: user.fullName,
+    });
+  }
+
   const snap = await loadSnapshot();
   return buildBoard(user, snap);
 }
@@ -741,4 +752,196 @@ export async function saveHrStaff(
     });
   }
   return getWorkspaceBoard(user);
+}
+
+export type MyAssignedTask = {
+  id: string;
+  name: string;
+  status: "todo" | "doing" | "blocked" | "done";
+  priority: "normal" | "high" | "urgent";
+  due: string;
+  updated: string;
+  teamName: string;
+  projectName: string;
+  overdue: boolean;
+};
+
+export type MyTasksPayload = {
+  today: string;
+  openCount: number;
+  overdueCount: number;
+  items: MyAssignedTask[];
+};
+
+/** Lean list of open tasks assigned to the current user (notifications / my-tasks). */
+export async function listMyOpenAssignedTasks(
+  user: SessionUser,
+): Promise<MyTasksPayload> {
+  const email = normalizeEmail(user.email || "");
+  if (!email) {
+    throw new WorkspaceError(
+      "EMAIL_REQUIRED",
+      "Tài khoản cần có email để xem công việc được giao.",
+    );
+  }
+
+  const today = vnToday();
+  const rows = await prisma.workspaceTask.findMany({
+    where: {
+      status: { not: "done" },
+      assignees: { some: { email } },
+    },
+    orderBy: [{ dueDate: "asc" }, { name: "asc" }],
+    take: 50,
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      priority: true,
+      dueDate: true,
+      versionToken: true,
+      team: { select: { name: true } },
+      project: { select: { name: true } },
+    },
+  });
+
+  const items: MyAssignedTask[] = rows.map((row) => {
+    const due = isoDateOnly(row.dueDate);
+    return {
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      priority: row.priority,
+      due,
+      updated: row.versionToken,
+      teamName: row.team.name,
+      projectName: row.project?.name || "",
+      overdue: due < today,
+    };
+  });
+
+  return {
+    today,
+    openCount: items.length,
+    overdueCount: items.filter((t) => t.overdue).length,
+    items,
+  };
+}
+
+/** Staff/self can update own HR directory row (name, position, hrTeam). */
+export async function updateMyHrProfile(
+  user: SessionUser,
+  input: z.infer<typeof updateMyHrProfileSchema>,
+): Promise<WorkspaceBoard> {
+  const email = normalizeEmail(user.email || "");
+  if (!email) {
+    throw new WorkspaceError(
+      "EMAIL_REQUIRED",
+      "Tài khoản cần có email để cập nhật hồ sơ.",
+    );
+  }
+
+  await ensureActiveHrStaff({
+    email,
+    username: user.username,
+    fullName: input.fullName,
+  });
+
+  await prisma.$transaction([
+    prisma.hrStaff.update({
+      where: { email },
+      data: {
+        fullName: input.fullName,
+        position: input.position || "",
+        hrTeam: input.hrTeam || "",
+        active: true,
+        syncedAt: new Date(),
+      },
+    }),
+    prisma.adminUser.updateMany({
+      where: { email },
+      data: { fullName: input.fullName },
+    }),
+  ]);
+
+  return getWorkspaceBoard(user);
+}
+
+/**
+ * Mark an assigned task done without hydrating the full workspace board
+ * (used by header notifications).
+ */
+export async function completeMyAssignedTask(
+  user: SessionUser,
+  taskId: string,
+  updated: string,
+): Promise<MyTasksPayload> {
+  const email = normalizeEmail(user.email || "");
+  if (!email) {
+    throw new WorkspaceError(
+      "EMAIL_REQUIRED",
+      "Tài khoản cần có email.",
+    );
+  }
+
+  const task = await prisma.workspaceTask.findUnique({
+    where: { id: taskId },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      versionToken: true,
+      teamId: true,
+      projectId: true,
+      dueDate: true,
+      team: { select: { leaderEmail: true, name: true } },
+      project: { select: { name: true } },
+      assignees: { select: { email: true } },
+    },
+  });
+  if (!task) {
+    throw new WorkspaceError("NOT_FOUND", "Không tìm thấy công việc.");
+  }
+
+  const isAssignee = task.assignees.some(
+    (a) => normalizeEmail(a.email) === email,
+  );
+  const settings = await ensureSetting();
+  const admin = isWorkspaceAdmin(user, settings);
+  const isLeader =
+    normalizeEmail(task.team.leaderEmail) === email || admin;
+  if (!isAssignee && !isLeader) {
+    throw new WorkspaceError(
+      "FORBIDDEN",
+      "Bạn không có quyền hoàn thành công việc này.",
+    );
+  }
+
+  await assertFresh(task.versionToken, updated, true);
+
+  if (task.status !== "done") {
+    const version = createId();
+    await prisma.$transaction(async (tx) => {
+      await tx.workspaceTask.update({
+        where: { id: task.id },
+        data: { status: "done", versionToken: version },
+      });
+      await tx.workspaceTaskCompletion.create({
+        data: {
+          taskId: task.id,
+          completedAt: new Date(),
+          leaderEmail: normalizeEmail(task.team.leaderEmail),
+          teamId: task.teamId,
+          teamName: task.team.name,
+          projectName: task.project?.name || "",
+          taskName: task.name,
+          assignees: task.assignees.map((a) => normalizeEmail(a.email)),
+          dueDate: task.dueDate,
+          actorEmail: email,
+        },
+      });
+    });
+  }
+
+  return listMyOpenAssignedTasks(user);
 }

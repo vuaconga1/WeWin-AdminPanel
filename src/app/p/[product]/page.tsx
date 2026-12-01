@@ -44,7 +44,7 @@ export default async function ProductAdminPage({ params }: Props) {
   let history: React.ReactNode;
   if (product.id === "exam") {
     history = (
-      <ExamPanel title="Lịch sử luyện thi · Exam" lead={product.descriptionVi} />
+      <ExamPanel title="Lịch sử luyện thi · Cambridge" lead={product.descriptionVi} />
     );
   } else if (product.id === "toeic") {
     history = (

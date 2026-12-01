@@ -1,0 +1,77 @@
+import { z } from "zod";
+import {
+  emailSchema,
+  firstZodCode,
+  strongPasswordSchema,
+  usernameSchema,
+} from "@/lib/auth-credentials";
+
+export const adminRoleSchema = z.enum(["ADMIN", "STAFF"]);
+
+export const listAdminUsersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(30),
+  role: z.enum(["ADMIN", "STAFF", "ALL"]).default("ALL"),
+  q: z.string().trim().max(128).optional(),
+});
+
+export const createAdminUserSchema = z.object({
+  email: emailSchema,
+  username: usernameSchema,
+  fullName: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  role: adminRoleSchema.default("STAFF"),
+  password: strongPasswordSchema,
+});
+
+export const updateAdminUserSchema = z
+  .object({
+    email: emailSchema.optional(),
+    username: usernameSchema.optional(),
+    fullName: z
+      .string()
+      .trim()
+      .max(120)
+      .nullable()
+      .optional()
+      .transform((v) => {
+        if (v === undefined) return undefined;
+        if (v === null) return null;
+        return v.length > 0 ? v : null;
+      }),
+    role: adminRoleSchema.optional(),
+    password: strongPasswordSchema.optional(),
+  })
+  .refine(
+    (body) =>
+      body.email !== undefined ||
+      body.username !== undefined ||
+      body.fullName !== undefined ||
+      body.role !== undefined ||
+      body.password !== undefined,
+    { message: "EMPTY_UPDATE" },
+  );
+
+export type CreateAdminUserInput = z.infer<typeof createAdminUserSchema>;
+export type UpdateAdminUserInput = z.infer<typeof updateAdminUserSchema>;
+export type ListAdminUsersQuery = z.infer<typeof listAdminUsersQuerySchema>;
+
+export { firstZodCode };
+
+const CODE_MESSAGE: Record<string, string> = {
+  INVALID_EMAIL: "Email không hợp lệ.",
+  EMAIL_TYPO_GMAIL: "Email có vẻ gõ sai (gợi ý: gmail.com).",
+  INVALID_USERNAME:
+    "Username 2–64 ký tự, chỉ chữ/số và . _ -",
+  WEAK_PASSWORD: "Mật khẩu 8–128 ký tự, gồm ít nhất một chữ và một số.",
+  EMPTY_UPDATE: "Không có thay đổi để lưu.",
+  INVALID_INPUT: "Dữ liệu không hợp lệ.",
+};
+
+export function messageForCode(code: string): string {
+  return CODE_MESSAGE[code] || "Dữ liệu không hợp lệ.";
+}

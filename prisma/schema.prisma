@@ -36,6 +36,8 @@ model AdminUser {
 
   @@index([email])
   @@index([username])
+  @@index([role, createdAt])
+  @@index([createdAt])
 }
 
 /// Login / logout audit for AdminPanel accounts.

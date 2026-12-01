@@ -12,13 +12,21 @@ import {
   LogOut,
   Menu,
   Shield,
+  Users,
   X,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/session";
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
+import { PanelTaskNotifications } from "@/components/panel-task-notifications";
+import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 
-type ActiveNav = "home" | "workspace" | "admin" | ProductId;
+type ActiveNav =
+  | "home"
+  | "workspace"
+  | "admin"
+  | "admin-accounts"
+  | ProductId;
 
 type Props = {
   user: SessionUser;
@@ -55,6 +63,8 @@ export function AdminShell({
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  useInactivityLogout(true);
 
   useEffect(() => {
     try {
@@ -147,15 +157,26 @@ export function AdminShell({
           </Link>
 
           {isAdmin ? (
-            <Link
-              href="/admin"
-              onClick={() => setOpen(false)}
-              className={navItemClass(active === "admin", compact)}
-              title={t(m, "navAdmin")}
-            >
-              <Shield className="h-4 w-4 shrink-0" aria-hidden />
-              {!compact ? <span>{t(m, "navAdmin")}</span> : null}
-            </Link>
+            <>
+              <Link
+                href="/admin/accounts"
+                onClick={() => setOpen(false)}
+                className={navItemClass(active === "admin-accounts", compact)}
+                title={t(m, "navAdminAccounts")}
+              >
+                <Users className="h-4 w-4 shrink-0" aria-hidden />
+                {!compact ? <span>{t(m, "navAdminAccounts")}</span> : null}
+              </Link>
+              <Link
+                href="/admin"
+                onClick={() => setOpen(false)}
+                className={navItemClass(active === "admin", compact)}
+                title={t(m, "navAdminLogs")}
+              >
+                <Shield className="h-4 w-4 shrink-0" aria-hidden />
+                {!compact ? <span>{t(m, "navAdminLogs")}</span> : null}
+              </Link>
+            </>
           ) : null}
 
           <p
@@ -209,6 +230,8 @@ export function AdminShell({
               {t(m, "brand")}
             </p>
           </div>
+
+          <PanelTaskNotifications />
 
           <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 sm:inline-flex">
             <Globe className="h-3.5 w-3.5 text-wewin-gold" aria-hidden />

@@ -18,7 +18,6 @@ import {
   MessageSquare,
   Monitor,
   Percent,
-  Radio,
   CalendarClock,
   TrendingUp,
 } from "lucide-react";
@@ -35,8 +34,8 @@ const PLATFORMS = [
     Icon: Headphones,
   },
   {
-    title: "Cambridge Placement",
-    desc: "Placement Cambridge / Junior",
+    title: "Placement Test",
+    desc: "Placement Test / Junior",
     href: "https://cambridge-placement-test.vercel.app/",
     Icon: GraduationCap,
   },
@@ -65,8 +64,8 @@ const MATERIAL_URL =
 
 const PRODUCT_SHORTCUTS = [
   { id: "ielts", label: "IELTS", href: "/p/ielts" },
-  { id: "cambridge", label: "Cambridge", href: "/p/cambridge" },
-  { id: "exam", label: "Exam", href: "/p/exam" },
+  { id: "cambridge", label: "Placement Test", href: "/p/cambridge" },
+  { id: "exam", label: "Cambridge", href: "/p/exam" },
   { id: "toeic", label: "TOEIC", href: "/p/toeic" },
   { id: "vstep", label: "VSTEP", href: "/p/vstep" },
   { id: "dailytalk", label: "DailyTalk", href: "/p/dailytalk" },
@@ -198,13 +197,13 @@ export function HubHome() {
   const ntl = data?.stats.byBranch.NTL ?? 0;
   const xvnt = data?.stats.byBranch.XVNT ?? 0;
   const todayCount = data?.stats.todayCount ?? 0;
-  const attemptProducts =
-    data?.byProduct.filter((p) => p.kind === "attempts") ?? [];
+  const productRows = data?.byProduct ?? [];
   const productScale = Math.max(
     1,
-    ...(data?.byProduct.map((p) => p.count) ?? [1]),
+    ...productRows.map((p) => p.count),
+    1,
   );
-  const chartMax = Math.max(1, ...attemptProducts.map((p) => p.count));
+  const chartMax = Math.max(1, ...productRows.map((p) => p.count));
   const weekMax = Math.max(1, ...(data?.last7Days.map((d) => d.count) ?? [1]));
   const failedSources =
     data?.byProduct.filter((p) => !p.ok).map((p) => p.label) ?? [];
@@ -231,7 +230,7 @@ export function HubHome() {
               ? "Tổng quan doanh thu và lead theo cơ sở NTL & XVNT. Mặc định mở Tổng quan."
               : section === "working-schedule"
                 ? "Lịch ca theo tuần của nhân viên, đồng bộ từ WEWIN MANAGEMENT."
-                : "Tổng hợp IELTS, Cambridge, Exam, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}
+                : "Tổng hợp IELTS, Placement Test, Cambridge, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}
         </p>
         {section === "chats" ? (
           <MessageSquare
@@ -340,7 +339,7 @@ export function HubHome() {
 
       {section === "placement" ? (
         <>
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
               {
                 label: "Tổng lượt thi",
@@ -351,18 +350,6 @@ export function HubHome() {
                 label: "Hôm nay",
                 value: todayCount,
                 Icon: Activity,
-              },
-              {
-                label: "Lượt có cơ sở NTL",
-                value: ntl,
-                Icon: Building2,
-              },
-              {
-                label: "Nguồn đang OK",
-                value: data
-                  ? `${data.stats.sourcesOk}/${data.stats.sourcesTotal}`
-                  : "—",
-                Icon: Radio,
               },
             ].map((m) => (
               <div
@@ -420,17 +407,20 @@ export function HubHome() {
 
                 <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-2 sm:p-5">
                   <div className="rounded-xl border border-wewin-border/80 bg-zinc-50/60 p-4 lg:col-span-2">
-                    <div className="mb-3 flex items-center gap-2 text-wewin-navy">
+                    <div className="mb-1 flex items-center gap-2 text-wewin-navy">
                       <BarChart3 className="h-4 w-4" aria-hidden />
                       <h3 className="text-sm font-bold">Theo sản phẩm</h3>
                     </div>
+                    <p className="mb-3 text-[11px] text-zinc-500">
+                      Số học viên khác nhau (theo tên/email · mẫu gần nhất)
+                    </p>
                     {loading && !data ? (
                       <p className="py-6 text-center text-sm text-zinc-500">
                         Đang tải…
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {(data?.byProduct ?? []).map((p) => (
+                        {productRows.map((p) => (
                           <DistBar
                             key={p.id}
                             label={p.label}
@@ -438,11 +428,11 @@ export function HubHome() {
                             total={productScale}
                             tone={PRODUCT_TONE[p.id] || "bg-wewin-navy"}
                             hint={
-                              p.kind === "learners"
-                                ? "HV/lead"
-                                : p.ok
-                                  ? undefined
-                                  : "lỗi"
+                              !p.ok
+                                ? "lỗi"
+                                : p.id === "dailytalk"
+                                  ? "HV/lead"
+                                  : "user"
                             }
                           />
                         ))}
@@ -450,7 +440,7 @@ export function HubHome() {
                     )}
                     {!loading && data ? (
                       <div className="mt-4 flex h-28 items-end gap-1.5 sm:gap-2">
-                        {attemptProducts.map((p) => {
+                        {productRows.map((p) => {
                           const height = Math.max(
                             8,
                             Math.round((p.count / chartMax) * 100),
@@ -467,7 +457,7 @@ export function HubHome() {
                                 <div
                                   className={`w-full max-w-[36px] rounded-t-md ${PRODUCT_TONE[p.id] || "bg-wewin-navy"}`}
                                   style={{ height: `${height}%` }}
-                                  title={`${p.label}: ${p.count}`}
+                                  title={`${p.label}: ${p.count} user`}
                                 />
                               </div>
                               <span className="truncate text-[10px] font-medium text-zinc-500">

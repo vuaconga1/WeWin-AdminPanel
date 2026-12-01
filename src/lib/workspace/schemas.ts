@@ -66,6 +66,13 @@ export const saveStaffSchema = z.object({
   active: z.boolean().default(true),
 });
 
+/** Self-service profile on Team & nhân sự (cannot change email). */
+export const updateMyHrProfileSchema = z.object({
+  fullName: z.string().trim().min(1).max(160),
+  position: z.string().trim().max(160).default(""),
+  hrTeam: z.string().trim().max(100).default(""),
+});
+
 export const saveRecordBodySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("teams"), record: saveTeamSchema }),
   z.object({ kind: z.literal("projects"), record: saveProjectSchema }),

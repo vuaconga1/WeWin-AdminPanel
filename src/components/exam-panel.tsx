@@ -40,7 +40,7 @@ function initials(name: string): string {
 }
 
 export function ExamPanel({
-  title = "Lịch sử luyện thi · Exam",
+  title = "Lịch sử luyện thi · Cambridge",
   lead = "Bài làm từ exam.wewin.edu.vn",
 }: Props) {
   const [q, setQ] = useState("");
@@ -96,7 +96,7 @@ export function ExamPanel({
     <div className="space-y-5">
       <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-wewin-navy via-[#142852] to-wewin-navy-hover px-5 py-6 text-white sm:px-7 sm:py-8">
         <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-wewin-gold-soft">
-          WeWIN · Exam
+          WeWIN · Cambridge
         </p>
         <h1 className="mt-2 max-w-2xl text-2xl font-bold tracking-tight sm:text-3xl">
           {title}
@@ -138,10 +138,10 @@ export function ExamPanel({
           {error === "HUB_KEY_NOT_CONFIGURED"
             ? "Chưa cấu hình WEWIN_HUB_API_KEY."
             : error === "UNAUTHORIZED" || error === "HTTP_401"
-              ? "Exam từ chối key (kiểm tra WEWIN_HUB_API_KEY giống nhau trên exam + Admin Panel)."
+              ? "Cambridge từ chối key (kiểm tra WEWIN_HUB_API_KEY giống nhau trên exam + Admin Panel)."
               : error === "TIMEOUT"
-                ? "Hết thời gian chờ khi gọi Exam hub."
-                : `Không lấy được dữ liệu Exam (${error}).`}
+                ? "Hết thời gian chờ khi gọi Cambridge hub."
+                : `Không lấy được dữ liệu Cambridge (${error}).`}
         </p>
       ) : null}
 

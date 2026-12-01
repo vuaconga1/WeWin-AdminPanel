@@ -28,7 +28,8 @@ export type DashboardProductStat = {
   count: number;
   ok: boolean;
   error?: string;
-  kind: "attempts" | "learners";
+  /** Unique learners/users for product chart (not attempt totals). */
+  kind: "users";
 };
 
 export type DashboardOverview = {
@@ -56,26 +57,49 @@ export type DashboardOverview = {
 
 const PRODUCT_META: Record<
   DashboardProductId,
-  { label: string; adminHref: string; kind: "attempts" | "learners" }
+  { label: string; adminHref: string; kind: "users" }
 > = {
-  ielts: { label: "IELTS", adminHref: "/p/ielts", kind: "attempts" },
+  ielts: { label: "IELTS", adminHref: "/p/ielts", kind: "users" },
   cambridge: {
-    label: "Cambridge",
+    label: "Placement Test",
     adminHref: "/p/cambridge",
-    kind: "attempts",
+    kind: "users",
   },
-  exam: { label: "Exam", adminHref: "/p/exam", kind: "attempts" },
-  toeic: { label: "TOEIC", adminHref: "/p/toeic", kind: "attempts" },
-  vstep: { label: "VSTEP", adminHref: "/p/vstep", kind: "attempts" },
+  exam: { label: "Cambridge", adminHref: "/p/exam", kind: "users" },
+  toeic: { label: "TOEIC", adminHref: "/p/toeic", kind: "users" },
+  vstep: { label: "VSTEP", adminHref: "/p/vstep", kind: "users" },
   dailytalk: {
     label: "DailyTalk",
     adminHref: "/p/dailytalk",
-    kind: "learners",
+    kind: "users",
   },
-  chinese: { label: "Chinese", adminHref: "/p/chinese", kind: "attempts" },
+  chinese: { label: "Chinese", adminHref: "/p/chinese", kind: "users" },
 };
 
-const TAKE = 40;
+/** Hub list page size for unique-user sampling (hub max ~100). */
+const TAKE = 100;
+
+function userKey(row: {
+  studentName?: string | null;
+  studentEmail?: string | null;
+}): string {
+  const email = row.studentEmail?.trim().toLowerCase() || "";
+  if (email) return `e:${email}`;
+  const name = row.studentName?.trim().toLowerCase() || "";
+  return name ? `n:${name}` : "";
+}
+
+function countUnique<T>(
+  items: T[],
+  keyOf: (item: T) => string,
+): number {
+  const set = new Set<string>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (key) set.add(key);
+  }
+  return set.size;
+}
 
 function bangkokDayKey(iso: string): string {
   const d = new Date(iso);
@@ -145,18 +169,24 @@ const chineseLeanSelect = {
 async function listLocalChineseAttempts(): Promise<{
   items: DashboardActivityItem[];
   count: number;
+  uniqueUsers: number;
   ok: boolean;
   error?: string;
 }> {
   try {
     const where = { source: "chinese" } as const;
-    const [count, rows] = await Promise.all([
+    const [count, rows, nameGroups] = await Promise.all([
       prisma.placementAttempt.count({ where }),
       prisma.placementAttempt.findMany({
         where,
         select: chineseLeanSelect,
         orderBy: { finishedAt: "desc" },
         take: TAKE,
+      }),
+      prisma.placementAttempt.groupBy({
+        by: ["studentName"],
+        where,
+        _count: true,
       }),
     ]);
     const items = rows.map((row) => {
@@ -183,11 +213,17 @@ async function listLocalChineseAttempts(): Promise<{
         adminHref: PRODUCT_META.chinese.adminHref,
       };
     });
-    return { items, count, ok: true };
+    return {
+      items,
+      count,
+      uniqueUsers: nameGroups.length,
+      ok: true,
+    };
   } catch {
     return {
       items: [],
       count: 0,
+      uniqueUsers: 0,
       ok: false,
       error: "CHINESE_LOCAL_FAILED",
     };
@@ -272,7 +308,7 @@ export async function aggregateDashboard(): Promise<DashboardOverview> {
       product: "exam",
       productLabel: PRODUCT_META.exam.label,
       studentName: row.studentName,
-      title: row.examTitle || row.examLevel || "Exam",
+      title: row.examTitle || row.examLevel || "Cambridge",
       finishedAt,
       scoreText,
       scorePercent,
@@ -370,18 +406,42 @@ export async function aggregateDashboard(): Promise<DashboardOverview> {
     (iso) => bangkokDayKey(iso) === todayKey,
   ).length;
 
-  const ieltsCount = placement.stats.bySource.ielts;
-  const cambridgeCount = placement.stats.bySource.cambridge;
-  const examCount = exam.stats.total;
-  const toeicCount = toeic.stats.total;
-  const vstepCount = vstep.stats.total;
-  const chineseCount = chinese.count;
+  const ieltsAttempts = placement.stats.bySource.ielts;
+  const cambridgeAttempts = placement.stats.bySource.cambridge;
+  const examAttempts = exam.stats.total;
+  const toeicAttempts = toeic.stats.total;
+  const vstepAttempts = vstep.stats.total;
+  const chineseAttempts = chinese.count;
+
+  const ieltsUsers = countUnique(
+    placement.items.filter((row) => row.source === "ielts"),
+    (row) => userKey({ studentName: row.studentName }),
+  );
+  const cambridgeUsers = countUnique(
+    placement.items.filter((row) => row.source === "cambridge"),
+    (row) => userKey({ studentName: row.studentName }),
+  );
+  const examUsers = countUnique(exam.items, (row) =>
+    userKey({ studentName: row.studentName }),
+  );
+  const toeicUsers = countUnique(toeic.items, (row) =>
+    userKey({
+      studentName: row.studentName,
+      studentEmail: row.studentEmail,
+    }),
+  );
+  const vstepUsers = countUnique(vstep.items, (row) =>
+    userKey({
+      studentName: row.studentName,
+      studentEmail: row.studentEmail,
+    }),
+  );
 
   const dailyTalkStats =
     dailyTalk.source.ok && dailyTalk.section === "overview" && dailyTalk.stats
       ? dailyTalk.stats
       : null;
-  const dailyTalkCount = dailyTalkStats
+  const dailyTalkUsers = dailyTalkStats
     ? dailyTalkStats.active + dailyTalkStats.leads
     : 0;
 
@@ -389,68 +449,68 @@ export async function aggregateDashboard(): Promise<DashboardOverview> {
     {
       id: "ielts",
       label: PRODUCT_META.ielts.label,
-      count: ieltsCount,
+      count: ieltsUsers,
       ok: placement.sources.ielts.ok,
       error: placement.sources.ielts.error,
-      kind: "attempts",
+      kind: "users",
     },
     {
       id: "cambridge",
       label: PRODUCT_META.cambridge.label,
-      count: cambridgeCount,
+      count: cambridgeUsers,
       ok: placement.sources.cambridge.ok,
       error: placement.sources.cambridge.error,
-      kind: "attempts",
+      kind: "users",
     },
     {
       id: "exam",
       label: PRODUCT_META.exam.label,
-      count: examCount,
+      count: examUsers,
       ok: exam.source.ok,
       error: exam.source.error,
-      kind: "attempts",
+      kind: "users",
     },
     {
       id: "toeic",
       label: PRODUCT_META.toeic.label,
-      count: toeicCount,
+      count: toeicUsers,
       ok: toeic.source.ok,
       error: toeic.source.error,
-      kind: "attempts",
+      kind: "users",
     },
     {
       id: "vstep",
       label: PRODUCT_META.vstep.label,
-      count: vstepCount,
+      count: vstepUsers,
       ok: vstep.source.ok,
       error: vstep.source.error,
-      kind: "attempts",
+      kind: "users",
     },
     {
       id: "dailytalk",
       label: PRODUCT_META.dailytalk.label,
-      count: dailyTalkCount,
+      count: dailyTalkUsers,
       ok: dailyTalk.source.ok,
       error: dailyTalk.source.ok ? undefined : dailyTalk.source.error,
-      kind: "learners",
+      kind: "users",
     },
     {
       id: "chinese",
       label: PRODUCT_META.chinese.label,
-      count: chineseCount,
+      count: chinese.uniqueUsers,
       ok: chinese.ok,
       error: chinese.error,
-      kind: "attempts",
+      kind: "users",
     },
   ];
 
   const totalAttempts =
-    ieltsCount +
-    cambridgeCount +
-    examCount +
-    toeicCount +
-    vstepCount +
-    chineseCount;
+    ieltsAttempts +
+    cambridgeAttempts +
+    examAttempts +
+    toeicAttempts +
+    vstepAttempts +
+    chineseAttempts;
 
   const sourcesOk = byProduct.filter((p) => p.ok).length;
   const scoredCount = scoreSamples.length;

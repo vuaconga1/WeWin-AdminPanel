@@ -6,7 +6,13 @@ import "./workspace.css";
 
 type Status = "todo" | "doing" | "blocked" | "done";
 type Priority = "normal" | "high" | "urgent";
-type PageKey = "dashboard" | "projects" | "tasks" | "timeline" | "teams";
+type PageKey =
+  | "dashboard"
+  | "projects"
+  | "tasks"
+  | "my-tasks"
+  | "timeline"
+  | "teams";
 type Kind = "teams" | "projects" | "tasks";
 
 type Person = {
@@ -69,6 +75,7 @@ const PAGES: Record<PageKey, string> = {
   dashboard: "Tổng quan",
   projects: "Dự án",
   tasks: "Công việc",
+  "my-tasks": "Công việc của tôi",
   timeline: "Timeline",
   teams: "Team & nhân sự",
 };
@@ -144,6 +151,11 @@ export function WorkspaceApp() {
     position: "",
     hrTeam: "",
   });
+  const [profileForm, setProfileForm] = useState({
+    fullName: "",
+    position: "",
+    hrTeam: "",
+  });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -153,13 +165,24 @@ export function WorkspaceApp() {
     toastTimer.current = setTimeout(() => setToast(null), 4200);
   }, []);
 
+  const syncProfileForm = useCallback((next: Board) => {
+    const me = next.people.find((p) => p.email === next.user.email);
+    setProfileForm({
+      fullName: me?.name || next.user.name || "",
+      position: me?.position || "",
+      hrTeam: me?.team || "",
+    });
+  }, []);
+
   const load = useCallback(async () => {
     setBusy(true);
     setLoadError(null);
     try {
       const res = await fetch("/api/workspace/board", { cache: "no-store" });
       if (!res.ok) throw new Error(await readError(res));
-      setBoard((await res.json()) as Board);
+      const next = (await res.json()) as Board;
+      setBoard(next);
+      syncProfileForm(next);
     } catch (err) {
       const message = err instanceof Error ? err.message : "LOAD_FAILED";
       if (!board) setLoadError(message);
@@ -167,7 +190,7 @@ export function WorkspaceApp() {
     } finally {
       setBusy(false);
     }
-  }, [board, showToast]);
+  }, [board, showToast, syncProfileForm]);
 
   useEffect(() => {
     void load();
@@ -243,6 +266,19 @@ export function WorkspaceApp() {
       .flatMap((task) => [task, ...(groups.get(task.id) || [])]);
   }, [board, filters, peopleNames, projectName]);
 
+  const myTasks = useMemo(() => {
+    if (!board) return [];
+    const email = board.user.email;
+    return board.tasks
+      .filter((task) => task.assignees.includes(email))
+      .sort((a, b) => {
+        const aDone = a.status === "done" ? 1 : 0;
+        const bDone = b.status === "done" ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return a.due.localeCompare(b.due);
+      });
+  }, [board]);
+
   async function saveRecord(kind: Kind, record: Record<string, unknown>) {
     setBusy(true);
     try {
@@ -252,7 +288,9 @@ export function WorkspaceApp() {
         body: JSON.stringify({ kind, record }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      setBoard((await res.json()) as Board);
+      const next = (await res.json()) as Board;
+      setBoard(next);
+      syncProfileForm(next);
       setEditor(null);
       showToast(`Đã lưu ${kind === "teams" ? "team" : kind === "projects" ? "dự án" : "công việc"}.`);
     } catch (err) {
@@ -271,8 +309,12 @@ export function WorkspaceApp() {
         body: JSON.stringify({ status, updated: task.updated }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      setBoard((await res.json()) as Board);
-      showToast("Đã cập nhật trạng thái.");
+      const next = (await res.json()) as Board;
+      setBoard(next);
+      syncProfileForm(next);
+      showToast(
+        status === "done" ? "Đã xác nhận hoàn thành công việc." : "Đã cập nhật trạng thái.",
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Cập nhật thất bại", true);
     } finally {
@@ -291,9 +333,33 @@ export function WorkspaceApp() {
         body: JSON.stringify({ ...staffForm, active: true }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      setBoard((await res.json()) as Board);
+      const next = (await res.json()) as Board;
+      setBoard(next);
+      syncProfileForm(next);
       setStaffForm({ fullName: "", email: "", position: "", hrTeam: "" });
       showToast("Đã lưu nhân sự.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Lưu thất bại", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveMyProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!board || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/workspace/staff/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(profileForm),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const next = (await res.json()) as Board;
+      setBoard(next);
+      syncProfileForm(next);
+      showToast("Đã cập nhật thông tin cá nhân.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Lưu thất bại", true);
     } finally {
@@ -422,6 +488,19 @@ export function WorkspaceApp() {
                 onStatus={updateStatus}
               />
             ) : null}
+            {page === "my-tasks" ? (
+              <MyTasksPage
+                board={board}
+                tasks={myTasks}
+                teamName={teamName}
+                projectName={projectName}
+                overdue={overdue}
+                busy={busy}
+                onDetail={setDetailTask}
+                onStatus={updateStatus}
+                onGoAll={() => setPage("tasks")}
+              />
+            ) : null}
             {page === "timeline" ? (
               <TimelinePage
                 board={board}
@@ -438,6 +517,9 @@ export function WorkspaceApp() {
                 staffForm={staffForm}
                 setStaffForm={setStaffForm}
                 onSaveStaff={saveStaff}
+                profileForm={profileForm}
+                setProfileForm={setProfileForm}
+                onSaveProfile={saveMyProfile}
                 busy={busy}
               />
             ) : null}
@@ -954,6 +1036,188 @@ function TasksPage({
   );
 }
 
+function MyTasksPage({
+  board,
+  tasks,
+  teamName,
+  projectName,
+  overdue,
+  busy,
+  onDetail,
+  onStatus,
+  onGoAll,
+}: {
+  board: Board;
+  tasks: Task[];
+  teamName: (id: string) => string;
+  projectName: (id: string) => string;
+  overdue: (t: Task) => boolean;
+  busy: boolean;
+  onDetail: (t: Task) => void;
+  onStatus: (t: Task, s: Status) => void;
+  onGoAll: () => void;
+}) {
+  const openTasks = tasks.filter((t) => t.status !== "done");
+  const doneTasks = tasks.filter((t) => t.status === "done");
+
+  return (
+    <>
+      <div className="heading">
+        <div>
+          <h1>Công việc của tôi</h1>
+          <p>
+            Việc được giao cho {board.user.name}. Sau khi xong, nhấn{" "}
+            <strong>Hoàn thành</strong> để xác nhận.
+          </p>
+        </div>
+        <button type="button" className="secondary" onClick={onGoAll}>
+          Xem tất cả công việc
+        </button>
+      </div>
+
+      <section className="panel">
+        <div className="panel-head">
+          <h2>
+            Việc chưa xong
+            <span style={{ fontWeight: 400, color: "var(--muted)", marginLeft: 8 }}>
+              ({openTasks.length})
+            </span>
+          </h2>
+        </div>
+        {!openTasks.length ? (
+          <div className="empty">Bạn không còn công việc chưa hoàn thành.</div>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Công việc</th>
+                  <th>Team</th>
+                  <th>Hạn</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {openTasks.map((task) => (
+                  <tr key={task.id}>
+                    <td>
+                      <div className={`task-name${task.parentId ? " child" : ""}`}>
+                        {task.parentId ? "↳ " : ""}
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => onDetail(task)}
+                        >
+                          {task.name}
+                        </button>
+                        <small>
+                          {projectName(task.projectId)}
+                          {task.priority !== "normal"
+                            ? ` · Ưu tiên ${PRIORITIES[task.priority].toLowerCase()}`
+                            : ""}
+                        </small>
+                      </div>
+                    </td>
+                    <td>{teamName(task.teamId)}</td>
+                    <td className={overdue(task) ? "late" : undefined}>
+                      {dateText(task.due)}
+                      {overdue(task) ? <small>Quá hạn</small> : null}
+                    </td>
+                    <td>
+                      <span className={`status ${task.status}`}>
+                        {STATUSES[task.status]}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <select
+                          value={task.status}
+                          disabled={busy}
+                          aria-label={`Đổi trạng thái ${task.name}`}
+                          onChange={(e) =>
+                            onStatus(task, e.target.value as Status)
+                          }
+                        >
+                          {(Object.keys(STATUSES) as Status[])
+                            .filter((s) => s !== "done")
+                            .map((s) => (
+                              <option key={s} value={s}>
+                                {STATUSES[s]}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => onStatus(task, "done")}
+                        >
+                          Hoàn thành
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel" style={{ marginTop: 15 }}>
+        <div className="panel-head">
+          <h2>
+            Đã hoàn thành
+            <span style={{ fontWeight: 400, color: "var(--muted)", marginLeft: 8 }}>
+              ({doneTasks.length})
+            </span>
+          </h2>
+        </div>
+        {!doneTasks.length ? (
+          <div className="empty">Chưa có công việc hoàn thành.</div>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Công việc</th>
+                  <th>Team</th>
+                  <th>Hạn</th>
+                  <th>Hoàn thành</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doneTasks.map((task) => (
+                  <tr key={task.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => onDetail(task)}
+                      >
+                        {task.name}
+                      </button>
+                      <small style={{ display: "block" }}>
+                        {projectName(task.projectId)}
+                      </small>
+                    </td>
+                    <td>{teamName(task.teamId)}</td>
+                    <td>{dateText(task.due)}</td>
+                    <td>
+                      <span className="status done">{STATUSES.done}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function TimelinePage({
   board,
   teamName,
@@ -1056,6 +1320,9 @@ function TeamsPage({
   staffForm,
   setStaffForm,
   onSaveStaff,
+  profileForm,
+  setProfileForm,
+  onSaveProfile,
   busy,
 }: {
   board: Board;
@@ -1077,6 +1344,11 @@ function TeamsPage({
     }>
   >;
   onSaveStaff: (e: React.FormEvent) => void;
+  profileForm: { fullName: string; position: string; hrTeam: string };
+  setProfileForm: React.Dispatch<
+    React.SetStateAction<{ fullName: string; position: string; hrTeam: string }>
+  >;
+  onSaveProfile: (e: React.FormEvent) => void;
   busy: boolean;
 }) {
   return (
@@ -1092,7 +1364,68 @@ function TeamsPage({
           </button>
         ) : null}
       </div>
+
       <section className="panel">
+        <div className="panel-head">
+          <h2>Thông tin cá nhân của tôi</h2>
+        </div>
+        <form
+          noValidate
+          onSubmit={onSaveProfile}
+          className="dialog-body"
+          style={{ paddingTop: 0 }}
+        >
+          <p style={{ margin: "0 0 12px", color: "var(--muted)", fontSize: 13 }}>
+            Cập nhật họ tên, vị trí và team HR. Email đăng nhập:{" "}
+            <strong>{board.user.email}</strong>
+          </p>
+          <div className="pair">
+            <label className="field">
+              Họ tên
+              <input
+                required
+                maxLength={160}
+                value={profileForm.fullName}
+                onChange={(e) =>
+                  setProfileForm((s) => ({ ...s, fullName: e.target.value }))
+                }
+              />
+            </label>
+            <label className="field">
+              Vị trí
+              <input
+                maxLength={160}
+                value={profileForm.position}
+                onChange={(e) =>
+                  setProfileForm((s) => ({ ...s, position: e.target.value }))
+                }
+              />
+            </label>
+          </div>
+          <div className="pair">
+            <label className="field">
+              Team HR
+              <input
+                maxLength={100}
+                value={profileForm.hrTeam}
+                onChange={(e) =>
+                  setProfileForm((s) => ({ ...s, hrTeam: e.target.value }))
+                }
+              />
+            </label>
+            <div className="field" aria-hidden>
+              <span style={{ visibility: "hidden" }}>.</span>
+              <div className="dialog-actions" style={{ border: 0, padding: 0, marginTop: 0 }}>
+                <button type="submit" className="primary" disabled={busy}>
+                  Lưu thông tin của tôi
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section className="panel" style={{ marginTop: 15 }}>
         <div className="panel-head">
           <h2>Danh sách team</h2>
         </div>
@@ -1157,6 +1490,7 @@ function TeamsPage({
                 <tr>
                   <th>Tên đầy đủ</th>
                   <th>Vị trí</th>
+                  <th>Team HR</th>
                   <th>Email</th>
                   <th>Trạng thái</th>
                 </tr>
@@ -1164,8 +1498,16 @@ function TeamsPage({
               <tbody>
                 {board.people.map((person) => (
                   <tr key={person.email}>
-                    <td>{person.name}</td>
+                    <td>
+                      {person.name}
+                      {person.email === board.user.email ? (
+                        <small style={{ display: "block", color: "var(--gold)" }}>
+                          Bạn
+                        </small>
+                      ) : null}
+                    </td>
                     <td>{person.position || "—"}</td>
+                    <td>{person.team || "—"}</td>
                     <td>{person.email}</td>
                     <td>{person.active ? "Đang làm việc" : "Ngừng hoạt động"}</td>
                   </tr>

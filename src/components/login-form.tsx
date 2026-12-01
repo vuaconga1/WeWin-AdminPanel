@@ -15,6 +15,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   LOGIN_FAILED: "Đăng nhập thất bại.",
 };
 
+const IDLE_LOGOUT_MESSAGE =
+  "Phiên đã hết hạn do không có hoạt động trong 10 phút. Vui lòng đăng nhập lại.";
+
 function isPanelRole(role: string | null | undefined): boolean {
   return role === "ADMIN" || role === "STAFF";
 }
@@ -34,9 +37,10 @@ export function LoginForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(() =>
-    messageForCode(search.get("error")),
-  );
+  const [error, setError] = useState<string | null>(() => {
+    if (search.get("reason") === "idle") return IDLE_LOGOUT_MESSAGE;
+    return messageForCode(search.get("error"));
+  });
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
 
@@ -89,6 +93,11 @@ export function LoginForm() {
       const role = (data as { user?: { role?: string } }).user?.role;
       const dest =
         role === "STAFF" && nextPath.startsWith("/admin") ? "/" : nextPath;
+      try {
+        sessionStorage.setItem("wewin_show_task_notify", "1");
+      } catch {
+        /* ignore */
+      }
       router.replace(dest);
       router.refresh();
     } catch {

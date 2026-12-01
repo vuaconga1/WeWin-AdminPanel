@@ -3,6 +3,8 @@
   "navHome": "Trang chủ",
   "navWorkspace": "Workspace",
   "navAdmin": "Admin",
+  "navAdminAccounts": "Tài khoản",
+  "navAdminLogs": "Nhật ký",
   "navAdminProducts": "Admin sản phẩm",
   "roleAdmin": "Admin",
   "roleStaff": "Staff",

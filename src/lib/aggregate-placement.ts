@@ -175,7 +175,8 @@ async function fetchRemoteHub(
   if (sessionToken) headers.Cookie = `${COOKIE_NAME}=${sessionToken}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  // Cold Vercel hubs often need >8s; keep under dashboard Promise.all budget.
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const res = await fetch(url.toString(), {
       method: "GET",
@@ -312,77 +313,79 @@ export async function aggregatePlacement(
 
   const items: HubPlacementItem[] = [];
 
-  if (loadIelts) {
-    const hubUrl = ieltsHubUrl();
-    const remote = await fetchRemoteHub(
-      "ielts",
-      hubUrl,
-      ieltsPublicOrigin(),
-      query,
-      { sessionToken },
-    );
-    if (remote.status.ok) {
-      sources.ielts = { ok: true };
-      items.push(...remote.items);
-    } else if (isLocalHubHost(hubUrl)) {
-      try {
-        const local = await listLocalPlacement(query, "ielts");
-        sources.ielts = {
-          ok: true,
-          error: `${remote.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
-        };
-        items.push(...local);
-      } catch {
-        sources.ielts = {
-          ok: false,
-          error: remote.status.error || "IELTS_HUB_FAILED",
-        };
-      }
-    } else {
+  // Fetch IELTS + Cambridge in parallel — sequential 8–12s timeouts stacked
+  // and caused dashboard cold loads to mark every remote source as failed.
+  const ieltsHub = loadIelts ? ieltsHubUrl() : null;
+  const cambridgeHub = loadCambridge ? cambridgeHubUrl() : null;
+
+  const [ieltsRemote, cambridgeRemote] = await Promise.all([
+    ieltsHub
+      ? fetchRemoteHub("ielts", ieltsHub, ieltsPublicOrigin(), query, {
+          sessionToken,
+        })
+      : Promise.resolve(null),
+    cambridgeHub
+      ? fetchRemoteHub(
+          "cambridge",
+          cambridgeHub,
+          cambridgePublicOrigin(cambridgeHub),
+          query,
+          { sessionToken },
+        )
+      : Promise.resolve(null),
+  ]);
+
+  if (!loadIelts) {
+    sources.ielts = { ok: true };
+  } else if (ieltsRemote?.status.ok) {
+    sources.ielts = { ok: true };
+    items.push(...ieltsRemote.items);
+  } else if (ieltsHub && isLocalHubHost(ieltsHub)) {
+    try {
+      const local = await listLocalPlacement(query, "ielts");
+      sources.ielts = {
+        ok: true,
+        error: `${ieltsRemote?.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
+      };
+      items.push(...local);
+    } catch {
       sources.ielts = {
         ok: false,
-        error: remote.status.error || "IELTS_HUB_FAILED",
+        error: ieltsRemote?.status.error || "IELTS_HUB_FAILED",
       };
     }
   } else {
-    sources.ielts = { ok: true };
+    sources.ielts = {
+      ok: false,
+      error: ieltsRemote?.status.error || "IELTS_HUB_FAILED",
+    };
   }
 
-  if (loadCambridge) {
-    const cambridgeUrl = cambridgeHubUrl();
-    const remote = await fetchRemoteHub(
-      "cambridge",
-      cambridgeUrl,
-      cambridgePublicOrigin(cambridgeUrl),
-      query,
-      { sessionToken },
-    );
-    if (remote.status.ok) {
-      sources.cambridge = { ok: true };
-      items.push(...remote.items);
-    } else if (isLocalHubHost(cambridgeUrl)) {
-      // Dev-only: never mask a remote production hub with AdminPanel seed rows.
-      try {
-        const local = await listLocalPlacement(query, "cambridge");
-        sources.cambridge = {
-          ok: true,
-          error: `${remote.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
-        };
-        items.push(...local);
-      } catch {
-        sources.cambridge = {
-          ok: false,
-          error: remote.status.error || "CAMBRIDGE_HUB_FAILED",
-        };
-      }
-    } else {
+  if (!loadCambridge) {
+    sources.cambridge = { ok: true };
+  } else if (cambridgeRemote?.status.ok) {
+    sources.cambridge = { ok: true };
+    items.push(...cambridgeRemote.items);
+  } else if (cambridgeHub && isLocalHubHost(cambridgeHub)) {
+    // Dev-only: never mask a remote production hub with AdminPanel seed rows.
+    try {
+      const local = await listLocalPlacement(query, "cambridge");
+      sources.cambridge = {
+        ok: true,
+        error: `${cambridgeRemote?.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
+      };
+      items.push(...local);
+    } catch {
       sources.cambridge = {
         ok: false,
-        error: remote.status.error || "CAMBRIDGE_HUB_FAILED",
+        error: cambridgeRemote?.status.error || "CAMBRIDGE_HUB_FAILED",
       };
     }
   } else {
-    sources.cambridge = { ok: true };
+    sources.cambridge = {
+      ok: false,
+      error: cambridgeRemote?.status.error || "CAMBRIDGE_HUB_FAILED",
+    };
   }
 
   items.sort(

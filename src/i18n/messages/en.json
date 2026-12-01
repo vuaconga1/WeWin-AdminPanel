@@ -3,6 +3,8 @@
   "navHome": "Home",
   "navWorkspace": "Workspace",
   "navAdmin": "Admin",
+  "navAdminAccounts": "Accounts",
+  "navAdminLogs": "Auth logs",
   "navAdminProducts": "Product admins",
   "roleAdmin": "Admin",
   "roleStaff": "Staff",
