@@ -16,8 +16,9 @@ import {
   getFastbotsDashboardUrl,
   getFastbotsWebhookSecret,
 } from "@/lib/fastbots/webhook-auth";
-import { isMessengerConfigured } from "@/lib/messenger/config";
-import { extractFacebookPostContext } from "@/lib/messenger/comments-map";
+
+/** Channels kept in Chat History (website / API bots only). */
+const EXCLUDED_CHANNELS = ["MESSENGER", "FACEBOOK_COMMENT"] as const;
 
 function toListItem(row: {
   id: string;
@@ -53,7 +54,23 @@ export async function listFastbotsConversations(
   query: FastbotsChatListQuery,
 ): Promise<FastbotsChatListResult> {
   const q = query.q.trim();
-  const where: Prisma.FastbotsConversationWhereInput = {};
+  const where: Prisma.FastbotsConversationWhereInput = {
+    AND: [
+      {
+        OR: [
+          { channel: null },
+          { channel: { notIn: [...EXCLUDED_CHANNELS] } },
+        ],
+      },
+      {
+        NOT: [
+          { externalId: { startsWith: "messenger:" } },
+          { externalId: { startsWith: "fbcomment:" } },
+          { externalId: { startsWith: "seed-" } },
+        ],
+      },
+    ],
+  };
 
   if (query.status && query.status !== "ALL") {
     where.status = query.status;
@@ -105,7 +122,6 @@ export async function listFastbotsConversations(
       webhookConfigured: Boolean(getFastbotsWebhookSecret()),
       dashboardUrl: getFastbotsDashboardUrl(),
       webhookPath: "/api/webhooks/fastbots",
-      messengerConfigured: isMessengerConfigured(),
     },
   };
 }
@@ -143,7 +159,6 @@ export async function getFastbotsConversationDetail(
     ...toListItem(row),
     tags: row.tags,
     messages: extractMessagesFromRawPayload(row.rawPayload, preferredChannel),
-    postContext: extractFacebookPostContext(row.rawPayload),
   };
 }
 

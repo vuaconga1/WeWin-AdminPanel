@@ -223,7 +223,7 @@ export function HubHome() {
         </h1>
         <p className="mt-2 max-w-xl text-sm text-white/80">
           {section === "chats"
-            ? "Xem hội thoại chatbot tư vấn (đồng bộ webhook). Chi tiết đầy đủ vẫn trên Fastbots."
+            ? "Hội thoại chatbot AI trên website (webhook Fastbots). Chi tiết đầy đủ vẫn trên Fastbots."
             : section === "sale-pipeline"
               ? "Tổng quan doanh thu và lead theo cơ sở NTL & XVNT. Mặc định mở Tổng quan."
               : "Tổng hợp IELTS, Cambridge, Exam, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}

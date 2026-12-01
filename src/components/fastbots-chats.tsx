@@ -41,9 +41,8 @@ function statusLabel(status: string): string {
 function channelLabel(channel: string | null | undefined): string {
   if (!channel) return "—";
   const key = channel.trim().toUpperCase();
-  if (key === "MESSENGER") return "Messenger";
-  if (key === "FACEBOOK_COMMENT") return "Comment fanpage";
   if (key === "WEB") return "Website";
+  if (key === "API") return "API";
   return channel;
 }
 
@@ -55,7 +54,7 @@ function roleLabel(role: string): string {
 }
 
 type StatusFilter = "ALL" | "OPEN" | "CLOSED" | "UNKNOWN";
-type ChannelFilter = "ALL" | "MESSENGER" | "FACEBOOK_COMMENT" | "WEB";
+type ChannelFilter = "ALL" | "WEB" | "API";
 
 type Props = {
   hideHero?: boolean;
@@ -70,8 +69,6 @@ export function FastbotsChats({ hideHero = false }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<FastbotsChatDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [syncingMessenger, setSyncingMessenger] = useState(false);
-  const [syncingComments, setSyncingComments] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,55 +135,8 @@ export function FastbotsChats({ hideHero = false }: Props) {
     }
   }, []);
 
-  const syncMessenger = useCallback(async () => {
-    setSyncingMessenger(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/hub/messenger-sync", {
-        method: "POST",
-      });
-      const body = (await res.json().catch(() => null)) as {
-        code?: string;
-      } | null;
-      if (!res.ok) {
-        setError(body?.code || "MESSENGER_SYNC_FAILED");
-        return;
-      }
-      await load();
-    } catch {
-      setError("MESSENGER_SYNC_FAILED");
-    } finally {
-      setSyncingMessenger(false);
-    }
-  }, [load]);
-
-  const syncComments = useCallback(async () => {
-    setSyncingComments(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/hub/facebook-comments-sync", {
-        method: "POST",
-      });
-      const body = (await res.json().catch(() => null)) as {
-        code?: string;
-        detail?: string;
-      } | null;
-      if (!res.ok) {
-        setError(body?.code || body?.detail || "COMMENTS_SYNC_FAILED");
-        return;
-      }
-      await load();
-    } catch {
-      setError("COMMENTS_SYNC_FAILED");
-    } finally {
-      setSyncingComments(false);
-    }
-  }, [load]);
-
   const dashboardUrl = data?.config.dashboardUrl || "https://app.fastbots.ai/";
   const webhookConfigured = data?.config.webhookConfigured ?? false;
-  const messengerConfigured = data?.config.messengerConfigured ?? false;
-  const facebookSyncBusy = syncingMessenger || syncingComments;
 
   return (
     <div className="space-y-5">
@@ -199,8 +149,7 @@ export function FastbotsChats({ hideHero = false }: Props) {
             Chat History · Fastbots
           </h1>
           <p className="mt-2 max-w-xl text-sm text-white/80">
-            Xem hội thoại chatbot tư vấn (đồng bộ webhook). Chi tiết đầy đủ vẫn
-            trên Fastbots.
+            Hội thoại chatbot AI trên website (đồng bộ webhook Fastbots).
           </p>
           <MessageSquare
             className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
@@ -216,40 +165,8 @@ export function FastbotsChats({ hideHero = false }: Props) {
               <h2 className="text-lg font-bold text-zinc-900">
                 Chat History (Fastbots)
               </h2>
-              <p className="mt-1 text-xs text-zinc-500">
-                Hội thoại đồng bộ khi Fastbots tạo/cập nhật contact. Thời gian
-                UTC+7.
-              </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={facebookSyncBusy || !messengerConfigured}
-                onClick={() => void syncMessenger()}
-                title={
-                  messengerConfigured
-                    ? undefined
-                    : "Chưa cấu hình FACEBOOK_PAGE_ID / FACEBOOK_PAGE_ACCESS_TOKEN"
-                }
-                className="inline-flex min-h-10 items-center rounded-lg border border-wewin-border bg-white px-3 py-2 text-sm font-semibold text-wewin-navy hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {syncingMessenger
-                  ? "Đang đồng bộ Messenger…"
-                  : "Đồng bộ Messenger"}
-              </button>
-              <button
-                type="button"
-                disabled={facebookSyncBusy || !messengerConfigured}
-                onClick={() => void syncComments()}
-                title={
-                  messengerConfigured
-                    ? undefined
-                    : "Chưa cấu hình FACEBOOK_PAGE_ID / FACEBOOK_PAGE_ACCESS_TOKEN"
-                }
-                className="inline-flex min-h-10 items-center rounded-lg border border-wewin-border bg-white px-3 py-2 text-sm font-semibold text-wewin-navy hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {syncingComments ? "Đang đồng bộ comment…" : "Đồng bộ Comment"}
-              </button>
               <a
                 href={dashboardUrl}
                 target="_blank"
@@ -270,25 +187,17 @@ export function FastbotsChats({ hideHero = false }: Props) {
             </p>
             <p className="mt-1 break-words text-amber-900/90">
               Thêm FASTBOTS_WEBHOOK_SECRET (≥16 ký tự) vào env, rồi trong
-              Fastbots đặt Endpoint URL: {data.config.webhookPath}
-              ?secret=&lt;secret&gt;.
+              Fastbots → Contacts → Contact Settings đặt Endpoint URL:{" "}
+              {data.config.webhookPath}?secret=&lt;secret&gt; (URL public của
+              Admin Panel).
             </p>
           </div>
-        ) : null}
-
-        <div className="border-b border-sky-100 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950 sm:px-5">
-          Widget website đồng bộ từng tin. Messenger / Comment fanpage: dùng
-          nút Đồng bộ (cần FACEBOOK_PAGE_ID + TOKEN).
-        </div>
-
-        {!messengerConfigured && data ? (
-          <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:px-5">
-            <p className="font-semibold">
-              Chưa cấu hình FACEBOOK_PAGE_ID / FACEBOOK_PAGE_ACCESS_TOKEN trên
-              server.
-            </p>
+        ) : (
+          <div className="border-b border-sky-100 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950 sm:px-5">
+            Widget website đồng bộ từng contact/tin qua webhook. Chỉ hiện kênh
+            Website / API từ chatbot AI trên web.
           </div>
-        ) : null}
+        )}
 
         {error ? (
           <div className="px-4 pt-3 sm:px-5">
@@ -322,9 +231,8 @@ export function FastbotsChats({ hideHero = false }: Props) {
             className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
           >
             <option value="ALL">Tất cả kênh</option>
-            <option value="MESSENGER">Messenger</option>
-            <option value="FACEBOOK_COMMENT">Comment fanpage</option>
             <option value="WEB">Website</option>
+            <option value="API">API</option>
           </select>
           <button
             type="button"
@@ -367,8 +275,9 @@ export function FastbotsChats({ hideHero = false }: Props) {
                       <MessageSquare className="h-5 w-5" aria-hidden />
                     </span>
                     <span className="mt-2 block">
-                      Chưa có hội thoại. Webhook Fastbots hoặc seed sẽ hiện ở
-                      đây.
+                      Chưa có hội thoại từ chatbot website. Cấu hình webhook
+                      Fastbots (contact created/updated) trỏ về Admin Panel để
+                      nhận data thật.
                     </span>
                   </td>
                 </tr>
@@ -469,9 +378,7 @@ export function FastbotsChats({ hideHero = false }: Props) {
                   </h3>
                   <p className="mt-0.5 truncate text-xs text-zinc-500">
                     {[
-                      detail?.channel
-                        ? channelLabel(detail.channel)
-                        : null,
+                      detail?.channel ? channelLabel(detail.channel) : null,
                       detail?.contactEmail,
                       detail?.contactPhone,
                     ]
@@ -489,30 +396,6 @@ export function FastbotsChats({ hideHero = false }: Props) {
                 </button>
               </header>
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-                {detail?.channel === "FACEBOOK_COMMENT" &&
-                detail.postContext &&
-                (detail.postContext.postSnippet ||
-                  detail.postContext.permalink) ? (
-                  <div className="rounded-lg border border-wewin-border bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
-                    <p className="font-semibold text-wewin-navy">Bài đăng</p>
-                    {detail.postContext.postSnippet ? (
-                      <p className="mt-1 line-clamp-3 break-words">
-                        {detail.postContext.postSnippet}
-                      </p>
-                    ) : null}
-                    {detail.postContext.permalink ? (
-                      <a
-                        href={detail.postContext.permalink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1.5 inline-flex items-center gap-1 font-semibold text-wewin-accent-blue hover:underline"
-                      >
-                        Mở trên Facebook
-                        <ExternalLink className="h-3 w-3" aria-hidden />
-                      </a>
-                    ) : null}
-                  </div>
-                ) : null}
                 {detailLoading && !detail ? (
                   <p className="text-sm text-zinc-500">Đang tải…</p>
                 ) : !detail?.messages.length ? (

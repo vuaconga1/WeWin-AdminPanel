@@ -3,7 +3,6 @@ import {
   PrismaClient,
   AdminRole,
   PlacementBranch,
-  FastbotsChatStatus,
   Prisma,
   WorkspaceTaskStatus,
   WorkspaceTaskPriority,
@@ -210,131 +209,18 @@ async function main() {
     });
   }
 
-  const chats = [
-    {
-      externalId: "seed-web-visitor-001",
-      contactName: "Website visitor",
-      contactEmail: null as string | null,
-      contactPhone: null as string | null,
-      channel: "WEB",
-      conversationType: "chat",
-      lastMessage: "Cho mình hỏi lịch học IELTS cuối tuần?",
-      status: FastbotsChatStatus.OPEN,
-      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 4),
-      closedAt: null as Date | null,
-      tags: ["seed", "web"],
-      rawPayload: {
-        messages: [
-          {
-            role: "visitor",
-            text: "Cho mình hỏi lịch học IELTS cuối tuần?",
-            createdAt: new Date(Date.now() - 1000 * 60 * 60 * 4).toISOString(),
-          },
-          {
-            role: "bot",
-            text: "Bạn muốn cơ sở NTL hay XVNT ạ?",
-            createdAt: new Date(
-              Date.now() - 1000 * 60 * 60 * 4 + 60_000,
-            ).toISOString(),
-          },
-        ],
-      } as Prisma.InputJsonValue,
+  // Fastbots Chat History: no demo rows — real data comes from website webhooks only.
+  await prisma.fastbotsConversation.deleteMany({
+    where: {
+      OR: [
+        { externalId: { startsWith: "seed-" } },
+        { externalId: { startsWith: "messenger:" } },
+        { externalId: { startsWith: "fbcomment:" } },
+        { channel: { in: ["MESSENGER", "FACEBOOK_COMMENT"] } },
+        { tags: { has: "seed" } },
+      ],
     },
-    {
-      externalId: "seed-web-test-002",
-      contactName: "Test Contact",
-      contactEmail: "test@example.com",
-      contactPhone: null,
-      channel: "WEB",
-      conversationType: "chat",
-      lastMessage: "Cảm ơn bạn!",
-      status: FastbotsChatStatus.OPEN,
-      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 28),
-      closedAt: null,
-      tags: ["seed", "web"],
-      rawPayload: {
-        messages: [
-          {
-            role: "visitor",
-            text: "Học phí khóa foundation bao nhiêu?",
-            createdAt: new Date(Date.now() - 1000 * 60 * 60 * 28).toISOString(),
-          },
-          {
-            role: "bot",
-            text: "Bạn để lại SĐT, tư vấn viên sẽ gọi lại trong ngày.",
-            createdAt: new Date(
-              Date.now() - 1000 * 60 * 60 * 28 + 90_000,
-            ).toISOString(),
-          },
-          {
-            role: "visitor",
-            text: "Cảm ơn bạn!",
-            createdAt: new Date(
-              Date.now() - 1000 * 60 * 60 * 27,
-            ).toISOString(),
-          },
-        ],
-      } as Prisma.InputJsonValue,
-    },
-    {
-      externalId: "seed-messenger-003",
-      contactName: "Messenger User",
-      contactEmail: null,
-      contactPhone: null,
-      channel: "MESSENGER",
-      conversationType: "messenger",
-      lastMessage: "Mình muốn đăng ký thi thử.",
-      status: FastbotsChatStatus.OPEN,
-      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 10),
-      closedAt: null,
-      tags: ["seed", "messenger"],
-      rawPayload: {
-        messages: [
-          {
-            role: "visitor",
-            text: "Mình muốn đăng ký thi thử.",
-            channel: "MESSENGER",
-            createdAt: new Date(Date.now() - 1000 * 60 * 60 * 10).toISOString(),
-          },
-        ],
-      } as Prisma.InputJsonValue,
-    },
-    {
-      externalId: "seed-api-004",
-      contactName: "API Contact",
-      contactEmail: "api@wewin.local",
-      contactPhone: "0900000000",
-      channel: "API",
-      conversationType: "api",
-      lastMessage: "Ping from seed",
-      status: FastbotsChatStatus.CLOSED,
-      startedAt: new Date(Date.now() - 1000 * 60 * 60 * 48),
-      closedAt: new Date(Date.now() - 1000 * 60 * 60 * 47),
-      tags: ["seed"],
-      rawPayload: {
-        messages: [
-          {
-            role: "visitor",
-            text: "Ping from seed",
-            createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
-          },
-          {
-            role: "agent",
-            text: "Đã nhận.",
-            createdAt: new Date(Date.now() - 1000 * 60 * 60 * 47).toISOString(),
-          },
-        ],
-      } as Prisma.InputJsonValue,
-    },
-  ];
-
-  for (const chat of chats) {
-    await prisma.fastbotsConversation.upsert({
-      where: { externalId: chat.externalId },
-      update: { ...chat },
-      create: { ...chat },
-    });
-  }
+  });
 
   // --- Workspace (HR / teams / projects / tasks) ---
   await prisma.workspaceSetting.upsert({
@@ -580,7 +466,7 @@ async function main() {
   }
 
   console.log(
-    `Seeded admin ${email} / ${username}, staff ${staffEmail} / ${staffUsername}, ${samples.length} placements, ${chats.length} chats, workspace HR`,
+    `Seeded admin ${email} / ${username}, staff ${staffEmail} / ${staffUsername}, ${samples.length} placements, workspace HR (Fastbots chats: webhook-only, no demo rows)`,
   );
 }
 
