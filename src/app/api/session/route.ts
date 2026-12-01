@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSessionUser, isAdminRole } from "@/lib/session";
+import { getSessionUser, isAdminRole, isPanelRole } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -21,6 +21,7 @@ export async function GET() {
         email: user.email,
       },
       isAdmin: isAdminRole(user.role),
+      isPanel: isPanelRole(user.role),
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );

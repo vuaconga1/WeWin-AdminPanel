@@ -1,9 +1,29 @@
 import { redirect } from "next/navigation";
-import { getSessionUser, isAdminRole } from "@/lib/session";
+import { getSessionUser, isAdminRole, isPanelRole } from "@/lib/session";
 
 /**
- * Guard RSC pages. Unauthenticated users go to local /login;
- * successful login issues wewin_session shared across WeWIN sites.
+ * Guard RSC pages for panel operators (ADMIN + STAFF).
+ * Unauthenticated users go to local /login.
+ */
+export async function requirePanelPage(returnPath: string) {
+  const user = await getSessionUser();
+  if (user && isPanelRole(user.role)) {
+    return user;
+  }
+
+  const path = returnPath.startsWith("/") ? returnPath : `/${returnPath}`;
+  const next = encodeURIComponent(path);
+
+  if (user && !isPanelRole(user.role)) {
+    redirect(`/login?next=${next}&error=FORBIDDEN_ROLE`);
+  }
+
+  redirect(`/login?next=${next}`);
+}
+
+/**
+ * Admin-only RSC guard (logs / account audit).
+ * STAFF is sent back to home.
  */
 export async function requireAdminPage(returnPath: string) {
   const user = await getSessionUser();
@@ -11,12 +31,11 @@ export async function requireAdminPage(returnPath: string) {
     return user;
   }
 
-  const path = returnPath.startsWith("/") ? returnPath : `/${returnPath}`;
-  const next = encodeURIComponent(path);
-
-  if (user && !isAdminRole(user.role)) {
-    redirect(`/login?next=${next}&error=ADMIN_REQUIRED`);
+  if (user && isPanelRole(user.role)) {
+    redirect("/?error=ADMIN_REQUIRED");
   }
 
+  const path = returnPath.startsWith("/") ? returnPath : `/${returnPath}`;
+  const next = encodeURIComponent(path);
   redirect(`/login?next=${next}`);
 }

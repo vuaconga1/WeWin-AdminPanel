@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { getSessionUser, isAdminRole } from "@/lib/session";
+import { getSessionUser, isPanelRole } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,9 +20,9 @@ export async function GET(request: Request) {
   if (!user) {
     return Response.redirect(new URL(`/login?next=${next}`, url.origin), 302);
   }
-  if (!isAdminRole(user.role)) {
+  if (!isPanelRole(user.role)) {
     return Response.redirect(
-      new URL(`/login?next=${next}&error=ADMIN_REQUIRED`, url.origin),
+      new URL(`/login?next=${next}&error=FORBIDDEN_ROLE`, url.origin),
       302,
     );
   }

@@ -1,0 +1,85 @@
+import { z } from "zod";
+
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email()
+  .max(128);
+
+const isoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "INVALID_DATE")
+  .refine((value) => {
+    const d = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
+  }, "INVALID_DATE");
+
+export const saveTeamSchema = z.object({
+  id: z.string().trim().max(64).optional().or(z.literal("")),
+  updated: z.string().trim().max(64).optional().or(z.literal("")),
+  name: z.string().trim().min(1).max(100),
+  leader: emailSchema,
+});
+
+export const saveProjectSchema = z
+  .object({
+    id: z.string().trim().max(64).optional().or(z.literal("")),
+    updated: z.string().trim().max(64).optional().or(z.literal("")),
+    name: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(2000).default(""),
+    teamId: z.string().trim().min(1).max(64),
+    people: z.array(emailSchema).max(100).default([]),
+    start: isoDateSchema,
+    due: isoDateSchema,
+  })
+  .refine((v) => v.start <= v.due, { message: "DUE_BEFORE_START", path: ["due"] });
+
+export const saveTaskSchema = z
+  .object({
+    id: z.string().trim().max(64).optional().or(z.literal("")),
+    updated: z.string().trim().max(64).optional().or(z.literal("")),
+    name: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(2000).default(""),
+    teamId: z.string().trim().min(1).max(64),
+    projectId: z.string().trim().max(64).optional().or(z.literal("")),
+    parentId: z.string().trim().max(64).optional().or(z.literal("")),
+    status: z.enum(["todo", "doing", "blocked", "done"]),
+    priority: z.enum(["normal", "high", "urgent"]),
+    assignees: z.array(emailSchema).min(1).max(100),
+    start: isoDateSchema,
+    due: isoDateSchema,
+  })
+  .refine((v) => v.start <= v.due, { message: "DUE_BEFORE_START", path: ["due"] });
+
+export const updateTaskStatusSchema = z.object({
+  status: z.enum(["todo", "doing", "blocked", "done"]),
+  updated: z.string().trim().min(1).max(64),
+});
+
+export const saveStaffSchema = z.object({
+  id: z.string().trim().max(64).optional().or(z.literal("")),
+  email: emailSchema,
+  fullName: z.string().trim().min(1).max(160),
+  position: z.string().trim().max(160).default(""),
+  hrTeam: z.string().trim().max(100).default(""),
+  active: z.boolean().default(true),
+});
+
+export const saveRecordBodySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("teams"), record: saveTeamSchema }),
+  z.object({ kind: z.literal("projects"), record: saveProjectSchema }),
+  z.object({ kind: z.literal("tasks"), record: saveTaskSchema }),
+]);
+
+export function firstZodMessage(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return "INVALID_INPUT";
+  if (issue.message === "DUE_BEFORE_START") {
+    return "Hạn hoàn thành phải từ ngày bắt đầu trở đi.";
+  }
+  if (issue.message === "INVALID_DATE") {
+    return "Ngày bắt đầu hoặc hạn hoàn thành không hợp lệ.";
+  }
+  return issue.message || "INVALID_INPUT";
+}

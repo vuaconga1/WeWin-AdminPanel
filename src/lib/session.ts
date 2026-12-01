@@ -61,8 +61,14 @@ export function decodeSession(token: string): SessionUser | null {
   }
 }
 
+/** Full admin — logs & account audit page. */
 export function isAdminRole(role: string | null | undefined): boolean {
   return role === "ADMIN";
+}
+
+/** Panel operators: ADMIN or STAFF. */
+export function isPanelRole(role: string | null | undefined): boolean {
+  return role === "ADMIN" || role === "STAFF";
 }
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
@@ -71,6 +77,17 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   if (!token) return null;
   return decodeSession(token);
 });
+
+export async function requirePanelSession(): Promise<SessionUser> {
+  const user = await getSessionUser();
+  if (!user) {
+    throw new SessionError("LOGIN_REQUIRED", "Cần đăng nhập");
+  }
+  if (!isPanelRole(user.role)) {
+    throw new SessionError("FORBIDDEN_ROLE", "Không có quyền truy cập");
+  }
+  return user;
+}
 
 export async function requireAdminSession(): Promise<SessionUser> {
   const user = await getSessionUser();

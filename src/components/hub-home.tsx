@@ -1,23 +1,29 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
+  ArrowRight,
+  BarChart3,
   BookOpen,
+  Building2,
   ClipboardList,
   ExternalLink,
   FolderOpen,
   Gamepad2,
   GraduationCap,
   Headphones,
+  LayoutDashboard,
   MessageSquare,
   Monitor,
+  Percent,
+  Radio,
   TrendingUp,
 } from "lucide-react";
 import { FastbotsChats } from "@/components/fastbots-chats";
-import type { AggregatedPlacement } from "@/lib/aggregate-placement";
+import type { DashboardOverview } from "@/lib/aggregate-dashboard";
 
-type BranchFilter = "" | "NTL" | "XVNT";
-type SourceTab = "ielts" | "cambridge";
 type HubSection = "placement" | "chats" | "sale-pipeline";
 
 const PLATFORMS = [
@@ -56,21 +62,25 @@ const PLATFORMS = [
 const MATERIAL_URL =
   "https://wewin.edu.vn/all-material-for-wewin-education/";
 
-function cambridgeSourceMessage(code: string | undefined): string {
-  if (code === "CAMBRIDGE_HUB_NOT_CONFIGURED") {
-    return "Chưa cấu hình CAMBRIDGE_HUB_URL / WEWIN_HUB_API_KEY.";
-  }
-  if (code === "ADMIN_REQUIRED") {
-    return "Cambridge từ chối key (kiểm tra WEWIN_HUB_API_KEY giống nhau trên cả hai site).";
-  }
-  if (code === "AbortError" || /aborted|timeout|TIMEOUT/i.test(code || "")) {
-    return "Hết thời gian chờ khi gọi Cambridge.";
-  }
-  if (code?.includes("LOCAL_FALLBACK")) {
-    return "Cambridge hub lỗi — đang dùng dữ liệu local AdminPanel.";
-  }
-  return "Không lấy được dữ liệu Cambridge (kiểm tra WEWIN_HUB_API_KEY trên cả hai site).";
-}
+const PRODUCT_SHORTCUTS = [
+  { id: "ielts", label: "IELTS", href: "/p/ielts" },
+  { id: "cambridge", label: "Cambridge", href: "/p/cambridge" },
+  { id: "exam", label: "Exam", href: "/p/exam" },
+  { id: "toeic", label: "TOEIC", href: "/p/toeic" },
+  { id: "vstep", label: "VSTEP", href: "/p/vstep" },
+  { id: "dailytalk", label: "DailyTalk", href: "/p/dailytalk" },
+  { id: "chinese", label: "Chinese", href: "/p/chinese" },
+] as const;
+
+const PRODUCT_TONE: Record<string, string> = {
+  ielts: "bg-sky-500",
+  cambridge: "bg-violet-500",
+  exam: "bg-indigo-500",
+  toeic: "bg-teal-500",
+  vstep: "bg-orange-500",
+  dailytalk: "bg-pink-500",
+  chinese: "bg-rose-500",
+};
 
 function formatVnDateTime(iso: string): { date: string; time: string } {
   const d = new Date(iso);
@@ -99,12 +109,54 @@ function initials(name: string): string {
     .join("");
 }
 
+function percentOf(part: number, total: number): number {
+  if (!total) return 0;
+  return Math.round((part / total) * 100);
+}
+
+function DistBar({
+  label,
+  value,
+  total,
+  tone,
+  hint,
+}: {
+  label: string;
+  value: number;
+  total: number;
+  tone: string;
+  hint?: string;
+}) {
+  const pct = percentOf(value, total);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="min-w-0 font-medium text-zinc-700">
+          {label}
+          {hint ? (
+            <span className="ml-1 text-[10px] font-normal text-zinc-400">
+              {hint}
+            </span>
+          ) : null}
+        </span>
+        <span className="shrink-0 tabular-nums text-zinc-500">
+          <strong className="text-zinc-900">{value}</strong>
+          <span className="ml-1 text-xs">({pct}%)</span>
+        </span>
+      </div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-zinc-100">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${tone}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function HubHome() {
   const [section, setSection] = useState<HubSection>("placement");
-  const [query, setQuery] = useState("");
-  const [branch, setBranch] = useState<BranchFilter>("");
-  const [sourceTab, setSourceTab] = useState<SourceTab>("ielts");
-  const [data, setData] = useState<AggregatedPlacement | null>(null);
+  const [data, setData] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,62 +165,48 @@ export function HubHome() {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (query.trim()) params.set("q", query.trim());
-      if (branch) params.set("branch", branch);
-      params.set("source", sourceTab);
-      params.set("take", "50");
-      const res = await fetch(`/api/placement?${params.toString()}`, {
-        cache: "no-store",
-      });
+      const res = await fetch("/api/dashboard", { cache: "no-store" });
       const body = (await res.json().catch(() => null)) as
-        | AggregatedPlacement
+        | DashboardOverview
         | { code?: string; error?: string }
         | null;
       if (!res.ok) {
         setError(
           (body as { code?: string } | null)?.code ||
             (body as { error?: string } | null)?.error ||
-            "Không tải được danh sách placement.",
+            "Không tải được dashboard.",
         );
         setData(null);
         return;
       }
-      setData(body as AggregatedPlacement);
+      setData(body as DashboardOverview);
     } catch {
-      setError("Không tải được danh sách placement.");
+      setError("Không tải được dashboard.");
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [branch, query, section, sourceTab]);
+  }, [section]);
 
   useEffect(() => {
     if (section !== "placement") return;
-    const handle = window.setTimeout(() => {
-      void load();
-    }, query ? 300 : 0);
-    return () => window.clearTimeout(handle);
-  }, [load, query, section]);
+    void load();
+  }, [load, section]);
 
-  const total = data?.stats.total ?? 0;
+  const total = data?.stats.totalAttempts ?? 0;
   const ntl = data?.stats.byBranch.NTL ?? 0;
   const xvnt = data?.stats.byBranch.XVNT ?? 0;
-
-  const ieltsSource = data?.sources.ielts;
-  const cambridgeSource = data?.sources.cambridge;
-  const showIeltsFail =
-    sourceTab === "ielts" && ieltsSource && !ieltsSource.ok;
-  const showIeltsFallback =
-    sourceTab === "ielts" &&
-    ieltsSource?.ok &&
-    Boolean(ieltsSource.error);
-  const showCambridgeFail =
-    sourceTab === "cambridge" && cambridgeSource && !cambridgeSource.ok;
-  const showCambridgeFallback =
-    sourceTab === "cambridge" &&
-    cambridgeSource?.ok &&
-    Boolean(cambridgeSource.error);
+  const todayCount = data?.stats.todayCount ?? 0;
+  const attemptProducts =
+    data?.byProduct.filter((p) => p.kind === "attempts") ?? [];
+  const productScale = Math.max(
+    1,
+    ...(data?.byProduct.map((p) => p.count) ?? [1]),
+  );
+  const chartMax = Math.max(1, ...attemptProducts.map((p) => p.count));
+  const weekMax = Math.max(1, ...(data?.last7Days.map((d) => d.count) ?? [1]));
+  const failedSources =
+    data?.byProduct.filter((p) => !p.ok).map((p) => p.label) ?? [];
 
   return (
     <div className="space-y-5">
@@ -181,14 +219,14 @@ export function HubHome() {
             ? "Chat History · Fastbots"
             : section === "sale-pipeline"
               ? "Sale Pipeline"
-              : "Kết quả Placement Test"}
+              : "Dashboard tổng quan"}
         </h1>
         <p className="mt-2 max-w-xl text-sm text-white/80">
           {section === "chats"
             ? "Xem hội thoại chatbot tư vấn (đồng bộ webhook). Chi tiết đầy đủ vẫn trên Fastbots."
             : section === "sale-pipeline"
               ? "Tổng quan doanh thu và lead theo cơ sở NTL & XVNT. Mặc định mở Tổng quan."
-              : "Tra cứu bài kiểm tra đầu vào từ IELTS và Cambridge. Chi tiết mở trên web gốc."}
+              : "Tổng hợp IELTS, Cambridge, Exam, TOEIC, VSTEP, DailyTalk và Chinese trên một màn hình."}
         </p>
         {section === "chats" ? (
           <MessageSquare
@@ -201,7 +239,7 @@ export function HubHome() {
             aria-hidden
           />
         ) : (
-          <ClipboardList
+          <LayoutDashboard
             className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
             aria-hidden
           />
@@ -217,8 +255,8 @@ export function HubHome() {
           [
             {
               id: "placement" as const,
-              label: "Placement",
-              Icon: ClipboardList,
+              label: "Tổng quan",
+              Icon: LayoutDashboard,
             },
             {
               id: "chats" as const,
@@ -272,18 +310,37 @@ export function HubHome() {
 
       {section === "placement" ? (
         <>
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
-              { label: "Tổng lượt thi", value: total },
-              { label: "Lượt thi NTL", value: ntl },
-              { label: "Lượt thi XVNT", value: xvnt },
+              {
+                label: "Tổng lượt thi",
+                value: total,
+                Icon: ClipboardList,
+              },
+              {
+                label: "Hôm nay",
+                value: todayCount,
+                Icon: Activity,
+              },
+              {
+                label: "Lượt có cơ sở NTL",
+                value: ntl,
+                Icon: Building2,
+              },
+              {
+                label: "Nguồn đang OK",
+                value: data
+                  ? `${data.stats.sourcesOk}/${data.stats.sourcesTotal}`
+                  : "—",
+                Icon: Radio,
+              },
             ].map((m) => (
               <div
                 key={m.label}
                 className="flex min-h-[72px] items-center gap-3 rounded-xl border border-wewin-border bg-white px-4 py-3 shadow-sm"
               >
                 <div className="grid h-10 w-10 place-items-center rounded-lg bg-wewin-accent-blue-bg text-wewin-navy">
-                  <ClipboardList className="h-5 w-5" aria-hidden />
+                  <m.Icon className="h-5 w-5" aria-hidden />
                 </div>
                 <div className="min-w-0">
                   <span className="block text-xs font-semibold text-zinc-500">
@@ -297,24 +354,10 @@ export function HubHome() {
             ))}
           </section>
 
-          {showIeltsFail ? (
+          {failedSources.length ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              Không lấy được dữ liệu IELTS.
-            </div>
-          ) : null}
-          {showIeltsFallback ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              IELTS hub lỗi — đang dùng dữ liệu local AdminPanel.
-            </div>
-          ) : null}
-          {showCambridgeFail ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              {cambridgeSourceMessage(cambridgeSource?.error)}
-            </div>
-          ) : null}
-          {showCambridgeFallback ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              {cambridgeSourceMessage(cambridgeSource?.error)}
+              Không lấy được dữ liệu từ: {failedSources.join(", ")}. Các nguồn
+              còn lại vẫn hiển thị bình thường.
             </div>
           ) : null}
 
@@ -325,194 +368,350 @@ export function HubHome() {
           ) : null}
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_260px]">
-            <section className="min-w-0 rounded-xl border border-wewin-border bg-white shadow-sm">
-              <header className="border-b border-wewin-border px-4 py-4 sm:px-5">
-                <h2 className="text-lg font-bold text-zinc-900">
-                  Danh sách lượt thi
-                </h2>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Thời gian nộp bài theo giờ Việt Nam (UTC+7).
-                </p>
-              </header>
+            <div className="min-w-0 space-y-4">
+              <section className="rounded-xl border border-wewin-border bg-white shadow-sm">
+                <header className="flex flex-wrap items-start justify-between gap-3 border-b border-wewin-border px-4 py-4 sm:px-5">
+                  <div>
+                    <h2 className="text-lg font-bold text-zinc-900">
+                      Tổng quan toàn hệ thống
+                    </h2>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Gộp 7 sản phẩm Admin · lượt gần nhất mỗi nguồn
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void load()}
+                    className="rounded-lg bg-wewin-navy px-3 py-2 text-sm font-semibold text-white hover:bg-wewin-navy-hover"
+                  >
+                    Làm mới
+                  </button>
+                </header>
 
-              <div
-                role="tablist"
-                aria-label="Nguồn dữ liệu"
-                className="flex gap-1 border-b border-wewin-border px-4 pt-3 sm:px-5"
-              >
-                {(
-                  [
-                    { id: "ielts" as const, label: "IELTS" },
-                    { id: "cambridge" as const, label: "Cambridge" },
-                  ] as const
-                ).map((tab) => {
-                  const active = sourceTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSourceTab(tab.id)}
-                      className={`min-h-10 rounded-t-lg px-4 py-2 text-sm font-semibold transition-colors ${
-                        active
-                          ? "bg-wewin-navy text-white"
-                          : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap gap-2 border-b border-wewin-border px-4 py-3 sm:px-5">
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tìm tên hoặc mã lượt thi"
-                  aria-label="Tìm tên hoặc mã lượt thi"
-                  className="min-w-0 flex-1 rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-wewin-navy focus:ring-2 focus:ring-wewin-accent-blue/20"
-                />
-                <select
-                  value={branch}
-                  onChange={(e) =>
-                    setBranch(e.target.value as BranchFilter)
-                  }
-                  aria-label="Lọc cơ sở"
-                  className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Tất cả cơ sở</option>
-                  <option value="NTL">NTL</option>
-                  <option value="XVNT">XVNT</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void load()}
-                  className="rounded-lg bg-wewin-navy px-3 py-2 text-sm font-semibold text-white hover:bg-wewin-navy-hover"
-                >
-                  Làm mới
-                </button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead className="bg-zinc-50 text-[10px] font-bold uppercase tracking-wide text-zinc-500">
-                    <tr>
-                      <th className="px-4 py-2.5">Học viên</th>
-                      <th className="px-3 py-2.5">Cơ sở</th>
-                      <th className="px-3 py-2.5">Bài kiểm tra</th>
-                      <th className="px-3 py-2.5">Ngày giờ nộp</th>
-                      <th className="px-3 py-2.5">Kết quả</th>
-                      <th className="px-4 py-2.5 text-right">Chi tiết</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-2 sm:p-5">
+                  <div className="rounded-xl border border-wewin-border/80 bg-zinc-50/60 p-4 lg:col-span-2">
+                    <div className="mb-3 flex items-center gap-2 text-wewin-navy">
+                      <BarChart3 className="h-4 w-4" aria-hidden />
+                      <h3 className="text-sm font-bold">Theo sản phẩm</h3>
+                    </div>
                     {loading && !data ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-4 py-10 text-center text-zinc-500"
-                        >
-                          Đang tải…
-                        </td>
-                      </tr>
-                    ) : !data?.items.length ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-4 py-10 text-center text-zinc-500"
-                        >
-                          Không tìm thấy lượt thi phù hợp.
-                        </td>
-                      </tr>
+                      <p className="py-6 text-center text-sm text-zinc-500">
+                        Đang tải…
+                      </p>
                     ) : (
-                      data.items.map((row) => {
-                        const { date, time } = formatVnDateTime(row.finishedAt);
-                        const score =
-                          row.scoreCorrect != null && row.scoreTotal != null
-                            ? `${row.scoreCorrect}/${row.scoreTotal}`
-                            : row.scoreCorrect != null
-                              ? String(row.scoreCorrect)
-                              : "—";
-                        return (
-                          <tr
-                            key={`${row.source}-${row.id}`}
-                            className="border-t border-zinc-100 hover:bg-zinc-50/80"
-                          >
-                            <td className="px-4 py-2.5">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-50 text-[10px] font-bold text-emerald-800"
-                                  aria-hidden
-                                >
-                                  {initials(row.studentName)}
-                                </span>
-                                <div className="min-w-0">
-                                  <strong className="block truncate text-zinc-900">
-                                    {row.studentName}
-                                  </strong>
-                                  <span className="block text-xs text-zinc-500">
-                                    {row.externalId}
-                                  </span>
-                                </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {(data?.byProduct ?? []).map((p) => (
+                          <DistBar
+                            key={p.id}
+                            label={p.label}
+                            value={p.count}
+                            total={productScale}
+                            tone={PRODUCT_TONE[p.id] || "bg-wewin-navy"}
+                            hint={
+                              p.kind === "learners"
+                                ? "HV/lead"
+                                : p.ok
+                                  ? undefined
+                                  : "lỗi"
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {!loading && data ? (
+                      <div className="mt-4 flex h-28 items-end gap-1.5 sm:gap-2">
+                        {attemptProducts.map((p) => {
+                          const height = Math.max(
+                            8,
+                            Math.round((p.count / chartMax) * 100),
+                          );
+                          return (
+                            <div
+                              key={`bar-${p.id}`}
+                              className="flex min-w-0 flex-1 flex-col items-center gap-1"
+                            >
+                              <span className="text-[10px] font-semibold tabular-nums text-zinc-600">
+                                {p.count || ""}
+                              </span>
+                              <div className="flex h-20 w-full items-end justify-center">
+                                <div
+                                  className={`w-full max-w-[36px] rounded-t-md ${PRODUCT_TONE[p.id] || "bg-wewin-navy"}`}
+                                  style={{ height: `${height}%` }}
+                                  title={`${p.label}: ${p.count}`}
+                                />
                               </div>
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span
-                                className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                  row.branch === "XVNT"
-                                    ? "bg-violet-50 text-violet-800"
-                                    : "bg-sky-50 text-sky-800"
-                                }`}
-                              >
-                                {row.branch}
+                              <span className="truncate text-[10px] font-medium text-zinc-500">
+                                {p.label}
                               </span>
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <strong className="font-semibold text-zinc-900">
-                                {row.testLabel}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="rounded-xl border border-wewin-border/80 bg-zinc-50/60 p-4">
+                    <div className="mb-3 flex items-center gap-2 text-wewin-navy">
+                      <Building2 className="h-4 w-4" aria-hidden />
+                      <h3 className="text-sm font-bold">Theo cơ sở</h3>
+                    </div>
+                    <p className="mb-3 text-[11px] text-zinc-500">
+                      Từ các lượt có gắn NTL / XVNT (chủ yếu Placement & Chinese)
+                    </p>
+                    <div className="space-y-3">
+                      <DistBar
+                        label="NTL"
+                        value={loading && !data ? 0 : ntl}
+                        total={ntl + xvnt || 1}
+                        tone="bg-emerald-500"
+                      />
+                      <DistBar
+                        label="XVNT"
+                        value={loading && !data ? 0 : xvnt}
+                        total={ntl + xvnt || 1}
+                        tone="bg-amber-500"
+                      />
+                    </div>
+                    {data?.stats.dailyTalk ? (
+                      <div className="mt-4 grid grid-cols-2 gap-2 border-t border-wewin-border/70 pt-3">
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                            DailyTalk active
+                          </span>
+                          <strong className="text-lg tabular-nums text-zinc-900">
+                            {data.stats.dailyTalk.active}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                            Cần hỗ trợ
+                          </span>
+                          <strong className="text-lg tabular-nums text-zinc-900">
+                            {data.stats.dailyTalk.support}
+                          </strong>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="rounded-xl border border-wewin-border/80 bg-zinc-50/60 p-4">
+                    <div className="mb-3 flex items-center gap-2 text-wewin-navy">
+                      <Percent className="h-4 w-4" aria-hidden />
+                      <h3 className="text-sm font-bold">Điểm trung bình</h3>
+                    </div>
+                    <p className="text-3xl font-bold tabular-nums text-zinc-900">
+                      {loading && !data
+                        ? "…"
+                        : data?.stats.avgPercent != null
+                          ? `${Math.round(data.stats.avgPercent)}%`
+                          : "—"}
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {data?.stats.scoredCount
+                        ? `Trên ${data.stats.scoredCount} lượt có điểm %`
+                        : "Chưa có điểm phần trăm"}
+                    </p>
+                    <div className="mt-4 space-y-2">
+                      <DistBar
+                        label="≥ 70%"
+                        value={data?.stats.scoreBands.high ?? 0}
+                        total={total || 1}
+                        tone="bg-emerald-500"
+                      />
+                      <DistBar
+                        label="40–69%"
+                        value={data?.stats.scoreBands.mid ?? 0}
+                        total={total || 1}
+                        tone="bg-amber-500"
+                      />
+                      <DistBar
+                        label="< 40%"
+                        value={data?.stats.scoreBands.low ?? 0}
+                        total={total || 1}
+                        tone="bg-rose-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-wewin-border/80 bg-zinc-50/60 p-4 lg:col-span-2">
+                    <div className="mb-3 flex items-center gap-2 text-wewin-navy">
+                      <Activity className="h-4 w-4" aria-hidden />
+                      <h3 className="text-sm font-bold">7 ngày gần đây</h3>
+                    </div>
+                    {loading && !data ? (
+                      <p className="py-8 text-center text-sm text-zinc-500">
+                        Đang tải…
+                      </p>
+                    ) : (
+                      <div className="flex h-36 items-end gap-2">
+                        {(data?.last7Days ?? []).map((day) => {
+                          const height = Math.max(
+                            6,
+                            Math.round((day.count / weekMax) * 100),
+                          );
+                          return (
+                            <div
+                              key={day.key}
+                              className="flex min-w-0 flex-1 flex-col items-center gap-1"
+                            >
+                              <span className="text-[10px] font-semibold tabular-nums text-zinc-600">
+                                {day.count || ""}
+                              </span>
+                              <div className="flex h-24 w-full items-end justify-center">
+                                <div
+                                  className="w-full max-w-[28px] rounded-t-md bg-gradient-to-t from-wewin-navy to-wewin-accent-blue"
+                                  style={{ height: `${height}%` }}
+                                  title={`${day.label}: ${day.count}`}
+                                />
+                              </div>
+                              <span className="text-[10px] font-medium text-zinc-500">
+                                {day.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-xl border border-wewin-border bg-white shadow-sm">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-wewin-border px-4 py-4 sm:px-5">
+                  <div>
+                    <h2 className="text-lg font-bold text-zinc-900">
+                      Hoạt động gần đây
+                    </h2>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      Trộn mọi sản phẩm · giờ Việt Nam (UTC+7)
+                    </p>
+                  </div>
+                </header>
+
+                <ul className="divide-y divide-zinc-100">
+                  {loading && !data ? (
+                    <li className="px-4 py-10 text-center text-sm text-zinc-500">
+                      Đang tải…
+                    </li>
+                  ) : !data?.recent.length ? (
+                    <li className="px-4 py-10 text-center text-sm text-zinc-500">
+                      Chưa có hoạt động để hiển thị.
+                    </li>
+                  ) : (
+                    data.recent.map((row) => {
+                      const { date, time } = formatVnDateTime(row.finishedAt);
+                      return (
+                        <li
+                          key={row.id}
+                          className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-zinc-50/80 sm:px-5"
+                        >
+                          <span
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-50 text-[10px] font-bold text-emerald-800"
+                            aria-hidden
+                          >
+                            {initials(row.studentName)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong className="truncate text-sm text-zinc-900">
+                                {row.studentName}
                               </strong>
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
-                              {date}
-                              <span className="block text-xs text-zinc-500">
-                                {time}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span className="font-bold tabular-nums text-emerald-800">
-                                {score}
-                              </span>
-                              {row.scorePercent != null ? (
-                                <span className="block text-xs text-zinc-500">
-                                  {Math.round(row.scorePercent)}%
+                              {row.branch ? (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    row.branch === "XVNT"
+                                      ? "bg-violet-50 text-violet-800"
+                                      : "bg-sky-50 text-sky-800"
+                                  }`}
+                                >
+                                  {row.branch}
                                 </span>
                               ) : null}
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
-                              <a
-                                href={row.detailUrl || `#`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-navy hover:underline"
-                              >
-                                Xem bài
-                                <ExternalLink
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden
-                                />
-                              </a>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-zinc-600">
+                                {row.productLabel}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-zinc-500">
+                              {row.title}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-sm font-bold tabular-nums text-emerald-800">
+                              {row.scoreText}
+                              {row.scorePercent != null ? (
+                                <span className="ml-1 text-xs font-medium text-zinc-500">
+                                  ({Math.round(row.scorePercent)}%)
+                                </span>
+                              ) : null}
+                            </p>
+                            <p className="text-[11px] text-zinc-500">
+                              {date} · {time}
+                            </p>
+                          </div>
+                          {row.detailUrl ? (
+                            <a
+                              href={row.detailUrl}
+                              target={
+                                row.detailUrl.startsWith("/")
+                                  ? undefined
+                                  : "_blank"
+                              }
+                              rel={
+                                row.detailUrl.startsWith("/")
+                                  ? undefined
+                                  : "noopener noreferrer"
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-wewin-navy hover:underline"
+                            >
+                              Xem
+                              <ExternalLink className="h-3 w-3" aria-hidden />
+                            </a>
+                          ) : (
+                            <Link
+                              href={row.adminHref}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-wewin-navy hover:underline"
+                            >
+                              Mở
+                              <ArrowRight className="h-3 w-3" aria-hidden />
+                            </Link>
+                          )}
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              </section>
+
+              <section className="rounded-xl border border-wewin-border bg-white p-4 shadow-sm sm:p-5">
+                <h2 className="text-base font-bold text-zinc-900">
+                  Truy cập nhanh Admin sản phẩm
+                </h2>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Mở danh sách / quản trị theo từng web
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                  {PRODUCT_SHORTCUTS.map((item) => {
+                    const stat = data?.byProduct.find((p) => p.id === item.id);
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.href}
+                        className="group rounded-lg border border-wewin-border px-3 py-2.5 transition hover:border-wewin-navy/30 hover:bg-wewin-accent-blue-bg/40"
+                      >
+                        <strong className="block text-sm text-zinc-900 group-hover:text-wewin-navy">
+                          {item.label}
+                        </strong>
+                        <span className="block text-[11px] text-zinc-500">
+                          {stat
+                            ? `${stat.count}${stat.ok ? "" : " · lỗi nguồn"}`
+                            : "Mở admin"}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
 
             <aside className="space-y-4">
               <section className="rounded-xl border border-wewin-border bg-white shadow-sm">

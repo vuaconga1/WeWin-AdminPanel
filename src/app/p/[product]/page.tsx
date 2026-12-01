@@ -11,7 +11,7 @@ import {
   getProductPublicSiteUrl,
   listProducts,
 } from "@/lib/products";
-import { requireAdminPage } from "@/lib/require-admin-page";
+import { requirePanelPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,7 @@ export default async function ProductAdminPage({ params }: Props) {
   const product = getProduct(productId);
   if (!product) notFound();
 
-  const user = await requireAdminPage(product.href);
+  const user = await requirePanelPage(product.href);
   const products = listProducts();
   const publicSiteUrl = getProductPublicSiteUrl(product.id);
 

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { prisma } from "@/lib/db";
 import { getProduct, listProducts } from "@/lib/products";
-import { requireAdminPage } from "@/lib/require-admin-page";
+import { requirePanelPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
 
@@ -16,9 +16,10 @@ export default async function PlacementDetailPage({ params }: Props) {
   const product = getProduct(productId);
   if (!product) notFound();
 
-  const user = await requireAdminPage(`${product.href}/${id}`);
-  const row = await prisma.placementAttempt.findFirst({
-    where: { id, source: product.id },
+  const user = await requirePanelPage(`${product.href}/${id}`);
+  // PK lookup first (O(1)); source check rejects cross-product ids.
+  const row = await prisma.placementAttempt.findUnique({
+    where: { id },
     select: {
       id: true,
       externalId: true,
@@ -33,7 +34,7 @@ export default async function PlacementDetailPage({ params }: Props) {
       source: true,
     },
   });
-  if (!row) notFound();
+  if (!row || row.source !== product.id) notFound();
 
   const when = row.finishedAt.toLocaleString("vi-VN", {
     timeZone: "Asia/Bangkok",

@@ -242,12 +242,17 @@ const leanSelect = {
   source: true,
 } satisfies Prisma.PlacementAttemptSelect;
 
-/** Local AdminPanel DB — used when remote hub is down / not configured. */
+/**
+ * Local AdminPanel DB — used when remote hub is down / not configured.
+ * Index path: (source, finishedAt) or (source, branch, finishedAt);
+ * search uses pg_trgm GIN on studentName / externalId.
+ */
 async function listLocalPlacement(
   query: PlacementQuery,
   source: AggregatedPlacementSource,
 ): Promise<HubPlacementItem[]> {
   const take = query.take ?? 50;
+  // Equality filters first so Postgres can use composite indexes.
   const where: Prisma.PlacementAttemptWhereInput = { source };
 
   if (query.branch) {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requirePanelApi } from "@/lib/api-auth";
 import { fastbotsChatListQuerySchema } from "@/lib/fastbots/schemas";
 import {
   backfillFastbotsConversationsFromRaw,
@@ -22,7 +22,7 @@ const ingestBodySchema = z.union([
 ]);
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

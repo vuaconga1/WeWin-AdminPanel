@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import { compare } from "bcryptjs";
 import { firstZodCode, loginBodySchema } from "@/lib/auth-credentials";
+import {
+  clientIpFromRequest,
+  recordAuthEvent,
+  userAgentFromRequest,
+} from "@/lib/auth-events";
 import { prisma } from "@/lib/db";
 import { issueLocalSession } from "@/lib/issue-session";
-import { isAdminRole } from "@/lib/session";
+import { isPanelRole } from "@/lib/session";
 
 export const runtime = "nodejs";
 
 /**
- * Admin login against AdminPanel PostgreSQL.
+ * Panel login against AdminPanel PostgreSQL (ADMIN + STAFF).
  * Issues wewin_session (same secret/Domain as sibling WeWIN apps).
  */
 export async function POST(request: Request) {
@@ -22,6 +27,9 @@ export async function POST(request: Request) {
   }
 
   const identifier = parsed.data.email;
+  const ip = clientIpFromRequest(request);
+  const userAgent = userAgentFromRequest(request);
+
   const user = identifier.includes("@")
     ? await prisma.adminUser.findUnique({
         where: { email: identifier },
@@ -47,16 +55,42 @@ export async function POST(request: Request) {
       });
 
   if (!user) {
+    await recordAuthEvent({
+      event: "LOGIN_FAILED",
+      username: identifier.includes("@") ? null : identifier,
+      email: identifier.includes("@") ? identifier : null,
+      ip,
+      userAgent,
+      detail: "USER_NOT_FOUND",
+    });
     return NextResponse.json({ code: "INVALID_CREDENTIALS" }, { status: 401 });
   }
 
   const ok = await compare(parsed.data.password, user.passwordHash);
   if (!ok) {
+    await recordAuthEvent({
+      event: "LOGIN_FAILED",
+      userId: user.id,
+      username: user.username,
+      email: user.email,
+      ip,
+      userAgent,
+      detail: "BAD_PASSWORD",
+    });
     return NextResponse.json({ code: "INVALID_CREDENTIALS" }, { status: 401 });
   }
 
-  if (!isAdminRole(user.role)) {
-    return NextResponse.json({ code: "ADMIN_REQUIRED" }, { status: 403 });
+  if (!isPanelRole(user.role)) {
+    await recordAuthEvent({
+      event: "LOGIN_FAILED",
+      userId: user.id,
+      username: user.username,
+      email: user.email,
+      ip,
+      userAgent,
+      detail: "FORBIDDEN_ROLE",
+    });
+    return NextResponse.json({ code: "FORBIDDEN_ROLE" }, { status: 403 });
   }
 
   await issueLocalSession({
@@ -65,6 +99,15 @@ export async function POST(request: Request) {
     username: user.username,
     fullName: user.fullName,
     role: user.role,
+  });
+
+  await recordAuthEvent({
+    event: "LOGIN",
+    userId: user.id,
+    username: user.username,
+    email: user.email,
+    ip,
+    userAgent,
   });
 
   return NextResponse.json({

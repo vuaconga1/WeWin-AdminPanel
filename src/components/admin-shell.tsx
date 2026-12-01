@@ -4,19 +4,21 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
   BookOpen,
+  Briefcase,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   Globe,
   LogOut,
   Menu,
+  Shield,
   X,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/session";
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
 
-type ActiveNav = "home" | ProductId;
+type ActiveNav = "home" | "workspace" | "admin" | ProductId;
 
 type Props = {
   user: SessionUser;
@@ -76,6 +78,11 @@ export function AdminShell({
   }
 
   const displayName = user.fullName || user.username;
+  const isAdmin = user.role === "ADMIN";
+  const roleLabel = isAdmin ? t(m, "roleAdmin") : t(m, "roleStaff");
+  const accountStatus = isAdmin
+    ? t(m, "accountStatusAdmin")
+    : t(m, "accountStatusStaff");
   const initials =
     displayName
       .split(/\s+/)
@@ -99,15 +106,21 @@ export function AdminShell({
                 <p className="truncate text-sm font-semibold text-wewin-navy">
                   {displayName}
                 </p>
-                <span className="mt-1 inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-700">
-                  Admin
+                <span
+                  className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    isAdmin
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-sky-100 text-sky-800"
+                  }`}
+                >
+                  {roleLabel}
                 </span>
               </div>
             ) : null}
           </div>
           {!compact ? (
             <div className="mt-3 rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
-              {t(m, "accountStatus")}
+              {accountStatus}
             </div>
           ) : null}
         </div>
@@ -122,6 +135,28 @@ export function AdminShell({
             <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />
             {!compact ? <span>{t(m, "navHome")}</span> : null}
           </Link>
+
+          <Link
+            href="/workspace"
+            onClick={() => setOpen(false)}
+            className={navItemClass(active === "workspace", compact)}
+            title={t(m, "navWorkspace")}
+          >
+            <Briefcase className="h-4 w-4 shrink-0" aria-hidden />
+            {!compact ? <span>{t(m, "navWorkspace")}</span> : null}
+          </Link>
+
+          {isAdmin ? (
+            <Link
+              href="/admin"
+              onClick={() => setOpen(false)}
+              className={navItemClass(active === "admin", compact)}
+              title={t(m, "navAdmin")}
+            >
+              <Shield className="h-4 w-4 shrink-0" aria-hidden />
+              {!compact ? <span>{t(m, "navAdmin")}</span> : null}
+            </Link>
+          ) : null}
 
           <p
             className={`mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400 ${

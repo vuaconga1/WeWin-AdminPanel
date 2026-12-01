@@ -9,6 +9,13 @@ datasource db {
 
 enum AdminRole {
   ADMIN
+  STAFF
+}
+
+enum AdminAuthEventType {
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
 }
 
 enum PlacementBranch {
@@ -25,9 +32,31 @@ model AdminUser {
   role         AdminRole @default(ADMIN)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+  authEvents   AdminAuthEvent[]
 
   @@index([email])
   @@index([username])
+}
+
+/// Login / logout audit for AdminPanel accounts.
+model AdminAuthEvent {
+  id        String             @id @default(cuid())
+  userId    String?
+  username  String?
+  email     String?
+  event     AdminAuthEventType
+  ip        String?
+  userAgent String?
+  detail    String?
+  createdAt DateTime           @default(now())
+  user      AdminUser?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([event, createdAt])
+  /// ILIKE search on username / email (pg_trgm).
+  @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "AdminAuthEvent_username_trgm_idx")
+  @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "AdminAuthEvent_email_trgm_idx")
 }
 
 /// Lean placement list rows — no content blobs on this table.
@@ -47,10 +76,15 @@ model PlacementAttempt {
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 
+  /// Hot list: source (+ optional branch) then newest first.
   @@index([finishedAt])
   @@index([branch, finishedAt])
   @@index([source, finishedAt])
+  @@index([source, branch, finishedAt])
   @@index([studentName])
+  /// ILIKE / contains search on name & externalId (pg_trgm).
+  @@index([studentName(ops: raw("gin_trgm_ops"))], type: Gin, map: "PlacementAttempt_studentName_trgm_idx")
+  @@index([externalId(ops: raw("gin_trgm_ops"))], type: Gin, map: "PlacementAttempt_externalId_trgm_idx")
 }
 
 enum FastbotsChatStatus {
@@ -79,8 +113,12 @@ model FastbotsConversation {
   @@index([status, startedAt])
   @@index([channel, startedAt])
   @@index([startedAt])
+  @@index([startedAt, updatedAt])
   @@index([updatedAt])
   @@index([contactEmail])
+  /// ILIKE search on contact fields (pg_trgm).
+  @@index([contactName(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_contactName_trgm_idx")
+  @@index([contactEmail(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_contactEmail_trgm_idx")
 }
 
 /// Latest Sale Pipeline snapshot pushed by Apps Script (NTL / XVNT).
@@ -90,4 +128,150 @@ model WeWinSaleSnapshot {
   payload Json
 
   @@map("wewin_sale_snapshot")
+}
+
+/// WeWIN Workspace (teams / projects / tasks) — replaces Google Apps Script store.
+enum WorkspaceTaskStatus {
+  todo
+  doing
+  blocked
+  done
+}
+
+enum WorkspaceTaskPriority {
+  normal
+  high
+  urgent
+}
+
+model WorkspaceSetting {
+  id                    String   @id @default("default")
+  reportHour            Int      @default(8)
+  reportMinute          Int      @default(30)
+  reportRecipientEmails String[] @default([])
+  workspaceAdminEmails  String[] @default([])
+  updatedAt             DateTime @updatedAt
+}
+
+/// Staff directory for Workspace (replaces Google Sheet HR).
+model HrStaff {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  fullName  String
+  position  String    @default("")
+  hrTeam    String    @default("")
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  syncedAt  DateTime?
+
+  @@index([active])
+  @@index([fullName])
+  /// Active staff directory sorted by name.
+  @@index([active, fullName])
+}
+
+model WorkspaceTeam {
+  id           String             @id @default(cuid())
+  name         String
+  leaderEmail  String
+  versionToken String
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  projects     WorkspaceProject[]
+  tasks        WorkspaceTask[]
+
+  @@index([leaderEmail])
+  @@index([name])
+}
+
+model WorkspaceProject {
+  id           String                   @id @default(cuid())
+  teamId       String
+  team         WorkspaceTeam            @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  name         String
+  description  String                   @default("") @db.Text
+  startDate    DateTime                 @db.Date
+  dueDate      DateTime                 @db.Date
+  versionToken String
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  members      WorkspaceProjectMember[]
+  tasks        WorkspaceTask[]
+
+  @@index([teamId])
+  @@index([teamId, dueDate])
+  @@index([dueDate])
+}
+
+model WorkspaceProjectMember {
+  projectId String
+  email     String
+  project   WorkspaceProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, email])
+  @@index([email])
+}
+
+model WorkspaceTask {
+  id           String                    @id @default(cuid())
+  teamId       String
+  team         WorkspaceTeam             @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  projectId    String?
+  project      WorkspaceProject?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  parentId     String?
+  parent       WorkspaceTask?            @relation("WorkspaceSubtasks", fields: [parentId], references: [id], onDelete: SetNull)
+  children     WorkspaceTask[]           @relation("WorkspaceSubtasks")
+  name         String
+  description  String                    @default("") @db.Text
+  status       WorkspaceTaskStatus       @default(todo)
+  priority     WorkspaceTaskPriority     @default(normal)
+  startDate    DateTime                  @db.Date
+  dueDate      DateTime                  @db.Date
+  versionToken String
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+  assignees    WorkspaceTaskAssignee[]
+  completions  WorkspaceTaskCompletion[]
+
+  @@index([teamId, status, dueDate])
+  @@index([projectId])
+  @@index([parentId])
+  @@index([dueDate])
+}
+
+model WorkspaceTaskAssignee {
+  taskId String
+  email  String
+  task   WorkspaceTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, email])
+  @@index([email])
+}
+
+model WorkspaceTaskCompletion {
+  id          String        @id @default(cuid())
+  taskId      String
+  task        WorkspaceTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  completedAt DateTime
+  leaderEmail String
+  teamId      String
+  teamName    String
+  projectName String        @default("")
+  taskName    String
+  assignees   String[]
+  dueDate     DateTime      @db.Date
+  actorEmail  String
+  emailSentAt DateTime?
+
+  @@index([taskId, completedAt])
+  @@index([emailSentAt])
+  @@index([teamId, completedAt])
+}
+
+model WorkspaceWeeklyDispatch {
+  id     String   @id
+  sentAt DateTime
+
+  @@index([sentAt])
 }

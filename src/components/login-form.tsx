@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 const ERROR_MESSAGES: Record<string, string> = {
   ADMIN_REQUIRED: "Tài khoản này không có quyền admin.",
+  FORBIDDEN_ROLE: "Tài khoản không được phép đăng nhập panel.",
   INVALID_CREDENTIALS: "Email/username hoặc mật khẩu không đúng.",
   INVALID_EMAIL: "Email không hợp lệ.",
   EMAIL_TYPO_GMAIL: "Email có vẻ sai (gợi ý: gmail.com).",
@@ -13,6 +14,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   FETCH_FAILED: "Không kết nối được máy chủ. Thử lại.",
   LOGIN_FAILED: "Đăng nhập thất bại.",
 };
+
+function isPanelRole(role: string | null | undefined): boolean {
+  return role === "ADMIN" || role === "STAFF";
+}
 
 function messageForCode(code: string | null | undefined): string | null {
   if (!code) return null;
@@ -44,8 +49,12 @@ export function LoginForm() {
           user?: { role?: string } | null;
         } | null;
         if (cancelled) return;
-        if (body?.user?.role === "ADMIN") {
-          router.replace(nextPath);
+        if (isPanelRole(body?.user?.role)) {
+          const dest =
+            body?.user?.role === "STAFF" && nextPath.startsWith("/admin")
+              ? "/"
+              : nextPath;
+          router.replace(dest);
           return;
         }
       } catch {
@@ -77,7 +86,10 @@ export function LoginForm() {
         );
         return;
       }
-      router.replace(nextPath);
+      const role = (data as { user?: { role?: string } }).user?.role;
+      const dest =
+        role === "STAFF" && nextPath.startsWith("/admin") ? "/" : nextPath;
+      router.replace(dest);
       router.refresh();
     } catch {
       setError(ERROR_MESSAGES.FETCH_FAILED);

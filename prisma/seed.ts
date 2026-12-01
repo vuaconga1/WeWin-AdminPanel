@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import {
   PrismaClient,
   AdminRole,
   PlacementBranch,
   FastbotsChatStatus,
   Prisma,
+  WorkspaceTaskStatus,
+  WorkspaceTaskPriority,
 } from "@prisma/client";
 import { hashSync } from "bcryptjs";
 
@@ -43,6 +46,36 @@ async function main() {
       role: AdminRole.ADMIN,
     },
   });
+
+  const staffEmail = (
+    process.env.STAFF_SEED_EMAIL?.trim() || "staff@wewin.local"
+  ).toLowerCase();
+  const staffUsername =
+    process.env.STAFF_SEED_USERNAME?.trim() ||
+    staffEmail.split("@")[0] ||
+    "staff";
+  const staffPassword =
+    process.env.STAFF_SEED_PASSWORD?.trim() ||
+    (process.env.NODE_ENV === "production" ? "" : "Staff123!");
+  if (staffPassword.length >= 8) {
+    const staffHash = hashSync(staffPassword, 12);
+    await prisma.adminUser.upsert({
+      where: { email: staffEmail },
+      update: {
+        username: staffUsername,
+        passwordHash: staffHash,
+        fullName: "WeWIN Staff",
+        role: AdminRole.STAFF,
+      },
+      create: {
+        email: staffEmail,
+        username: staffUsername,
+        passwordHash: staffHash,
+        fullName: "WeWIN Staff",
+        role: AdminRole.STAFF,
+      },
+    });
+  }
 
   const samples = [
     {
@@ -303,8 +336,251 @@ async function main() {
     });
   }
 
+  // --- Workspace (HR / teams / projects / tasks) ---
+  await prisma.workspaceSetting.upsert({
+    where: { id: "default" },
+    update: {
+      reportHour: 8,
+      reportMinute: 30,
+      workspaceAdminEmails: [email],
+    },
+    create: {
+      id: "default",
+      reportHour: 8,
+      reportMinute: 30,
+      workspaceAdminEmails: [email],
+    },
+  });
+
+  const hrPeople = [
+    {
+      email,
+      fullName: "WeWIN Admin",
+      position: "Quản trị",
+      hrTeam: "Ban quản lý",
+    },
+    {
+      email: staffEmail,
+      fullName: "WeWIN Staff",
+      position: "Nhân sự",
+      hrTeam: "Công nghệ",
+    },
+    {
+      email: "phuong@wewin.local",
+      fullName: "Hà Phương",
+      position: "Trưởng nhóm",
+      hrTeam: "Học thuật",
+    },
+    {
+      email: "anh@wewin.local",
+      fullName: "Minh Anh",
+      position: "Chuyên viên",
+      hrTeam: "Học thuật",
+    },
+    {
+      email: "nam@wewin.local",
+      fullName: "Hoàng Nam",
+      position: "Trưởng nhóm",
+      hrTeam: "Công nghệ",
+    },
+    {
+      email: "vy@wewin.local",
+      fullName: "Thảo Vy",
+      position: "Chuyên viên",
+      hrTeam: "Công nghệ",
+    },
+    {
+      email: "mai@wewin.local",
+      fullName: "Ngọc Mai",
+      position: "Trưởng nhóm",
+      hrTeam: "Vận hành",
+    },
+    {
+      email: "truc@wewin.local",
+      fullName: "Thanh Trúc",
+      position: "Chuyên viên",
+      hrTeam: "Vận hành",
+    },
+  ];
+
+  for (const person of hrPeople) {
+    await prisma.hrStaff.upsert({
+      where: { email: person.email },
+      update: {
+        fullName: person.fullName,
+        position: person.position,
+        hrTeam: person.hrTeam,
+        active: true,
+      },
+      create: {
+        email: person.email,
+        fullName: person.fullName,
+        position: person.position,
+        hrTeam: person.hrTeam,
+        active: true,
+      },
+    });
+  }
+
+  const existingTeams = await prisma.workspaceTeam.count();
+  if (existingTeams === 0) {
+    const vnToday = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Ho_Chi_Minh",
+    }).format(new Date());
+    const day = (offset: number) => {
+      const d = new Date(`${vnToday}T00:00:00.000Z`);
+      d.setUTCDate(d.getUTCDate() + offset);
+      return d;
+    };
+
+    const teamDefs = [
+      { name: "Học thuật", leaderEmail: "phuong@wewin.local" },
+      { name: "Công nghệ", leaderEmail: "nam@wewin.local" },
+      { name: "Vận hành", leaderEmail: "mai@wewin.local" },
+    ];
+    const teams = [];
+    for (const def of teamDefs) {
+      teams.push(
+        await prisma.workspaceTeam.create({
+          data: {
+            name: def.name,
+            leaderEmail: def.leaderEmail,
+            versionToken: randomUUID(),
+          },
+        }),
+      );
+    }
+
+    const projectDefs = [
+      {
+        name: "Chuẩn hóa bộ đề Cambridge",
+        description:
+          "Rà soát nội dung và thống nhất định dạng đề Starters, Movers.",
+        people: ["phuong@wewin.local", "anh@wewin.local"],
+        start: -13,
+        due: 12,
+      },
+      {
+        name: "Nâng cấp hệ thống Placement Test",
+        description: "Đồng bộ kết quả kiểm tra đầu vào cho các cơ sở.",
+        people: ["nam@wewin.local", "vy@wewin.local"],
+        start: -12,
+        due: 18,
+      },
+      {
+        name: "Chuẩn bị chương trình Summer Camp",
+        description:
+          "Chốt lịch hoạt động và chuẩn bị tài liệu cho phụ huynh.",
+        people: ["mai@wewin.local", "truc@wewin.local"],
+        start: -11,
+        due: 24,
+      },
+    ];
+    const projects = [];
+    for (let i = 0; i < projectDefs.length; i++) {
+      const def = projectDefs[i];
+      projects.push(
+        await prisma.workspaceProject.create({
+          data: {
+            teamId: teams[i].id,
+            name: def.name,
+            description: def.description,
+            startDate: day(def.start),
+            dueDate: day(def.due),
+            versionToken: randomUUID(),
+            members: {
+              create: def.people.map((memberEmail) => ({
+                email: memberEmail,
+              })),
+            },
+          },
+        }),
+      );
+    }
+
+    const taskDefs: Array<{
+      name: string;
+      team: number;
+      status: WorkspaceTaskStatus;
+      due: number;
+      parent?: number;
+      priority?: WorkspaceTaskPriority;
+    }> = [
+      { name: "Rà soát bộ đề Starters", team: 0, status: "doing", due: 2 },
+      {
+        name: "Kiểm tra script Listening Part 4",
+        team: 0,
+        status: "done",
+        due: -3,
+        parent: 0,
+      },
+      { name: "Đối chiếu đáp án Flyers", team: 0, status: "todo", due: 8 },
+      { name: "Duyệt mẫu trang đề thi", team: 0, status: "done", due: -5 },
+      {
+        name: "Đồng bộ bảng điểm đầu vào",
+        team: 1,
+        status: "doing",
+        due: 3,
+      },
+      {
+        name: "Kiểm tra phân quyền hai cơ sở",
+        team: 1,
+        status: "blocked",
+        due: -2,
+        priority: "high",
+      },
+      {
+        name: "Chốt danh sách trường tham gia",
+        team: 2,
+        status: "done",
+        due: -5,
+      },
+      {
+        name: "Soạn thư thông tin cho phụ huynh",
+        team: 2,
+        status: "todo",
+        due: 6,
+      },
+      {
+        name: "Chuẩn bị danh sách vật tư",
+        team: 2,
+        status: "doing",
+        due: -1,
+      },
+    ];
+
+    const createdTaskIds: string[] = [];
+    for (let i = 0; i < taskDefs.length; i++) {
+      const def = taskDefs[i];
+      const assigneePool = [
+        ["phuong@wewin.local", "anh@wewin.local"],
+        ["nam@wewin.local", "vy@wewin.local"],
+        ["mai@wewin.local", "truc@wewin.local"],
+      ][def.team];
+      const task = await prisma.workspaceTask.create({
+        data: {
+          name: def.name,
+          description: "",
+          teamId: teams[def.team].id,
+          projectId: projects[def.team].id,
+          parentId:
+            def.parent === undefined ? null : createdTaskIds[def.parent],
+          status: def.status,
+          priority: def.priority || "normal",
+          startDate: day(-11 + def.team),
+          dueDate: day(def.due),
+          versionToken: randomUUID(),
+          assignees: {
+            create: [{ email: assigneePool[i % 2] }],
+          },
+        },
+      });
+      createdTaskIds.push(task.id);
+    }
+  }
+
   console.log(
-    `Seeded admin ${email} / ${username}, ${samples.length} placements, ${chats.length} chats`,
+    `Seeded admin ${email} / ${username}, staff ${staffEmail} / ${staffUsername}, ${samples.length} placements, ${chats.length} chats, workspace HR`,
   );
 }
 

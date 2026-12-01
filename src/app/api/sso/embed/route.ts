@@ -12,7 +12,7 @@ import {
 } from "@/lib/products";
 import {
   getSessionUser,
-  isAdminRole,
+  isPanelRole,
   SessionError,
 } from "@/lib/session";
 
@@ -47,9 +47,9 @@ export async function GET(request: Request) {
         headers: NO_STORE,
       });
     }
-    if (!isAdminRole(user.role)) {
+    if (!isPanelRole(user.role)) {
       return NextResponse.json(
-        { code: "ADMIN_REQUIRED" },
+        { code: "FORBIDDEN_ROLE" },
         { status: 403, headers: NO_STORE },
       );
     }

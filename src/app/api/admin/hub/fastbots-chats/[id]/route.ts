@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requirePanelApi } from "@/lib/api-auth";
 import { getFastbotsConversationDetail } from "@/lib/fastbots/store";
 
 export const runtime = "nodejs";
@@ -9,7 +9,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
-  const auth = await requireAdminApi();
+  const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

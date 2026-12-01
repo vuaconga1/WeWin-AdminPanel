@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requirePanelApi } from "@/lib/api-auth";
 import { isMessengerConfigured } from "@/lib/messenger/config";
 import { MessengerGraphError } from "@/lib/messenger/graph";
 import { syncFacebookCommentThreads } from "@/lib/messenger/comments";
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function POST() {
-  const auth = await requireAdminApi();
+  const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
