@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Eye, MessageSquare, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Eye, MessageSquare, X } from "lucide-react";
 import type {
   FastbotsChatDetail,
   FastbotsChatListResult,
@@ -137,6 +137,20 @@ export function FastbotsChats({ hideHero = false }: Props) {
 
   const dashboardUrl = data?.config.dashboardUrl || "https://app.fastbots.ai/";
   const webhookConfigured = data?.config.webhookConfigured ?? false;
+  const webhookUrl =
+    data?.config.webhookUrl || "https://admin.wewin.edu.vn/api/webhooks/fastbots";
+  const webhookExampleUrl = `${webhookUrl}?secret=<secret>`;
+  const [copied, setCopied] = useState(false);
+
+  const copyWebhookUrl = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(webhookExampleUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }, [webhookExampleUrl]);
 
   return (
     <div className="space-y-5">
@@ -187,15 +201,57 @@ export function FastbotsChats({ hideHero = false }: Props) {
             </p>
             <p className="mt-1 break-words text-amber-900/90">
               Thêm FASTBOTS_WEBHOOK_SECRET (≥16 ký tự) vào env, rồi trong
-              Fastbots → Contacts → Contact Settings đặt Endpoint URL:{" "}
-              {data.config.webhookPath}?secret=&lt;secret&gt; (URL public của
-              Admin Panel).
+              Fastbots → Contacts → Contact Settings đặt Endpoint URL (cho cả
+              Contact Created và Contact Updated):
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all rounded-md bg-white/80 px-2 py-1 text-[11px] text-amber-950 ring-1 ring-amber-200">
+                {webhookExampleUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyWebhookUrl()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-amber-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-900"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden />
+                )}
+                {copied ? "Đã copy" : "Copy"}
+              </button>
+            </div>
+            <p className="mt-1.5 text-amber-900/80">
+              Thay <code>&lt;secret&gt;</code> bằng FASTBOTS_WEBHOOK_SECRET.
+              Đây là URL của Admin Panel — không dùng ielts.wewin.edu.vn.
             </p>
           </div>
         ) : (
-          <div className="border-b border-sky-100 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950 sm:px-5">
-            Widget website đồng bộ từng contact/tin qua webhook. Chỉ hiện kênh
-            Website / API từ chatbot AI trên web.
+          <div className="border-b border-sky-100 bg-sky-50/70 px-4 py-3 text-xs text-sky-950 sm:px-5">
+            <p>
+              Widget website đồng bộ từng contact/tin qua webhook. Chỉ hiện kênh
+              Website / API từ chatbot AI trên web.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                Endpoint cho Contact Created + Contact Updated:
+              </span>
+              <code className="min-w-0 flex-1 break-all rounded-md bg-white/80 px-2 py-1 text-[11px] ring-1 ring-sky-200">
+                {webhookExampleUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyWebhookUrl()}
+                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-wewin-navy px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-wewin-navy-hover"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden />
+                )}
+                {copied ? "Đã copy" : "Copy"}
+              </button>
+            </div>
           </div>
         )}
 

@@ -15,6 +15,7 @@ import type {
 import {
   getFastbotsDashboardUrl,
   getFastbotsWebhookSecret,
+  getFastbotsWebhookUrl,
 } from "@/lib/fastbots/webhook-auth";
 
 /** Channels kept in Chat History (website / API bots only). */
@@ -122,6 +123,7 @@ export async function listFastbotsConversations(
       webhookConfigured: Boolean(getFastbotsWebhookSecret()),
       dashboardUrl: getFastbotsDashboardUrl(),
       webhookPath: "/api/webhooks/fastbots",
+      webhookUrl: getFastbotsWebhookUrl(),
     },
   };
 }

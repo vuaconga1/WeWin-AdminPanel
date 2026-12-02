@@ -23,6 +23,8 @@ export type FastbotsChatListResult = {
     webhookConfigured: boolean;
     dashboardUrl: string;
     webhookPath: string;
+    /** Absolute Admin Panel webhook URL (no secret) — paste into Fastbots. */
+    webhookUrl: string;
   };
 };
 

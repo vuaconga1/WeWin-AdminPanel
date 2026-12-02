@@ -20,6 +20,37 @@ export function getFastbotsDashboardUrl(): string {
 }
 
 /**
+ * Public origin of this Admin Panel (production: https://admin.wewin.edu.vn).
+ * Falls back to the production domain when NEXT_PUBLIC_ADMIN_ORIGIN is unset
+ * or invalid. Local dev sets it to http://localhost:3000.
+ */
+export function getAdminOrigin(): string {
+  const raw = process.env.NEXT_PUBLIC_ADMIN_ORIGIN?.trim();
+  if (raw) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        return url.origin;
+      }
+    } catch {
+      // fall through to production default
+    }
+  }
+  return "https://admin.wewin.edu.vn";
+}
+
+/**
+ * Absolute Fastbots webhook URL on the Admin Panel.
+ * Use this exact URL (plus `?secret=<secret>`) for BOTH
+ * "Contact Created" and "Contact Updated" in Fastbots → Contacts →
+ * Contact Settings. Do NOT point it at ielts.wewin.edu.vn — that lands
+ * in the IELTS DB, not the Admin Panel Chat History.
+ */
+export function getFastbotsWebhookUrl(): string {
+  return `${getAdminOrigin()}/api/webhooks/fastbots`;
+}
+
+/**
  * Accept secret via:
  * - Authorization: Bearer <secret>
  * - X-Fastbots-Secret header
