@@ -1,6 +1,7 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { after } from "next/server";
 import type { z } from "zod";
 import { prisma } from "@/lib/db";
 import type { SessionUser } from "@/lib/session";
@@ -12,6 +13,7 @@ import {
   TICKET_STATUSES,
   type TicketStatusValue,
 } from "@/lib/tickets/constants";
+import { notifyTicketReview } from "@/lib/tickets/notify";
 import type {
   bugCreateSchema,
   bugUpdateSchema,
@@ -302,6 +304,11 @@ export async function updateBug(
   input: z.infer<typeof bugUpdateSchema>,
 ) {
   const actorName = displayName(user);
+  const previous = await prisma.bugTicket.findUnique({
+    where: { id },
+    select: { status: true },
+  });
+  if (!previous) throw new TicketError("NOT_FOUND");
   try {
     await prisma.bugTicket.update({
       where: { id },
@@ -330,7 +337,26 @@ export async function updateBug(
     }
     throw err;
   }
-  return getBugDetail(id);
+  const detail = await getBugDetail(id);
+
+  // Moving a ticket into "review" emails admin@wewin.edu.vn (once per transition).
+  if (input.status === "review" && previous.status !== "review") {
+    after(() =>
+      notifyTicketReview({
+        code: detail.code,
+        title: detail.title,
+        system: detail.system,
+        team: detail.team,
+        branch: detail.branch,
+        reporterName: detail.reporterName,
+        priority: detail.priority,
+        owner: detail.owner,
+        resolution: detail.resolution,
+        actorName,
+      }),
+    );
+  }
+  return detail;
 }
 
 /** One photo blob. Without `photoId`, returns the ticket's first photo. */
