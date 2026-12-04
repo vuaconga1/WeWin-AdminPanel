@@ -4,8 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell, CheckCircle2, X } from "lucide-react";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
+import { cachedFetch, peekCache, setCache } from "@/lib/client-cache";
 
 const POLL_MS = 60_000;
+const MY_TASKS_CACHE_KEY = "/api/workspace/my-tasks";
+const MY_TASKS_TTL_MS = 45_000;
 const POPUP_FLAG = "wewin_show_task_notify";
 
 type NoticeTask = {
@@ -44,24 +47,33 @@ export function PanelTaskNotifications() {
   const [open, setOpen] = useState(false);
   const [popup, setPopup] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [data, setData] = useState<Payload | null>(null);
+  const [data, setData] = useState<Payload | null>(() =>
+    peekCache<Payload>(MY_TASKS_CACHE_KEY),
+  );
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const fetchedOnce = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     try {
-      const res = await fetch("/api/workspace/my-tasks", { cache: "no-store" });
-      const body = (await res.json().catch(() => null)) as Payload | null;
-      if (!res.ok) {
-        setError(body?.message || body?.code || "LOAD_FAILED");
-        return null;
-      }
+      const body = await cachedFetch<Payload>(
+        MY_TASKS_CACHE_KEY,
+        async () => {
+          const res = await fetch(MY_TASKS_CACHE_KEY, { cache: "no-store" });
+          const json = (await res.json().catch(() => null)) as Payload | null;
+          if (!res.ok) {
+            throw new Error(json?.message || json?.code || "LOAD_FAILED");
+          }
+          return json as Payload;
+        },
+        MY_TASKS_TTL_MS,
+        { force },
+      );
       setError(null);
       setData(body);
       return body;
-    } catch {
-      setError("FETCH_FAILED");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "FETCH_FAILED");
       return null;
     }
   }, []);
@@ -69,7 +81,7 @@ export function PanelTaskNotifications() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const body = await load();
+      const body = await load(false);
       if (cancelled || fetchedOnce.current) return;
       fetchedOnce.current = true;
       try {
@@ -84,7 +96,7 @@ export function PanelTaskNotifications() {
     })();
 
     const timer = window.setInterval(() => {
-      void load();
+      void load(true);
     }, POLL_MS);
 
     return () => {
@@ -116,6 +128,7 @@ export function PanelTaskNotifications() {
         setError(body?.message || body?.code || "COMPLETE_FAILED");
         return;
       }
+      if (body) setCache(MY_TASKS_CACHE_KEY, body, MY_TASKS_TTL_MS);
       setData(body);
       setError(null);
       refreshSidebarNotices();

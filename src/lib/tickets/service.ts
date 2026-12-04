@@ -122,7 +122,8 @@ export async function listBugs(q: TicketListQuery) {
   const countsWhere = bugWhere(q, false);
   const skip = (q.page - 1) * BUG_PAGE_SIZE;
 
-  const [rows, total, grouped] = await Promise.all([
+  // Derive `total` from the status groupBy instead of running a redundant count().
+  const [rows, grouped] = await Promise.all([
     prisma.bugTicket.findMany({
       where,
       select: bugListSelect,
@@ -130,7 +131,6 @@ export async function listBugs(q: TicketListQuery) {
       skip,
       take: BUG_PAGE_SIZE,
     }),
-    prisma.bugTicket.count({ where }),
     prisma.bugTicket.groupBy({
       by: ["status"],
       where: countsWhere,
@@ -146,6 +146,7 @@ export async function listBugs(q: TicketListQuery) {
     counts[g.status] = g._count._all;
     all += g._count._all;
   }
+  const total = q.status ? counts[q.status] : all;
 
   return {
     items: rows.map(serializeBugRow),
@@ -428,9 +429,10 @@ export async function listFeatures(
   user: SessionUser,
   q: Pick<TicketListQuery, "month" | "q">,
 ) {
-  const [rows, unread, total] = await Promise.all([
+  const where = featureWhere(q);
+  const [rows, unread] = await Promise.all([
     prisma.featureAnnouncement.findMany({
-      where: featureWhere(q),
+      where,
       orderBy: { createdAt: "desc" },
       take: FEATURE_LIMIT,
       select: {
@@ -450,8 +452,11 @@ export async function listFeatures(
     prisma.featureAnnouncement.count({
       where: { reads: { none: { userId: user.id } } },
     }),
-    prisma.featureAnnouncement.count({ where: featureWhere(q) }),
   ]);
+  const total =
+    rows.length === FEATURE_LIMIT
+      ? await prisma.featureAnnouncement.count({ where })
+      : rows.length;
   return { items: rows.map(serializeFeature), total, unread };
 }
 

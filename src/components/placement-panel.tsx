@@ -58,7 +58,7 @@ export function PlacementPanel({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     setLoading(true);
     setError(null);
     try {
@@ -72,7 +72,7 @@ export function PlacementPanel({
       }
       params.set("take", "50");
       const res = await fetch(`/api/placement?${params.toString()}`, {
-        cache: "no-store",
+        cache: force ? "no-store" : "default",
       });
       const body = (await res.json()) as AggregatedPlacement & {
         code?: string;
@@ -216,7 +216,7 @@ export function PlacementPanel({
           </select>
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load(true)}
             className="rounded-lg bg-wewin-navy px-3 py-2 text-sm font-semibold text-white hover:bg-wewin-navy-hover"
           >
             {t(m, "refresh")}

@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -82,7 +82,6 @@ type DialogState =
   | { type: "feature"; feature: FeatureItem | null };
 
 export function TicketsApp({ isAdmin, reporterName, role }: Props) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -90,18 +89,18 @@ export function TicketsApp({ isAdmin, reporterName, role }: Props) {
   const changeTab = useCallback(
     (next: Tab) => {
       setTab(next);
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
     },
-    [pathname, router],
+    [pathname],
   );
 
   useEffect(() => {
     const next = parseTicketTab(tabParam);
     if (next !== tab) setTab(next);
     if (tabParam !== next) {
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
     }
-  }, [tabParam, tab, pathname, router]);
+  }, [tabParam, tab, pathname]);
   const [month, setMonth] = useState(vnCurrentMonth());
   const [team, setTeam] = useState("");
   const [status, setStatus] = useState("");

@@ -24,6 +24,10 @@ import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
 import { SIDEBAR_NOTICES_EVENT } from "@/lib/sidebar-notices-events";
+import { cachedFetch, invalidateCache, peekCache } from "@/lib/client-cache";
+
+const SIDEBAR_NOTICES_CACHE_KEY = "/api/sidebar-notices";
+const SIDEBAR_NOTICES_TTL_MS = 45_000;
 
 type ActiveNav =
   | "home"
@@ -114,7 +118,9 @@ export function AdminShell({
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [notices, setNotices] = useState<SidebarNotices | null>(null);
+  const [notices, setNotices] = useState<SidebarNotices | null>(() =>
+    peekCache<SidebarNotices>(SIDEBAR_NOTICES_CACHE_KEY),
+  );
 
   useInactivityLogout(true);
 
@@ -130,11 +136,20 @@ export function AdminShell({
   useEffect(() => {
     let cancelled = false;
 
-    async function load() {
+    async function load(force = false) {
       try {
-        const res = await fetch("/api/sidebar-notices", { cache: "no-store" });
-        if (!res.ok) return;
-        const body = (await res.json()) as SidebarNotices;
+        const body = await cachedFetch<SidebarNotices>(
+          SIDEBAR_NOTICES_CACHE_KEY,
+          async () => {
+            const res = await fetch("/api/sidebar-notices", {
+              cache: "no-store",
+            });
+            if (!res.ok) throw new Error("NOTICES_FAILED");
+            return (await res.json()) as SidebarNotices;
+          },
+          SIDEBAR_NOTICES_TTL_MS,
+          { force },
+        );
         if (!cancelled) setNotices(body);
       } catch {
         /* sidebar stays usable without counts */
@@ -143,14 +158,15 @@ export function AdminShell({
 
     void load();
     const timer = window.setInterval(() => {
-      void load();
+      void load(true);
     }, NOTICE_POLL_MS);
 
     function onRefresh() {
-      void load();
+      invalidateCache(SIDEBAR_NOTICES_CACHE_KEY);
+      void load(true);
     }
     function onVisible() {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible") void load(false);
     }
     window.addEventListener(SIDEBAR_NOTICES_EVENT, onRefresh);
     document.addEventListener("visibilitychange", onVisible);
@@ -211,6 +227,7 @@ export function AdminShell({
         <Link
           key={opts.key}
           href={opts.href}
+          prefetch={false}
           onClick={() => setOpen(false)}
           className={navItemClass(opts.itemActive, compact)}
           title={title}

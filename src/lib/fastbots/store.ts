@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { FastbotsChatListQuery } from "@/lib/fastbots/schemas";
@@ -6,11 +7,13 @@ import {
   expandFastbotsWebhookRecord,
   extractMessagesFromRawPayload,
   extractWebhookRecords,
+  peekWebhookSummary,
 } from "@/lib/fastbots/normalize";
 import type {
   FastbotsChatDetail,
   FastbotsChatListItem,
   FastbotsChatListResult,
+  FastbotsWebhookEventSummary,
 } from "@/lib/fastbots/types";
 import {
   getFastbotsDashboardUrl,
@@ -20,21 +23,30 @@ import {
 
 /** Channels kept in Chat History (website / API bots only). */
 const EXCLUDED_CHANNELS = ["MESSENGER", "FACEBOOK_COMMENT"] as const;
+const LIST_PREVIEW_CHARS = 280;
 
-function toListItem(row: {
-  id: string;
-  externalId: string;
-  contactName: string | null;
-  contactEmail: string | null;
-  contactPhone: string | null;
-  channel: string | null;
-  conversationType: string | null;
-  lastMessage: string | null;
-  status: FastbotsChatListItem["status"];
-  startedAt: Date | null;
-  closedAt: Date | null;
-  updatedAt: Date;
-}): FastbotsChatListItem {
+function trimPreview(text: string | null): string | null {
+  if (!text || text.length <= LIST_PREVIEW_CHARS) return text;
+  return `${text.slice(0, LIST_PREVIEW_CHARS - 1)}…`;
+}
+
+function toListItem(
+  row: {
+    id: string;
+    externalId: string;
+    contactName: string | null;
+    contactEmail: string | null;
+    contactPhone: string | null;
+    channel: string | null;
+    conversationType: string | null;
+    lastMessage: string | null;
+    status: FastbotsChatListItem["status"];
+    startedAt: Date | null;
+    closedAt: Date | null;
+    updatedAt: Date;
+  },
+  truncateMessage = false,
+): FastbotsChatListItem {
   return {
     id: row.id,
     externalId: row.externalId,
@@ -43,7 +55,7 @@ function toListItem(row: {
     contactPhone: row.contactPhone,
     channel: row.channel,
     conversationType: row.conversationType,
-    lastMessage: row.lastMessage,
+    lastMessage: truncateMessage ? trimPreview(row.lastMessage) : row.lastMessage,
     status: row.status,
     startedAt: row.startedAt?.toISOString() ?? null,
     closedAt: row.closedAt?.toISOString() ?? null,
@@ -55,29 +67,33 @@ export async function listFastbotsConversations(
   query: FastbotsChatListQuery,
 ): Promise<FastbotsChatListResult> {
   const q = query.q.trim();
-  const where: Prisma.FastbotsConversationWhereInput = {
-    AND: [
-      {
-        OR: [
-          { channel: null },
-          { channel: { notIn: [...EXCLUDED_CHANNELS] } },
-        ],
-      },
-      {
-        NOT: [
-          { externalId: { startsWith: "messenger:" } },
-          { externalId: { startsWith: "fbcomment:" } },
-          { externalId: { startsWith: "seed-" } },
-        ],
-      },
-    ],
-  };
+  const hasExplicitChannel = Boolean(query.channel && query.channel !== "ALL");
+  const andClauses: Prisma.FastbotsConversationWhereInput[] = [
+    {
+      NOT: [
+        { externalId: { startsWith: "messenger:" } },
+        { externalId: { startsWith: "fbcomment:" } },
+        { externalId: { startsWith: "seed-" } },
+      ],
+    },
+  ];
+
+  if (!hasExplicitChannel) {
+    andClauses.push({
+      OR: [
+        { channel: null },
+        { channel: { notIn: [...EXCLUDED_CHANNELS] } },
+      ],
+    });
+  }
+
+  const where: Prisma.FastbotsConversationWhereInput = { AND: andClauses };
 
   if (query.status && query.status !== "ALL") {
     where.status = query.status;
   }
 
-  if (query.channel && query.channel !== "ALL") {
+  if (hasExplicitChannel) {
     where.channel = query.channel;
   }
 
@@ -92,7 +108,7 @@ export async function listFastbotsConversations(
     ];
   }
 
-  const [total, rows] = await Promise.all([
+  const [total, rows, webhookStatus] = await Promise.all([
     prisma.fastbotsConversation.count({ where }),
     prisma.fastbotsConversation.findMany({
       where,
@@ -114,16 +130,18 @@ export async function listFastbotsConversations(
         updatedAt: true,
       },
     }),
+    getWebhookDeliveryStatus(),
   ]);
 
   return {
-    items: rows.map(toListItem),
+    items: rows.map((row) => toListItem(row, true)),
     total,
     config: {
       webhookConfigured: Boolean(getFastbotsWebhookSecret()),
       dashboardUrl: getFastbotsDashboardUrl(),
       webhookPath: "/api/webhooks/fastbots",
       webhookUrl: getFastbotsWebhookUrl(),
+      webhookStatus,
     },
   };
 }
@@ -259,4 +277,102 @@ export async function backfillFastbotsConversationsFromRaw(): Promise<{
     upserted += result.upserted;
   }
   return { processed: rows.length, upserted };
+}
+
+export type FastbotsWebhookOutcome =
+  | "ACCEPTED"
+  | "SKIPPED"
+  | "INVALID_INPUT"
+  | "UNAUTHORIZED"
+  | "RATE_LIMITED"
+  | "NOT_CONFIGURED"
+  | "SERVER_ERROR";
+
+function hashIp(ip: string | null): string | null {
+  if (!ip) return null;
+  return createHash("sha256").update(ip).digest("hex").slice(0, 32);
+}
+
+/**
+ * Best-effort delivery audit — FastBots only fires contact.created /
+ * contact.updated, so a missing conversation is usually a send-side gap,
+ * not a parse bug. This table makes that visible in the Admin UI.
+ * Never stores the secret or the raw payload. Never throws.
+ */
+export async function recordWebhookEvent(input: {
+  outcome: FastbotsWebhookOutcome;
+  raw?: unknown;
+  bodyBytes?: number | null;
+  upserted?: number | null;
+  skipped?: number | null;
+  clientIp?: string | null;
+}): Promise<void> {
+  try {
+    const summary =
+      input.raw != null
+        ? peekWebhookSummary(input.raw)
+        : { eventType: null, externalId: null, channel: null };
+    await prisma.fastbotsWebhookEvent.create({
+      data: {
+        outcome: input.outcome,
+        eventType: summary.eventType,
+        externalId: summary.externalId,
+        channel: summary.channel,
+        bodyBytes: input.bodyBytes ?? null,
+        upserted: input.upserted ?? null,
+        skipped: input.skipped ?? null,
+        ipHash: hashIp(input.clientIp ?? null),
+      },
+    });
+  } catch (error) {
+    console.error("[fastbots-webhook-audit]", error);
+  }
+}
+
+export async function getRecentWebhookEvents(
+  take = 10,
+): Promise<FastbotsWebhookEventSummary[]> {
+  const rows = await prisma.fastbotsWebhookEvent.findMany({
+    orderBy: [{ receivedAt: "desc" }],
+    take: Math.min(Math.max(take, 1), 50),
+    select: {
+      id: true,
+      receivedAt: true,
+      outcome: true,
+      eventType: true,
+      externalId: true,
+      channel: true,
+      upserted: true,
+      skipped: true,
+    },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    receivedAt: row.receivedAt.toISOString(),
+    outcome: row.outcome,
+    eventType: row.eventType,
+    externalId: row.externalId,
+    channel: row.channel,
+    upserted: row.upserted,
+    skipped: row.skipped,
+  }));
+}
+
+async function getWebhookDeliveryStatus(): Promise<{
+  lastReceivedAt: string | null;
+  lastOutcome: string | null;
+  recent: FastbotsWebhookEventSummary[];
+}> {
+  try {
+    const recent = await getRecentWebhookEvents(10);
+    const last = recent[0];
+    return {
+      lastReceivedAt: last?.receivedAt ?? null,
+      lastOutcome: last?.outcome ?? null,
+      recent,
+    };
+  } catch (error) {
+    console.error("[fastbots-webhook-status]", error);
+    return { lastReceivedAt: null, lastOutcome: null, recent: [] };
+  }
 }

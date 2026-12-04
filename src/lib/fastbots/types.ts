@@ -16,6 +16,17 @@ export type FastbotsChatListItem = {
   updatedAt: string;
 };
 
+export type FastbotsWebhookEventSummary = {
+  id: string;
+  receivedAt: string;
+  outcome: string;
+  eventType: string | null;
+  externalId: string | null;
+  channel: string | null;
+  upserted: number | null;
+  skipped: number | null;
+};
+
 export type FastbotsChatListResult = {
   items: FastbotsChatListItem[];
   total: number;
@@ -25,6 +36,11 @@ export type FastbotsChatListResult = {
     webhookPath: string;
     /** Absolute Admin Panel webhook URL (no secret) — paste into Fastbots. */
     webhookUrl: string;
+    webhookStatus: {
+      lastReceivedAt: string | null;
+      lastOutcome: string | null;
+      recent: FastbotsWebhookEventSummary[];
+    };
   };
 };
 

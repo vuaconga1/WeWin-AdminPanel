@@ -43,10 +43,7 @@ export async function getSidebarNotices(
     assignees: { some: { email } },
   };
 
-  const [workspaceWork, taskNames, featureGroups] = await Promise.all([
-    email
-      ? prisma.workspaceTask.count({ where: openTasks })
-      : Promise.resolve(0),
+  const [taskNames, featureGroups] = await Promise.all([
     email
       ? prisma.workspaceTask.findMany({
           where: openTasks,
@@ -65,6 +62,12 @@ export async function getSidebarNotices(
       _count: { _all: true },
     }),
   ]);
+
+  // Only hit count() when the capped scan actually reached the limit.
+  const workspaceWork =
+    email && taskNames.length === TASK_NAME_TAKE
+      ? await prisma.workspaceTask.count({ where: openTasks })
+      : taskNames.length;
 
   const products: Partial<Record<ProductId, NoticeSlice>> = {};
 

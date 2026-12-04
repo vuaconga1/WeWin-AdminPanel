@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
+import { NavigationProgress } from "@/components/navigation-progress";
 import "./globals.css";
 
 const beVietnam = Be_Vietnam_Pro({
@@ -21,7 +22,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi">
-      <body className={`${beVietnam.variable} antialiased`}>{children}</body>
+      <body className={`${beVietnam.variable} antialiased`}>
+        <NavigationProgress />
+        {children}
+      </body>
     </html>
   );
 }

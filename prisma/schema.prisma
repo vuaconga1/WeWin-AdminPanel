@@ -115,13 +115,37 @@ model FastbotsConversation {
 
   @@index([status, startedAt])
   @@index([channel, startedAt])
+  @@index([status, channel, startedAt, updatedAt])
   @@index([startedAt])
   @@index([startedAt, updatedAt])
   @@index([updatedAt])
   @@index([contactEmail])
-  /// ILIKE search on contact fields (pg_trgm).
+  /// ILIKE search on contact/chat fields (pg_trgm).
   @@index([contactName(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_contactName_trgm_idx")
   @@index([contactEmail(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_contactEmail_trgm_idx")
+  @@index([externalId(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_externalId_trgm_idx")
+  @@index([contactPhone(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_contactPhone_trgm_idx")
+  @@index([lastMessage(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_lastMessage_trgm_idx")
+  @@index([channel(ops: raw("gin_trgm_ops"))], type: Gin, map: "FastbotsConversation_channel_trgm_idx")
+}
+
+/// One row per POST to /api/webhooks/fastbots — delivery audit so drops
+/// (401/503/400/skip) are visible from the Admin UI instead of silent.
+/// Never stores the secret or the raw payload body.
+model FastbotsWebhookEvent {
+  id          String   @id @default(cuid())
+  receivedAt  DateTime @default(now())
+  outcome     String
+  eventType   String?
+  externalId  String?
+  channel     String?
+  bodyBytes   Int?
+  upserted    Int?
+  skipped     Int?
+  ipHash      String?
+
+  @@index([receivedAt])
+  @@index([outcome, receivedAt])
 }
 
 /// Latest Sale Pipeline snapshot pushed by Apps Script (NTL / XVNT).
@@ -247,6 +271,7 @@ model WorkspaceTask {
   completions  WorkspaceTaskCompletion[]
 
   @@index([teamId, status, dueDate])
+  @@index([status, dueDate])
   @@index([projectId])
   @@index([parentId])
   @@index([dueDate])
@@ -328,6 +353,7 @@ model BugTicket {
   @@index([createdAt])
   @@index([status, createdAt])
   @@index([team, createdAt])
+  @@index([team, status, createdAt])
   @@index([reporterId, createdAt])
   /// ILIKE search (pg_trgm).
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_title_trgm_idx")
@@ -382,6 +408,7 @@ model FeatureAnnouncement {
   reads         FeatureRead[]
 
   @@index([createdAt])
+  @@index([system])
 }
 
 model FeatureRead {

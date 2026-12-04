@@ -401,3 +401,22 @@ export function extractWebhookRecords(body: unknown): Record<string, unknown>[] 
 
   return [root];
 }
+
+export type FastbotsWebhookSummary = {
+  eventType: string | null;
+  externalId: string | null;
+  channel: string | null;
+};
+
+/** Lightweight peek at the first record — used only for delivery auditing. */
+export function peekWebhookSummary(body: unknown): FastbotsWebhookSummary {
+  const [first] = extractWebhookRecords(body);
+  if (!first) return { eventType: null, externalId: null, channel: null };
+  const expanded = expandFastbotsWebhookRecord(first);
+  const row = expanded[0];
+  return {
+    eventType: asString(first.event ?? first.type, 80),
+    externalId: row?.externalId ?? null,
+    channel: row?.channel ?? null,
+  };
+}

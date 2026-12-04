@@ -78,7 +78,7 @@ export function DailyTalkPanel({
   const [loading, setLoading] = useState(true);
   const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     setLoading(true);
     setError(null);
     try {
@@ -93,7 +93,7 @@ export function DailyTalkPanel({
         if (to) params.set("to", to);
       }
       const res = await fetch(`/api/dailytalk-admin?${params.toString()}`, {
-        cache: "no-store",
+        cache: force ? "no-store" : "default",
       });
       const body = (await res.json()) as DailyTalkAdminResult & {
         code?: string;
@@ -217,7 +217,7 @@ export function DailyTalkPanel({
           )}
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load(true)}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-wewin-border bg-white px-3 text-sm font-semibold text-wewin-navy hover:bg-zinc-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden />

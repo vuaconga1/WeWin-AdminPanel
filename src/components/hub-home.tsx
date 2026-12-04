@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
@@ -20,6 +20,10 @@ import {
 import { FastbotsChats } from "@/components/fastbots-chats";
 import { PanelTopbar, panelRoleLabel } from "@/components/panel-topbar";
 import type { DashboardOverview } from "@/lib/aggregate-dashboard";
+import { cachedFetch, peekCache } from "@/lib/client-cache";
+
+const DASHBOARD_CACHE_KEY = "/api/dashboard";
+const DASHBOARD_TTL_MS = 45_000;
 
 type HubSection = "placement" | "chats" | "sale-pipeline" | "working-schedule";
 
@@ -171,7 +175,6 @@ export function HubHome({
   userName: string;
   role: string;
 }) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -182,55 +185,81 @@ export function HubHome({
   const changeSection = useCallback(
     (next: HubSection) => {
       setSection(next);
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
     },
-    [pathname, router],
+    [pathname],
   );
 
   useEffect(() => {
     const next = parseHomeTab(tabParam, canViewSalePipeline);
     if (next !== section) setSection(next);
-    // Normalize URL so the active tab is always visible in the address bar.
+    // Normalize URL in-place without triggering a full RSC re-fetch.
     if (tabParam !== next) {
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
     }
-  }, [tabParam, canViewSalePipeline, section, pathname, router]);
-  const [data, setData] = useState<DashboardOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  }, [tabParam, canViewSalePipeline, section, pathname]);
+  const [data, setData] = useState<DashboardOverview | null>(() =>
+    peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY),
+  );
+  const [loading, setLoading] = useState(() => !data);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const load = useCallback(async () => {
-    if (section !== "placement") return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/dashboard", { cache: "no-store" });
-      const body = (await res.json().catch(() => null)) as
-        | DashboardOverview
-        | { code?: string; error?: string }
-        | null;
-      if (!res.ok) {
+  const load = useCallback(
+    async (force = false) => {
+      if (section !== "placement") return;
+      if (!force) {
+        const cached = peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY);
+        if (cached) {
+          setData(cached);
+          setError(null);
+          setLoading(false);
+          return;
+        }
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const body = await cachedFetch<DashboardOverview>(
+          DASHBOARD_CACHE_KEY,
+          async () => {
+            const res = await fetch(DASHBOARD_CACHE_KEY, {
+              cache: force ? "no-store" : "default",
+            });
+            const json = (await res.json().catch(() => null)) as
+              | DashboardOverview
+              | { code?: string; error?: string }
+              | null;
+            if (!res.ok) {
+              throw new Error(
+                (json as { code?: string } | null)?.code ||
+                  (json as { error?: string } | null)?.error ||
+                  "Không tải được dashboard.",
+              );
+            }
+            return json as DashboardOverview;
+          },
+          DASHBOARD_TTL_MS,
+          { force },
+        );
+        setData(body);
+      } catch (err) {
         setError(
-          (body as { code?: string } | null)?.code ||
-            (body as { error?: string } | null)?.error ||
-            "Không tải được dashboard.",
+          err instanceof Error && err.message
+            ? err.message
+            : "Không tải được dashboard.",
         );
         setData(null);
-        return;
+      } finally {
+        setLoading(false);
       }
-      setData(body as DashboardOverview);
-    } catch {
-      setError("Không tải được dashboard.");
-      setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [section]);
+    },
+    [section],
+  );
 
   useEffect(() => {
     if (section !== "placement") return;
-    void load();
+    void load(false);
   }, [load, section]);
 
   const total = data?.stats.totalAttempts ?? 0;
@@ -267,7 +296,7 @@ export function HubHome({
         roleLabel={panelRoleLabel(role)}
         refreshing={loading && section === "placement"}
         onRefresh={() => {
-          if (section === "placement") void load();
+          if (section === "placement") void load(true);
           else setRefreshKey((key) => key + 1);
         }}
       />
@@ -366,7 +395,7 @@ export function HubHome({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void load()}
+                    onClick={() => void load(true)}
                     className="rounded-lg bg-wewin-navy px-3 py-2 text-sm font-semibold text-white hover:bg-wewin-navy-hover"
                   >
                     Làm mới
