@@ -286,3 +286,109 @@ model WorkspaceWeeklyDispatch {
 
   @@index([sentAt])
 }
+
+/// IT Help Desk — bug tickets reported by staff, handled by IT (ADMIN).
+enum TicketStatus {
+  open
+  review
+  fixed
+  user_error
+}
+
+enum TicketPriority {
+  normal
+  high
+  urgent
+}
+
+model BugTicket {
+  id           String            @id @default(cuid())
+  /// Human readable code, e.g. BUG-20261204-A1B2C.
+  code         String            @unique
+  title        String
+  system       String
+  team         String
+  branch       String            @default("NTL")
+  reporterId   String?
+  reporterName String
+  description  String            @db.Text
+  priority     TicketPriority    @default(normal)
+  status       TicketStatus      @default(open)
+  owner        String?
+  resolution   String            @default("") @db.Text
+  /// Denormalised flag so list queries never touch the attachment blob.
+  hasPhoto     Boolean                  @default(false)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  attachments  BugTicketAttachment[]
+  history      BugTicketHistory[]
+
+  /// Month / newest-first list, optionally narrowed by status or team.
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@index([team, createdAt])
+  @@index([reporterId, createdAt])
+  /// ILIKE search (pg_trgm).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_title_trgm_idx")
+  @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_code_trgm_idx")
+  @@index([system(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_system_trgm_idx")
+  @@index([reporterName(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_reporterName_trgm_idx")
+  @@index([owner(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_owner_trgm_idx")
+}
+
+/// Screenshot blobs kept off the hot list table (1:N, loaded on demand).
+model BugTicketAttachment {
+  id        String    @id @default(cuid())
+  ticketId  String
+  ticket    BugTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  /// Display order within the ticket (0-based, upload order).
+  position  Int       @default(0)
+  mimeType  String
+  data      Bytes
+  createdAt DateTime  @default(now())
+
+  /// Detail page loads one ticket's photos in display order.
+  @@index([ticketId, position])
+}
+
+model BugTicketHistory {
+  id        String       @id @default(cuid())
+  ticketId  String
+  ticket    BugTicket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  status    TicketStatus
+  owner     String?
+  note      String       @default("") @db.Text
+  actorName String
+  createdAt DateTime     @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+/// "What's new" announcements published by IT.
+model FeatureAnnouncement {
+  id            String        @id @default(cuid())
+  title         String
+  system        String
+  version       String        @default("")
+  effectiveDate DateTime      @db.Date
+  authorId      String?
+  authorName    String
+  description   String        @db.Text
+  guide         String        @default("") @db.Text
+  url           String        @default("")
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  reads         FeatureRead[]
+
+  @@index([createdAt])
+}
+
+model FeatureRead {
+  announcementId String
+  userId         String
+  announcement   FeatureAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  readAt         DateTime            @default(now())
+
+  @@id([announcementId, userId])
+  @@index([userId])
+}

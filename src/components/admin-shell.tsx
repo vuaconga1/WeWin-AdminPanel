@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Shield,
+  Ticket,
   Users,
   X,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 type ActiveNav =
   | "home"
   | "workspace"
+  | "tickets"
   | "admin"
   | "admin-accounts"
   | ProductId;
@@ -154,6 +156,16 @@ export function AdminShell({
           >
             <Briefcase className="h-4 w-4 shrink-0" aria-hidden />
             {!compact ? <span>{t(m, "navWorkspace")}</span> : null}
+          </Link>
+
+          <Link
+            href="/tickets"
+            onClick={() => setOpen(false)}
+            className={navItemClass(active === "tickets", compact)}
+            title={t(m, "navTickets")}
+          >
+            <Ticket className="h-4 w-4 shrink-0" aria-hidden />
+            {!compact ? <span>{t(m, "navTickets")}</span> : null}
           </Link>
 
           {isAdmin ? (

@@ -2,6 +2,7 @@
   "brand": "WeWIN Admin Panel",
   "navHome": "Home",
   "navWorkspace": "Workspace",
+  "navTickets": "Ticket",
   "navAdmin": "Admin",
   "navAdminAccounts": "Accounts",
   "navAdminLogs": "Auth logs",
