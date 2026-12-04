@@ -2,6 +2,7 @@ import { Prisma, type PlacementBranch } from "@prisma/client";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { attemptBridgeUrl } from "@/lib/embed-sso";
 import { COOKIE_NAME } from "@/lib/session";
 
 export type HubBranch = "NTL" | "XVNT";
@@ -207,13 +208,18 @@ async function fetchRemoteHub(
           detailUrl: `/api/cambridge-sso?attempt=${encodeURIComponent(row.id)}`,
         };
       }
+      // IELTS: open via the attempt SSO bridge (like Cambridge) so the
+      // IELTS site sets its native admin cookie instead of bouncing to
+      // /login. Falls back to the direct result URL when slug is absent.
       return {
         ...row,
         source: sourceId,
-        detailUrl: absolutizeDetailUrl(row.detailUrl, publicOrigin, {
-          slug: row.testSlug,
-          id: row.id,
-        }),
+        detailUrl:
+          attemptBridgeUrl("ielts", row.id, row.testSlug) ??
+          absolutizeDetailUrl(row.detailUrl, publicOrigin, {
+            slug: row.testSlug,
+            id: row.id,
+          }),
       };
     });
     return { items, status: { ok: true } };

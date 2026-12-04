@@ -340,8 +340,8 @@ function buildBoard(
 export async function getWorkspaceBoard(
   user: SessionUser,
 ): Promise<WorkspaceBoard> {
-  // STAFF panel accounts always belong in the HR directory; position/team come later.
-  if (user.role === "STAFF" && user.email) {
+  // OFFICE/ACA panel accounts always belong in the HR directory; position/team come later.
+  if ((user.role === "OFFICE" || user.role === "ACA") && user.email) {
     await ensureActiveHrStaff({
       email: user.email,
       username: user.username,

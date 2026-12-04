@@ -513,6 +513,24 @@ export async function setFeatureRead(
   }
 }
 
+/** Opening the features tab counts as read for every current announcement. */
+export async function markAllFeaturesRead(user: SessionUser) {
+  const unread = await prisma.featureAnnouncement.findMany({
+    where: { reads: { none: { userId: user.id } } },
+    select: { id: true },
+    take: FEATURE_LIMIT,
+  });
+  if (unread.length === 0) return { marked: 0 };
+  await prisma.featureRead.createMany({
+    data: unread.map((row) => ({
+      announcementId: row.id,
+      userId: user.id,
+    })),
+    skipDuplicates: true,
+  });
+  return { marked: unread.length };
+}
+
 // ---------------------------------------------------------------------------
 // Archive + export
 // ---------------------------------------------------------------------------

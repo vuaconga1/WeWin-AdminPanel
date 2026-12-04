@@ -1,4 +1,5 @@
 import {
+  canViewSalePipeline,
   getSessionUser,
   isAdminRole,
   isPanelRole,
@@ -25,6 +26,19 @@ export async function requireAdminApi(): Promise<
   if (!user) return { ok: false, status: 401, code: "LOGIN_REQUIRED" };
   if (!isAdminRole(user.role)) {
     return { ok: false, status: 403, code: "ADMIN_REQUIRED" };
+  }
+  return { ok: true, user };
+}
+
+/** Sale Pipeline API — ADMIN and OFFICE only; ACA is rejected server-side. */
+export async function requireSalePipelineApi(): Promise<
+  | { ok: true; user: SessionUser }
+  | { ok: false; status: 401 | 403; code: string }
+> {
+  const user = await getSessionUser();
+  if (!user) return { ok: false, status: 401, code: "LOGIN_REQUIRED" };
+  if (!canViewSalePipeline(user.role)) {
+    return { ok: false, status: 403, code: "SALE_PIPELINE_FORBIDDEN" };
   }
   return { ok: true, user };
 }

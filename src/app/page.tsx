@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { HubHome } from "@/components/hub-home";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
+import { canViewSalePipeline } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +12,19 @@ export default async function HomePage() {
   const products = listProducts();
   return (
     <AdminShell user={user} products={products} active="home">
-      <HubHome />
+      <Suspense
+        fallback={
+          <div className="rounded-2xl border border-wewin-border bg-white p-8 text-center text-sm text-zinc-500">
+            Đang tải…
+          </div>
+        }
+      >
+        <HubHome
+          canViewSalePipeline={canViewSalePipeline(user.role)}
+          userName={user.fullName || user.username}
+          role={user.role}
+        />
+      </Suspense>
     </AdminShell>
   );
 }

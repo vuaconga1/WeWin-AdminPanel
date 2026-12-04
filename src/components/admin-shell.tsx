@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
+  Bell,
   BookOpen,
   Briefcase,
   ChevronLeft,
@@ -21,6 +22,8 @@ import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
 import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
+import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
+import { SIDEBAR_NOTICES_EVENT } from "@/lib/sidebar-notices-events";
 
 type ActiveNav =
   | "home"
@@ -39,20 +42,66 @@ type Props = {
 };
 
 const SIDEBAR_COLLAPSED_KEY = "wewin_admin_sidebar_collapsed";
+const NOTICE_POLL_MS = 60_000;
 
 function navItemClass(active: boolean, compact: boolean) {
   if (compact) {
-    return `mx-1 flex items-center justify-center rounded-full p-2.5 text-sm font-medium transition ${
+    return `relative mx-1 flex items-center justify-center rounded-full p-2.5 text-sm font-medium transition ${
       active
         ? "wewin-nav-active text-white"
         : "text-zinc-600 hover:bg-white/70 hover:text-zinc-900"
     }`;
   }
-  return `mx-1 flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition ${
+  return `relative mx-1 flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition ${
     active
       ? "wewin-nav-active text-white"
       : "text-zinc-600 hover:bg-white/70 hover:text-zinc-900"
   }`;
+}
+
+function noticeTotal(slice?: NoticeSlice) {
+  return (slice?.work ?? 0) + (slice?.news ?? 0);
+}
+
+function noticeHint(slice?: NoticeSlice) {
+  if (!slice) return "";
+  const parts: string[] = [];
+  if (slice.work > 0) parts.push(`${slice.work} việc chưa xong`);
+  if (slice.news > 0) parts.push(`${slice.news} thông báo mới`);
+  return parts.join(" · ");
+}
+
+function NoticeBadge({
+  count,
+  active,
+  compact,
+}: {
+  count: number;
+  active: boolean;
+  compact: boolean;
+}) {
+  if (count <= 0) return null;
+  const label = count > 99 ? "99+" : String(count);
+  const pill = (
+    <span className="grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">
+      {label}
+    </span>
+  );
+  if (compact) {
+    return (
+      <span className="absolute -right-1 -top-1" aria-hidden>
+        {pill}
+      </span>
+    );
+  }
+  return (
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1" aria-hidden>
+      <Bell
+        className={`h-3.5 w-3.5 ${active ? "text-white" : "text-rose-600"}`}
+      />
+      {pill}
+    </span>
+  );
 }
 
 export function AdminShell({
@@ -65,6 +114,7 @@ export function AdminShell({
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [notices, setNotices] = useState<SidebarNotices | null>(null);
 
   useInactivityLogout(true);
 
@@ -75,6 +125,41 @@ export function AdminShell({
     } catch {
       /* ignore */
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const res = await fetch("/api/sidebar-notices", { cache: "no-store" });
+        if (!res.ok) return;
+        const body = (await res.json()) as SidebarNotices;
+        if (!cancelled) setNotices(body);
+      } catch {
+        /* sidebar stays usable without counts */
+      }
+    }
+
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, NOTICE_POLL_MS);
+
+    function onRefresh() {
+      void load();
+    }
+    function onVisible() {
+      if (document.visibilityState === "visible") void load();
+    }
+    window.addEventListener(SIDEBAR_NOTICES_EVENT, onRefresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener(SIDEBAR_NOTICES_EVENT, onRefresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   function toggleCollapsed() {
@@ -91,10 +176,17 @@ export function AdminShell({
 
   const displayName = user.fullName || user.username;
   const isAdmin = user.role === "ADMIN";
-  const roleLabel = isAdmin ? t(m, "roleAdmin") : t(m, "roleStaff");
+  const isAca = user.role === "ACA";
+  const roleLabel = isAdmin
+    ? t(m, "roleAdmin")
+    : isAca
+      ? t(m, "roleAca")
+      : t(m, "roleOffice");
   const accountStatus = isAdmin
     ? t(m, "accountStatusAdmin")
-    : t(m, "accountStatusStaff");
+    : isAca
+      ? t(m, "accountStatusAca")
+      : t(m, "accountStatusOffice");
   const initials =
     displayName
       .split(/\s+/)
@@ -104,6 +196,42 @@ export function AdminShell({
       .join("") || "A";
 
   function SidebarBody({ compact }: { compact: boolean }) {
+    function item(opts: {
+      href: string;
+      itemActive: boolean;
+      title: string;
+      icon: ReactNode;
+      notice?: NoticeSlice;
+      key?: string;
+    }) {
+      const hint = noticeHint(opts.notice);
+      const count = noticeTotal(opts.notice);
+      const title = hint ? `${opts.title} · ${hint}` : opts.title;
+      return (
+        <Link
+          key={opts.key}
+          href={opts.href}
+          onClick={() => setOpen(false)}
+          className={navItemClass(opts.itemActive, compact)}
+          title={title}
+          aria-label={title}
+        >
+          <span className="relative shrink-0">
+            {opts.icon}
+            {compact ? (
+              <NoticeBadge count={count} active={opts.itemActive} compact />
+            ) : null}
+          </span>
+          {!compact ? (
+            <span className="min-w-0 flex-1 truncate">{opts.title}</span>
+          ) : null}
+          {!compact ? (
+            <NoticeBadge count={count} active={opts.itemActive} compact={false} />
+          ) : null}
+        </Link>
+      );
+    }
+
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="border-b border-wewin-border/70 pb-4 px-1">
@@ -138,56 +266,41 @@ export function AdminShell({
         </div>
 
         <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-4">
-          <Link
-            href="/"
-            onClick={() => setOpen(false)}
-            className={navItemClass(active === "home", compact)}
-            title={t(m, "navHome")}
-          >
-            <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />
-            {!compact ? <span>{t(m, "navHome")}</span> : null}
-          </Link>
-
-          <Link
-            href="/workspace"
-            onClick={() => setOpen(false)}
-            className={navItemClass(active === "workspace", compact)}
-            title={t(m, "navWorkspace")}
-          >
-            <Briefcase className="h-4 w-4 shrink-0" aria-hidden />
-            {!compact ? <span>{t(m, "navWorkspace")}</span> : null}
-          </Link>
-
-          <Link
-            href="/tickets"
-            onClick={() => setOpen(false)}
-            className={navItemClass(active === "tickets", compact)}
-            title={t(m, "navTickets")}
-          >
-            <Ticket className="h-4 w-4 shrink-0" aria-hidden />
-            {!compact ? <span>{t(m, "navTickets")}</span> : null}
-          </Link>
+          {item({
+            href: "/",
+            itemActive: active === "home",
+            title: t(m, "navHome"),
+            icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
+          })}
+          {item({
+            href: "/workspace",
+            itemActive: active === "workspace",
+            title: t(m, "navWorkspace"),
+            icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
+            notice: notices?.workspace,
+          })}
+          {item({
+            href: "/tickets",
+            itemActive: active === "tickets",
+            title: t(m, "navTickets"),
+            icon: <Ticket className="h-4 w-4 shrink-0" aria-hidden />,
+            notice: notices?.tickets,
+          })}
 
           {isAdmin ? (
             <>
-              <Link
-                href="/admin/accounts"
-                onClick={() => setOpen(false)}
-                className={navItemClass(active === "admin-accounts", compact)}
-                title={t(m, "navAdminAccounts")}
-              >
-                <Users className="h-4 w-4 shrink-0" aria-hidden />
-                {!compact ? <span>{t(m, "navAdminAccounts")}</span> : null}
-              </Link>
-              <Link
-                href="/admin"
-                onClick={() => setOpen(false)}
-                className={navItemClass(active === "admin", compact)}
-                title={t(m, "navAdminLogs")}
-              >
-                <Shield className="h-4 w-4 shrink-0" aria-hidden />
-                {!compact ? <span>{t(m, "navAdminLogs")}</span> : null}
-              </Link>
+              {item({
+                href: "/admin/accounts",
+                itemActive: active === "admin-accounts",
+                title: t(m, "navAdminAccounts"),
+                icon: <Users className="h-4 w-4 shrink-0" aria-hidden />,
+              })}
+              {item({
+                href: "/admin",
+                itemActive: active === "admin",
+                title: t(m, "navAdminLogs"),
+                icon: <Shield className="h-4 w-4 shrink-0" aria-hidden />,
+              })}
             </>
           ) : null}
 
@@ -201,20 +314,14 @@ export function AdminShell({
 
           {products.map((p) => {
             const label = locale === "en" ? p.nameEn : p.nameVi;
-            return (
-              <Link
-                key={p.id}
-                href={p.href}
-                onClick={() => setOpen(false)}
-                title={label}
-                className={navItemClass(active === p.id, compact)}
-              >
-                <BookOpen className="h-4 w-4 shrink-0" aria-hidden />
-                {!compact ? (
-                  <span className="min-w-0 flex-1 truncate">{label}</span>
-                ) : null}
-              </Link>
-            );
+            return item({
+              key: p.id,
+              href: p.href,
+              itemActive: active === p.id,
+              title: label,
+              icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
+              notice: notices?.products[p.id],
+            });
           })}
         </nav>
       </div>
@@ -235,12 +342,11 @@ export function AdminShell({
           </button>
 
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-wewin-gold">
-              WeWIN Education
-            </p>
-            <p className="truncate text-sm font-semibold text-white/90">
-              {t(m, "brand")}
-            </p>
+            <img
+              src="/wewin-logo.png"
+              alt="WeWIN Education"
+              className="h-9 w-auto mix-blend-screen"
+            />
           </div>
 
           <PanelTaskNotifications />

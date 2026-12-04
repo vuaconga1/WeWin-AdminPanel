@@ -47,14 +47,14 @@ async function main() {
   });
 
   const staffEmail = (
-    process.env.STAFF_SEED_EMAIL?.trim() || "staff@wewin.local"
+    process.env.OFFICE_SEED_EMAIL?.trim() || "staff@wewin.local"
   ).toLowerCase();
   const staffUsername =
-    process.env.STAFF_SEED_USERNAME?.trim() ||
+    process.env.OFFICE_SEED_USERNAME?.trim() ||
     staffEmail.split("@")[0] ||
     "staff";
   const staffPassword =
-    process.env.STAFF_SEED_PASSWORD?.trim() ||
+    process.env.OFFICE_SEED_PASSWORD?.trim() ||
     (process.env.NODE_ENV === "production" ? "" : "Staff123!");
   if (staffPassword.length >= 8) {
     const staffHash = hashSync(staffPassword, 12);
@@ -63,15 +63,15 @@ async function main() {
       update: {
         username: staffUsername,
         passwordHash: staffHash,
-        fullName: "WeWIN Staff",
-        role: AdminRole.STAFF,
+        fullName: "WeWIN Office",
+        role: AdminRole.OFFICE,
       },
       create: {
         email: staffEmail,
         username: staffUsername,
         passwordHash: staffHash,
-        fullName: "WeWIN Staff",
-        role: AdminRole.STAFF,
+        fullName: "WeWIN Office",
+        role: AdminRole.OFFICE,
       },
     });
   }
@@ -247,7 +247,7 @@ async function main() {
     },
     {
       email: staffEmail,
-      fullName: "WeWIN Staff",
+      fullName: "WeWIN Office",
       position: "Nhân sự",
       hrTeam: "Công nghệ",
     },

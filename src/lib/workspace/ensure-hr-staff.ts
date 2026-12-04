@@ -14,7 +14,7 @@ function displayName(person: PanelPerson, email: string): string {
 }
 
 /**
- * Ensure a panel STAFF account appears in the Workspace HR directory.
+ * Ensure a panel OFFICE/ACA account appears in the Workspace HR directory.
  * Does not overwrite position / hrTeam (HR fills those later).
  */
 export async function ensureActiveHrStaff(
@@ -56,7 +56,7 @@ export async function ensureActiveHrStaff(
 }
 
 /**
- * Keep HrStaff in sync when a STAFF panel account email changes.
+ * Keep HrStaff in sync when an OFFICE/ACA panel account email changes.
  */
 export async function syncHrStaffEmailChange(opts: {
   previousEmail: string;
@@ -131,10 +131,10 @@ export async function deactivateHrStaffByEmail(email: string): Promise<void> {
   });
 }
 
-/** Backfill all AdminUser STAFF rows into HrStaff (idempotent). */
+/** Backfill all AdminUser OFFICE/ACA rows into HrStaff (idempotent). */
 export async function backfillStaffIntoHrDirectory(): Promise<number> {
   const staff = await prisma.adminUser.findMany({
-    where: { role: "STAFF" },
+    where: { role: { in: ["OFFICE", "ACA"] } },
     select: { email: true, username: true, fullName: true },
   });
 

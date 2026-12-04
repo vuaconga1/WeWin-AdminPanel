@@ -1,7 +1,9 @@
 "use client";
 
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
+import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 import "./workspace.css";
 
 type Status = "todo" | "doing" | "blocked" | "done";
@@ -80,6 +82,20 @@ const PAGES: Record<PageKey, string> = {
   teams: "Team & nhân sự",
 };
 
+function parseWorkspacePage(value: string | null): PageKey {
+  if (
+    value === "dashboard" ||
+    value === "projects" ||
+    value === "tasks" ||
+    value === "my-tasks" ||
+    value === "timeline" ||
+    value === "teams"
+  ) {
+    return value;
+  }
+  return "dashboard";
+}
+
 const STATUSES: Record<Status, string> = {
   todo: "Chưa bắt đầu",
   doing: "Đang làm",
@@ -126,8 +142,27 @@ async function readError(res: Response): Promise<string> {
 }
 
 export function WorkspaceApp() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
   const [board, setBoard] = useState<Board | null>(null);
-  const [page, setPage] = useState<PageKey>("dashboard");
+  const [page, setPage] = useState<PageKey>(() => parseWorkspacePage(tabParam));
+  const goToPage = useCallback(
+    (next: PageKey) => {
+      setPage(next);
+      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+    },
+    [pathname, router],
+  );
+
+  useEffect(() => {
+    const next = parseWorkspacePage(tabParam);
+    if (next !== page) setPage(next);
+    if (tabParam !== next) {
+      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+    }
+  }, [tabParam, page, pathname, router]);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(
@@ -206,6 +241,13 @@ export function WorkspaceApp() {
       el.close();
     }
   }, [editor, detailTask]);
+
+  // "Công việc" (all tasks) is admin-only. OFFICE/ACA only see "Công việc của tôi".
+  useEffect(() => {
+    if (board && !board.user.admin && page === "tasks") {
+      goToPage("my-tasks");
+    }
+  }, [board, page, goToPage]);
 
   const canCreate = !!board?.teams.some((t) => t.canEdit);
 
@@ -292,6 +334,7 @@ export function WorkspaceApp() {
       setBoard(next);
       syncProfileForm(next);
       setEditor(null);
+      if (kind === "tasks") refreshSidebarNotices();
       showToast(`Đã lưu ${kind === "teams" ? "team" : kind === "projects" ? "dự án" : "công việc"}.`);
     } catch (err) {
       throw err;
@@ -312,6 +355,7 @@ export function WorkspaceApp() {
       const next = (await res.json()) as Board;
       setBoard(next);
       syncProfileForm(next);
+      refreshSidebarNotices();
       showToast(
         status === "done" ? "Đã xác nhận hoàn thành công việc." : "Đã cập nhật trạng thái.",
       );
@@ -390,27 +434,31 @@ export function WorkspaceApp() {
       ? "Trưởng nhóm"
       : "Nhân sự";
 
+  const isAdmin = board.user.admin;
+  const visiblePages = (Object.keys(PAGES) as PageKey[]).filter(
+    (key) => key !== "tasks" || isAdmin,
+  );
+
   return (
     <div className="workspace-root">
       <div className="layout">
         <header className="topbar">
           <div className="brand">
-            <span className="mark" aria-hidden>
-              W
-            </span>
-            <div>
-              <strong>WeWIN</strong>
-              <small>Workspace</small>
-            </div>
+            <img
+              src="/wewin-logo.png"
+              alt="WeWIN Education"
+              className="h-9 w-auto shrink-0 mix-blend-screen"
+            />
+            <small>Workspace</small>
           </div>
 
           <nav className="nav" aria-label="Workspace">
-            {(Object.keys(PAGES) as PageKey[]).map((key) => (
+            {visiblePages.map((key) => (
               <button
                 key={key}
                 type="button"
                 aria-current={page === key ? "page" : undefined}
-                onClick={() => setPage(key)}
+                onClick={() => goToPage(key)}
               >
                 {PAGES[key]}
               </button>
@@ -443,23 +491,25 @@ export function WorkspaceApp() {
               <Dashboard
                 board={board}
                 canCreate={canCreate}
+                canViewAllTasks={isAdmin}
                 overdue={overdue}
                 peopleNames={peopleNames}
                 onNewTask={() => setEditor({ kind: "tasks", item: {} })}
-                onGo={(p) => setPage(p)}
+                onGo={(p) => goToPage(p)}
               />
             ) : null}
             {page === "projects" ? (
               <ProjectsPage
                 board={board}
                 canCreate={canCreate}
+                canViewAllTasks={isAdmin}
                 teamName={teamName}
                 peopleNames={peopleNames}
                 onNew={() => setEditor({ kind: "projects", item: {} })}
                 onEdit={(p) => setEditor({ kind: "projects", item: p })}
                 onViewTasks={(projectId) => {
                   setFilters({ query: "", status: "", team: "", project: projectId });
-                  setPage("tasks");
+                  if (isAdmin) goToPage("tasks");
                 }}
                 onAssign={(project) =>
                   setEditor({
@@ -470,7 +520,7 @@ export function WorkspaceApp() {
                 }
               />
             ) : null}
-            {page === "tasks" ? (
+            {page === "tasks" && isAdmin ? (
               <TasksPage
                 board={board}
                 canCreate={canCreate}
@@ -492,13 +542,14 @@ export function WorkspaceApp() {
               <MyTasksPage
                 board={board}
                 tasks={myTasks}
+                canViewAllTasks={isAdmin}
                 teamName={teamName}
                 projectName={projectName}
                 overdue={overdue}
                 busy={busy}
                 onDetail={setDetailTask}
                 onStatus={updateStatus}
-                onGoAll={() => setPage("tasks")}
+                onGoAll={() => goToPage("tasks")}
               />
             ) : null}
             {page === "timeline" ? (
@@ -573,6 +624,7 @@ export function WorkspaceApp() {
 function Dashboard({
   board,
   canCreate,
+  canViewAllTasks,
   overdue,
   peopleNames,
   onNewTask,
@@ -580,6 +632,7 @@ function Dashboard({
 }: {
   board: Board;
   canCreate: boolean;
+  canViewAllTasks?: boolean;
   overdue: (t: Task) => boolean;
   peopleNames: (emails: string[]) => string;
   onNewTask: () => void;
@@ -663,9 +716,11 @@ function Dashboard({
       <section className="panel">
         <div className="panel-head">
           <h2>Công việc cần theo dõi</h2>
-          <button type="button" className="text-button" onClick={() => onGo("tasks")}>
-            Xem công việc →
-          </button>
+          {canViewAllTasks ? (
+            <button type="button" className="text-button" onClick={() => onGo("tasks")}>
+              Xem công việc →
+            </button>
+          ) : null}
         </div>
         <SimpleTaskTable
           tasks={upcoming}
@@ -769,6 +824,7 @@ function SimpleTaskTable({
 function ProjectsPage({
   board,
   canCreate,
+  canViewAllTasks,
   teamName,
   peopleNames,
   onNew,
@@ -778,6 +834,7 @@ function ProjectsPage({
 }: {
   board: Board;
   canCreate: boolean;
+  canViewAllTasks?: boolean;
   teamName: (id: string) => string;
   peopleNames: (e: string[]) => string;
   onNew: () => void;
@@ -832,13 +889,15 @@ function ProjectsPage({
                   <i style={{ width: `${percent}%` }} />
                 </div>
                 <div className="card-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => onViewTasks(project.id)}
-                  >
-                    Xem công việc
-                  </button>
+                  {canViewAllTasks ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => onViewTasks(project.id)}
+                    >
+                      Xem công việc
+                    </button>
+                  ) : null}
                   {project.canEdit ? (
                     <button
                       type="button"
@@ -1039,6 +1098,7 @@ function TasksPage({
 function MyTasksPage({
   board,
   tasks,
+  canViewAllTasks,
   teamName,
   projectName,
   overdue,
@@ -1049,6 +1109,7 @@ function MyTasksPage({
 }: {
   board: Board;
   tasks: Task[];
+  canViewAllTasks?: boolean;
   teamName: (id: string) => string;
   projectName: (id: string) => string;
   overdue: (t: Task) => boolean;
@@ -1070,9 +1131,11 @@ function MyTasksPage({
             <strong>Hoàn thành</strong> để xác nhận.
           </p>
         </div>
-        <button type="button" className="secondary" onClick={onGoAll}>
-          Xem tất cả công việc
-        </button>
+        {canViewAllTasks ? (
+          <button type="button" className="secondary" onClick={onGoAll}>
+            Xem tất cả công việc
+          </button>
+        ) : null}
       </div>
 
       <section className="panel">

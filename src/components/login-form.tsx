@@ -19,7 +19,12 @@ const IDLE_LOGOUT_MESSAGE =
   "Phiên đã hết hạn do không có hoạt động trong 10 phút. Vui lòng đăng nhập lại.";
 
 function isPanelRole(role: string | null | undefined): boolean {
-  return role === "ADMIN" || role === "STAFF";
+  return role === "ADMIN" || role === "OFFICE" || role === "ACA";
+}
+
+/** Non-admin panel roles (OFFICE, ACA) never land on /admin after login. */
+function isNonAdminPanelRole(role: string | null | undefined): boolean {
+  return role === "OFFICE" || role === "ACA";
 }
 
 function messageForCode(code: string | null | undefined): string | null {
@@ -55,7 +60,8 @@ export function LoginForm() {
         if (cancelled) return;
         if (isPanelRole(body?.user?.role)) {
           const dest =
-            body?.user?.role === "STAFF" && nextPath.startsWith("/admin")
+            isNonAdminPanelRole(body?.user?.role) &&
+            nextPath.startsWith("/admin")
               ? "/"
               : nextPath;
           router.replace(dest);
@@ -92,7 +98,9 @@ export function LoginForm() {
       }
       const role = (data as { user?: { role?: string } }).user?.role;
       const dest =
-        role === "STAFF" && nextPath.startsWith("/admin") ? "/" : nextPath;
+        isNonAdminPanelRole(role) && nextPath.startsWith("/admin")
+          ? "/"
+          : nextPath;
       try {
         sessionStorage.setItem("wewin_show_task_notify", "1");
       } catch {

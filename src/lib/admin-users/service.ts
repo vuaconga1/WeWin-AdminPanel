@@ -28,7 +28,7 @@ export type LeanAdminUser = {
   email: string;
   username: string;
   fullName: string | null;
-  role: "ADMIN" | "STAFF";
+  role: "ADMIN" | "OFFICE" | "ACA";
   createdAt: string;
   updatedAt: string;
 };
@@ -48,7 +48,7 @@ function toLean(row: {
   email: string;
   username: string;
   fullName: string | null;
-  role: "ADMIN" | "STAFF";
+  role: "ADMIN" | "OFFICE" | "ACA";
   createdAt: Date;
   updatedAt: Date;
 }): LeanAdminUser {
@@ -141,7 +141,7 @@ export async function createAdminUser(
       },
       select: leanUserSelect,
     });
-    if (row.role === "STAFF") {
+    if (row.role === "OFFICE" || row.role === "ACA") {
       await ensureActiveHrStaff(row);
     }
     return toLean(row);
@@ -172,7 +172,7 @@ export async function updateAdminUser(
   if (
     input.role &&
     existing.role === "ADMIN" &&
-    input.role === "STAFF"
+    input.role !== "ADMIN"
   ) {
     const admins = await countAdmins();
     if (admins <= 1) {
@@ -183,7 +183,7 @@ export async function updateAdminUser(
     }
   }
 
-  if (actor.id === id && input.role === "STAFF") {
+  if (actor.id === id && input.role && input.role !== "ADMIN") {
     const admins = await countAdmins();
     if (admins <= 1) {
       throw new AdminUsersError(
@@ -208,7 +208,7 @@ export async function updateAdminUser(
       select: leanUserSelect,
     });
 
-    if (row.role === "STAFF") {
+    if (row.role === "OFFICE" || row.role === "ACA") {
       await syncHrStaffEmailChange({
         previousEmail: existing.email,
         nextEmail: row.email,
@@ -260,7 +260,7 @@ export async function deleteAdminUser(
 
   try {
     await prisma.adminUser.delete({ where: { id } });
-    if (existing.role === "STAFF") {
+    if (existing.role === "OFFICE" || existing.role === "ACA") {
       await deactivateHrStaffByEmail(existing.email);
     }
   } catch (err) {

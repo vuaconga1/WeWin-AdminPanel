@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell, CheckCircle2, X } from "lucide-react";
+import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 
 const POLL_MS = 60_000;
 const POPUP_FLAG = "wewin_show_task_notify";
@@ -117,6 +118,7 @@ export function PanelTaskNotifications() {
       }
       setData(body);
       setError(null);
+      refreshSidebarNotices();
     } catch {
       setError("FETCH_FAILED");
     } finally {

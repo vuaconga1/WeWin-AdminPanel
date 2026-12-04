@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { WorkspaceApp } from "@/components/workspace/workspace-app";
 import { listProducts } from "@/lib/products";
@@ -11,7 +12,15 @@ export default async function WorkspacePage() {
 
   return (
     <AdminShell user={user} products={products} active="workspace">
-      <WorkspaceApp />
+      <Suspense
+        fallback={
+          <div className="rounded-2xl border border-wewin-border bg-white p-8 text-center text-sm text-zinc-500">
+            Đang tải…
+          </div>
+        }
+      >
+        <WorkspaceApp />
+      </Suspense>
     </AdminShell>
   );
 }

@@ -58,6 +58,62 @@ Cambridge is on `*.vercel.app` (cross-site vs Admin Panel). Embed SSO sets
 Attempt deep-link SSO remains `/api/cambridge-sso?attempt=…` → Cambridge
 `/api/hub/sso-consume` (Lax cookie, top-level).
 
+## Attempt SSO («Xem bài» → product attempt detail)
+
+IELTS / Exam / TOEIC / VSTEP reuse the embed SSO protocol above instead
+of linking straight to the product (which bounced to the product `/login`):
+
+```
+AdminPanel list → /api/sso/attempt?product=ielts&attempt=…&slug=…
+  → require panel wewin_session
+  → mint embed token (same shape as /api/sso/embed, TTL ~90s)
+  → 302 {productOrigin}/api/hub/embed-sso-consume?token=…&product=…&next=…
+  → product sets its native admin cookie
+  → 302 next (attempt detail)
+```
+
+`next` is rebuilt server-side in `attemptDetailPath()` from validated
+`attempt`/`slug` only — clients never supply a destination:
+
+| Product | Bridge | Detail path (`next`) |
+|---------|--------|----------------------|
+| IELTS | `/api/sso/attempt?product=ielts&attempt=…&slug=…` | `/practice/{slug}/{id}/result` |
+| Exam | `/api/sso/attempt?product=exam&attempt=…` | `/?screen=staff&attempt={id}` |
+| TOEIC | `/api/sso/attempt?product=toeic&attempt=…` | `/manage/toeic/history/{id}` |
+| VSTEP | `/api/sso/attempt?product=vstep&attempt=…` | `/manage/vstep/history/{id}` |
+
+Cambridge keeps its separate attempt-token bridge because its consume
+endpoint (`/api/hub/sso-consume`) verifies a different token shape.
+
+### Product-side requirement for `next`
+
+Each product's `/api/hub/embed-sso-consume` must accept `next`, validate
+it is a same-origin relative path (starts with `/`, not `//`, no
+scheme/host — otherwise ignore it), set the native admin cookie, then
+redirect to `next`; fall back to the admin landing when `next` is
+missing/invalid. Without `next` support the click still sets the admin
+cookie and lands on the admin page, so later direct detail links in the
+same browser open without a second login.
+
+Deployment status (verified against production):
+
+| Product | Consume in production | `next` support |
+|---------|-----------------------|----------------|
+| IELTS | Deployed — consume live since `435b4c3`; `next` support pushed `7b9e496`, Vercel production build Ready | Live |
+| Exam | Deployed — consume ported into `WeWIN-Education/Wewin-Education` (`demo-luyen-thi/…`), pushed `913d0ff3` (rebased onto `5817a416`, GA4 header kept); production probe returns 302 to `/?screen=login` without token | Live |
+| TOEIC | Deployed — consume pushed `d2c3c21` in `wewin-toeic`; production probe returns 302 to `/login` without token | Live |
+
+> Hobby-team gotcha: Educa projects (`wewin-educations-projects`) block
+> deployments whose commit author is not a team member. Pushes to those
+> repos must use the team identity (`WeWIN-Education <wewineduca@gmail.com>`)
+> as author/committer, otherwise Vercel marks the deployment Blocked.
+> IELTS (`le-648f` team) has no such restriction.
+| VSTEP | No consume endpoint yet | Pending — VSTEP ships `/api/hub/embed-sso-consume` with the `next` behavior above |
+
+Until Exam/TOEIC are redeployed, their «Xem bài» bridge clicks land on
+the product 404 page (the consume route does not exist in production),
+not on the AdminPanel — the bridge itself is working.
+
 ## Production checklist
 
 1. Admin Panel: `SESSION_COOKIE_DOMAIN=.wewin.edu.vn`, `WEWIN_HUB_API_KEY`, product `*_PUBLIC_SITE_URL`

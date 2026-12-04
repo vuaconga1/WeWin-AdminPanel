@@ -1,5 +1,5 @@
 /**
- * One-off: ensure every AdminUser with role STAFF exists in HrStaff.
+ * One-off: ensure every AdminUser with role OFFICE/ACA exists in HrStaff.
  * Usage: npx tsx scripts/backfill-staff-hr.ts
  */
 import { PrismaClient } from "@prisma/client";
@@ -12,7 +12,7 @@ function normalizeEmail(value: string): string {
 
 async function main() {
   const staff = await prisma.adminUser.findMany({
-    where: { role: "STAFF" },
+    where: { role: { in: ["OFFICE", "ACA"] } },
     select: { email: true, username: true, fullName: true },
   });
 
@@ -56,7 +56,7 @@ async function main() {
   }
 
   console.log(
-    `STAFF accounts: ${staff.length}; created/reactivated: ${touched}`,
+    `OFFICE/ACA accounts: ${staff.length}; created/reactivated: ${touched}`,
   );
 }
 

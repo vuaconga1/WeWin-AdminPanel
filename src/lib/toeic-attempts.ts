@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attemptBridgeUrl } from "@/lib/embed-sso";
 
 export type ToeicAttemptStatus = "active" | "submitted" | "expired";
 
@@ -133,7 +134,10 @@ export async function fetchToeicAttempts(
     const origin = toeicPublicOrigin();
     const items = (data.items ?? []).map((row) => ({
       ...row,
+      // Attempt SSO bridge (like Placement Test) so toeic.wewin.edu.vn
+      // sets its native admin cookie instead of bouncing to /login.
       detailUrl:
+        attemptBridgeUrl("toeic", row.id) ||
         row.detailUrl?.trim() ||
         `${origin}/manage/toeic/history/${encodeURIComponent(row.id)}`,
     }));

@@ -1,27 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
-  LayoutDashboard,
-  LifeBuoy,
   Megaphone,
   Paperclip,
   Plus,
-  Sparkles,
-  Ticket,
 } from "lucide-react";
 import {
   BUG_PAGE_SIZE,
   PRIORITY_LABEL,
   STATUS_LABEL,
-  STATUS_TONE,
   TICKET_STATUSES,
   TICKET_TEAMS,
   ticketErrorMessage,
-  type TicketStatusValue,
 } from "@/lib/tickets/constants";
 import type {
   ArchiveMonth,
@@ -45,17 +41,39 @@ import {
   primaryBtn,
   StatusPill,
 } from "@/components/tickets/dialogs";
+import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
+import { PanelTopbar, panelRoleLabel } from "@/components/panel-topbar";
 
 type Tab = "all" | "bugs" | "features" | "archive";
 
-const TABS: { id: Tab; label: string; Icon: typeof Ticket }[] = [
-  { id: "all", label: "Tổng quan", Icon: LayoutDashboard },
-  { id: "bugs", label: "Bug Tickets", Icon: Ticket },
-  { id: "features", label: "Tính năng mới", Icon: Sparkles },
-  { id: "archive", label: "Lưu trữ theo tháng", Icon: Archive },
+const TABS: { id: Tab; label: string }[] = [
+  { id: "all", label: "Tổng quan" },
+  { id: "bugs", label: "Bug Tickets" },
+  { id: "features", label: "Tính năng mới" },
+  { id: "archive", label: "Lưu trữ theo tháng" },
 ];
 
-type Props = { isAdmin: boolean; reporterName: string };
+function parseTicketTab(value: string | null): Tab {
+  if (value === "all" || value === "bugs" || value === "features" || value === "archive") {
+    return value;
+  }
+  return "all";
+}
+
+type Props = { isAdmin: boolean; reporterName: string; role: string };
+
+/** Shift a "YYYY-MM" value by `delta` months. Empty or invalid falls back to the current month. */
+function shiftMonth(value: string, delta: number): string {
+  const base = /^\d{4}-\d{2}$/.test(value) ? value : vnCurrentMonth();
+  const [year, month] = base.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1 + delta, 1));
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+const monthStepBtn =
+  "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-wewin-border bg-white text-zinc-600 transition hover:bg-zinc-50 hover:text-zinc-900";
 
 type DialogState =
   | { type: "none" }
@@ -63,8 +81,27 @@ type DialogState =
   | { type: "bug-detail"; id: string }
   | { type: "feature"; feature: FeatureItem | null };
 
-export function TicketsApp({ isAdmin, reporterName }: Props) {
-  const [tab, setTab] = useState<Tab>("all");
+export function TicketsApp({ isAdmin, reporterName, role }: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const [tab, setTab] = useState<Tab>(() => parseTicketTab(tabParam));
+  const changeTab = useCallback(
+    (next: Tab) => {
+      setTab(next);
+      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+    },
+    [pathname, router],
+  );
+
+  useEffect(() => {
+    const next = parseTicketTab(tabParam);
+    if (next !== tab) setTab(next);
+    if (tabParam !== next) {
+      router.replace(`${pathname}?tab=${next}`, { scroll: false });
+    }
+  }, [tabParam, tab, pathname, router]);
   const [month, setMonth] = useState(vnCurrentMonth());
   const [team, setTeam] = useState("");
   const [status, setStatus] = useState("");
@@ -79,6 +116,9 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>({ type: "none" });
   const [reloadKey, setReloadKey] = useState(0);
+  // Guards the auto-read on features-tab open so reload loops / manual
+  // "mark unread" toggles do not re-read immediately.
+  const autoReadRef = useRef(false);
 
   // Debounce free-text search so we do not hit the API on every keystroke.
   useEffect(() => {
@@ -150,7 +190,40 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
     return () => ctrl.abort();
   }, [tab, needBugs, needFeatures, query, month, q, page, reloadKey]);
 
-  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const reload = useCallback(() => {
+    setReloadKey((k) => k + 1);
+    refreshSidebarNotices();
+  }, []);
+
+  // Opening the features tab counts as read — no per-item button needed.
+  useEffect(() => {
+    if (tab !== "features") {
+      autoReadRef.current = false;
+      return;
+    }
+    if (!features || features.unread === 0 || autoReadRef.current) return;
+    autoReadRef.current = true;
+    void (async () => {
+      try {
+        await ticketFetch(
+          "/api/tickets/features/read-all",
+          jsonInit("POST", {}),
+        );
+        setFeatures((prev) =>
+          prev
+            ? {
+                ...prev,
+                unread: 0,
+                items: prev.items.map((f) => ({ ...f, read: true })),
+              }
+            : prev,
+        );
+        refreshSidebarNotices();
+      } catch {
+        autoReadRef.current = false;
+      }
+    })();
+  }, [tab, features]);
   const closeDialog = useCallback(() => setDialog({ type: "none" }), []);
 
   function changeFilter(fn: () => void) {
@@ -184,103 +257,62 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
   function pickCard(next: string) {
     setStatus(next);
     setPage(1);
-    setTab("bugs");
+    changeTab("bugs");
   }
 
   const exportHref = `/api/tickets/export?${query}`;
   const totalPages = bugs ? Math.max(1, Math.ceil(bugs.total / BUG_PAGE_SIZE)) : 1;
 
-  const heroTitle = {
-    all: "IT Help Desk",
-    bugs: "Bug Tickets",
-    features: "Tính năng mới",
-    archive: "Lưu trữ theo tháng",
-  }[tab];
-  const heroDesc = {
-    all: "Quản lý lỗi phần mềm và thông báo tính năng mới cho toàn hệ thống WeWIN.",
-    bugs: "Theo dõi ticket theo tháng tiếp nhận. Bấm mã ticket để xem và cập nhật.",
-    features: "IT đăng một lần, toàn team xem tại đây.",
-    archive: "Chọn tháng để xem toàn bộ bug và thông báo.",
-  }[tab];
-
   return (
-    <div className="space-y-5">
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-wewin-navy via-[#142852] to-wewin-navy-hover px-5 py-6 text-white sm:px-7 sm:py-8">
-        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-wewin-gold-soft">
-          WeWIN · IT Help Desk
-        </p>
-        <h1 className="mt-2 max-w-2xl text-2xl font-bold tracking-tight sm:text-3xl">
-          {heroTitle}
-        </h1>
-        <p className="mt-2 max-w-xl text-sm text-white/80">{heroDesc}</p>
-        <LifeBuoy
-          className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
-          aria-hidden
-        />
-      </section>
+    <div className="overflow-hidden rounded-2xl border border-white/70 shadow-[inset_-1px_0_0_rgb(37_64_160/0.06),0_8px_28px_rgb(13_27_62/0.06)]">
+      <PanelTopbar
+        kicker="IT Help Desk"
+        ariaLabel="Khu vực IT Help Desk"
+        tabs={TABS.map((item) => ({
+          ...item,
+          badge:
+            item.id === "features" && features ? features.unread : undefined,
+        }))}
+        activeId={tab}
+        onChange={(id) => changeTab(id as Tab)}
+        userName={reporterName}
+        roleLabel={panelRoleLabel(role)}
+        refreshing={loading}
+        onRefresh={reload}
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Khu vực IT Help Desk"
-          className="flex flex-wrap gap-2"
-        >
-          {TABS.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-                  active
-                    ? "bg-wewin-navy text-white"
-                    : "border border-wewin-border bg-white text-zinc-700 hover:bg-zinc-50"
-                }`}
-              >
-                <item.Icon className="h-4 w-4" aria-hidden />
-                {item.label}
-                {item.id === "features" && features && features.unread > 0 ? (
-                  <span className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-wewin-navy">
-                    {features.unread}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={primaryBtn}
-            onClick={() => setDialog({ type: "bug-create" })}
-          >
-            <Plus className="h-4 w-4" aria-hidden /> Báo lỗi
-          </button>
-          {isAdmin ? (
-            <button
-              type="button"
-              className={ghostBtn}
-              onClick={() => setDialog({ type: "feature", feature: null })}
-            >
-              <Megaphone className="h-4 w-4" aria-hidden /> Thông báo tính năng
-            </button>
-          ) : null}
-        </div>
-      </div>
-
+      <div className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-5 sm:p-6">
       {tab !== "archive" ? (
         <div className="flex flex-wrap gap-2 rounded-xl border border-wewin-border bg-white p-3 shadow-sm">
-          <input
-            type="month"
-            aria-label="Tháng"
-            className={`${inputClass} !w-auto`}
-            value={month}
-            onChange={(e) => changeFilter(() => setMonth(e.target.value))}
-          />
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              className={monthStepBtn}
+              aria-label="Tháng trước"
+              onClick={() =>
+                changeFilter(() => setMonth((current) => shiftMonth(current, -1)))
+              }
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+            <input
+              type="month"
+              aria-label="Tháng"
+              className={`${inputClass} !w-auto`}
+              value={month}
+              onChange={(e) => changeFilter(() => setMonth(e.target.value))}
+            />
+            <button
+              type="button"
+              className={monthStepBtn}
+              aria-label="Tháng sau"
+              onClick={() =>
+                changeFilter(() => setMonth((current) => shiftMonth(current, 1)))
+              }
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
           {needBugs ? (
             <>
               <select
@@ -363,19 +395,6 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                   <strong className="mt-1 block text-2xl font-bold tabular-nums text-zinc-900">
                     {c.value ?? "…"}
                   </strong>
-                  {c.key ? (
-                    <span
-                      className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        STATUS_TONE[c.key as TicketStatusValue]
-                      }`}
-                    >
-                      Theo tháng
-                    </span>
-                  ) : (
-                    <span className="mt-1 inline-block rounded-full bg-wewin-accent-blue-bg px-2 py-0.5 text-[10px] font-semibold text-wewin-navy">
-                      Theo tháng
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -389,9 +408,18 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                   Theo tháng tiếp nhận · bấm mã ticket để xem và cập nhật
                 </p>
               </div>
-              <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
-                {bugs ? `${bugs.total} ticket` : "…"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
+                  {bugs ? `${bugs.total} ticket` : "…"}
+                </span>
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  onClick={() => setDialog({ type: "bug-create" })}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Báo lỗi
+                </button>
+              </div>
             </header>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[880px] text-left text-sm">
@@ -526,11 +554,25 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                 IT đăng một lần, toàn team xem tại đây.
               </p>
             </div>
-            <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
-              {features
-                ? `${features.total} cập nhật · ${features.unread} chưa đọc`
-                : "…"}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
+                {features
+                  ? `${features.total} cập nhật · ${features.unread} chưa đọc`
+                  : "…"}
+              </span>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  className={primaryBtn}
+                  onClick={() =>
+                    setDialog({ type: "feature", feature: null })
+                  }
+                >
+                  <Megaphone className="h-4 w-4" aria-hidden /> Thông báo
+                  tính năng
+                </button>
+              ) : null}
+            </div>
           </header>
           <div className="space-y-3 p-4 sm:p-5">
             {features?.items.map((f) => (
@@ -649,7 +691,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                     setSearchInput("");
                     setQ("");
                     setPage(1);
-                    setTab("all");
+                    changeTab("all");
                   }}
                 >
                   Xem tháng
@@ -669,6 +711,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
           ) : null}
         </section>
       ) : null}
+      </div>
 
       {dialog.type === "bug-create" ? (
         <BugCreateDialog

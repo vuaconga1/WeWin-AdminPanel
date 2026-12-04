@@ -116,40 +116,36 @@
 
 .workspace-root .nav button {
   color: rgb(226 232 240 / 0.92);
-  background: rgb(255 255 255 / 0.05);
-  border: 1px solid rgb(255 255 255 / 0.18);
+  background: transparent;
+  border: none;
+  outline: none;
   text-align: center;
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 550;
   font-size: 13px;
   white-space: nowrap;
-  box-shadow:
-    0 2px 8px rgb(0 0 0 / 0.18),
-    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  box-shadow: none;
 }
 
 .workspace-root .nav button:hover {
-  background: rgb(255 255 255 / 0.12);
-  border-color: rgb(212 175 55 / 0.45);
+  background: transparent;
   color: #fff;
-  box-shadow:
-    0 4px 14px rgb(0 0 0 / 0.22),
-    0 0 0 1px rgb(212 175 55 / 0.2);
+}
+
+.workspace-root .nav button:focus,
+.workspace-root .nav button:focus-visible {
+  outline: none;
 }
 
 .workspace-root .nav button[aria-current] {
-  background: linear-gradient(120deg, #0a1530 0%, #1a2b55 55%, #b8902f 100%);
-  border-color: rgb(232 212 139 / 0.55);
+  background: transparent;
   color: #fff;
   font-weight: 700;
-  box-shadow:
-    0 6px 16px rgb(26 43 85 / 0.4),
-    0 0 0 1px rgb(212 175 55 / 0.35),
-    inset 0 1px 0 rgb(255 255 255 / 0.18);
+  box-shadow: none;
 }
 
 .workspace-root .topbar-end {

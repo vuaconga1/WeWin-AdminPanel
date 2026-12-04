@@ -6,12 +6,12 @@ import {
   usernameSchema,
 } from "@/lib/auth-credentials";
 
-export const adminRoleSchema = z.enum(["ADMIN", "STAFF"]);
+export const adminRoleSchema = z.enum(["ADMIN", "OFFICE", "ACA"]);
 
 export const listAdminUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(30),
-  role: z.enum(["ADMIN", "STAFF", "ALL"]).default("ALL"),
+  role: z.enum(["ADMIN", "OFFICE", "ACA", "ALL"]).default("ALL"),
   q: z.string().trim().max(128).optional(),
 });
 
@@ -24,7 +24,7 @@ export const createAdminUserSchema = z.object({
     .max(120)
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null)),
-  role: adminRoleSchema.default("STAFF"),
+  role: adminRoleSchema.default("OFFICE"),
   password: strongPasswordSchema,
 });
 

@@ -102,6 +102,9 @@ export const featureSchema = z.object({
 
 export const featureReadSchema = z.object({ read: z.boolean() });
 
+/** Read-all must carry no payload; unknown keys are rejected. */
+export const featureReadAllSchema = z.strictObject({});
+
 const emptyToUndefined = (v: unknown) =>
   typeof v === "string" && v.trim() === "" ? undefined : v;
 

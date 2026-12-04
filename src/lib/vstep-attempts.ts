@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attemptBridgeUrl } from "@/lib/embed-sso";
 
 export type VstepAttemptStatus = "active" | "submitted" | "expired";
 
@@ -139,7 +140,12 @@ export async function fetchVstepAttempts(
     const origin = vstepPublicOrigin();
     const items = (data.items ?? []).map((row) => ({
       ...row,
+      // Attempt SSO bridge (like Placement Test) so vstep.wewin.edu.vn
+      // sets its native admin cookie instead of bouncing to /login.
+      // Note: VSTEP still needs its /api/hub/embed-sso-consume endpoint
+      // (see docs/SSO.md) for this bridge to land on the detail page.
       detailUrl:
+        attemptBridgeUrl("vstep", row.id) ||
         row.detailUrl?.trim() ||
         `${origin}/manage/vstep/history/${encodeURIComponent(row.id)}`,
     }));

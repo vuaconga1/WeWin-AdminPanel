@@ -31,7 +31,7 @@ export function useInactivityLogout(
   useEffect(() => {
     if (!enabled || timeoutMs <= 0) return;
 
-    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let timerId: number | null = null;
     let throttleUntil = 0;
 
     async function logout() {

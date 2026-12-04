@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getSessionUser, isAdminRole, isPanelRole } from "@/lib/session";
 
 /**
- * Guard RSC pages for panel operators (ADMIN + STAFF).
+ * Guard RSC pages for panel operators (ADMIN + OFFICE + ACA).
  * Unauthenticated users go to local /login.
  */
 export async function requirePanelPage(returnPath: string) {
@@ -23,7 +23,7 @@ export async function requirePanelPage(returnPath: string) {
 
 /**
  * Admin-only RSC guard (logs / account audit).
- * STAFF is sent back to home.
+ * OFFICE and ACA are sent back to home.
  */
 export async function requireAdminPage(returnPath: string) {
   const user = await getSessionUser();

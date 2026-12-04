@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { getSessionUser, isPanelRole } from "@/lib/session";
+import { canViewSalePipeline, getSessionUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,11 +20,9 @@ export async function GET(request: Request) {
   if (!user) {
     return Response.redirect(new URL(`/login?next=${next}`, url.origin), 302);
   }
-  if (!isPanelRole(user.role)) {
-    return Response.redirect(
-      new URL(`/login?next=${next}&error=FORBIDDEN_ROLE`, url.origin),
-      302,
-    );
+  // ACA (and any non-panel role) must not open the Sale Pipeline view.
+  if (!canViewSalePipeline(user.role)) {
+    return Response.redirect(new URL("/", url.origin), 302);
   }
 
   const html = await readFile(HTML_PATH, "utf8");

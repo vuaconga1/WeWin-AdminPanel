@@ -93,3 +93,76 @@ export function getProductEmbedConsumeUrl(id: ProductId): string | null {
   if (!origin) return null;
   return `${origin}/api/hub/embed-sso-consume`;
 }
+
+/**
+ * Products whose attempt detail can be opened via the attempt SSO bridge
+ * (/api/sso/attempt). Cambridge keeps its own attempt-token bridge
+ * (/api/cambridge-sso); DailyTalk has no attempts and Chinese detail is
+ * served by the in-app /p/chinese/[id] page.
+ */
+export const ATTEMPT_SSO_PRODUCTS = [
+  "ielts",
+  "exam",
+  "toeic",
+  "vstep",
+] as const;
+
+export type AttemptSsoProduct = (typeof ATTEMPT_SSO_PRODUCTS)[number];
+
+export function isAttemptSsoProduct(
+  id: string,
+): id is AttemptSsoProduct {
+  return (ATTEMPT_SSO_PRODUCTS as readonly string[]).includes(id);
+}
+
+/**
+ * Canonical result path on the product site for one attempt.
+ * The bridge route rebuilds this server-side from validated ids;
+ * clients never supply a free-form `next` URL (open-redirect guard).
+ * Returns null when a required segment (IELTS slug) is missing.
+ */
+export function attemptDetailPath(
+  product: AttemptSsoProduct,
+  attemptId: string,
+  slug?: string | null,
+): string | null {
+  const attempt = attemptId.trim();
+  if (!attempt) return null;
+  switch (product) {
+    case "ielts": {
+      const testSlug = slug?.trim();
+      if (!testSlug) return null;
+      return `/practice/${encodeURIComponent(testSlug)}/${encodeURIComponent(attempt)}/result`;
+    }
+    case "exam":
+      return `/?screen=staff&attempt=${encodeURIComponent(attempt)}`;
+    case "toeic":
+      return `/manage/toeic/history/${encodeURIComponent(attempt)}`;
+    case "vstep":
+      return `/manage/vstep/history/${encodeURIComponent(attempt)}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * In-app bridge URL for «Xem bài» links. The route mints an embed SSO
+ * token and redirects to the product's embed-sso-consume with
+ * `next=<detail path>`, so the product sets its native admin cookie
+ * and lands on the attempt detail (see docs/SSO.md).
+ */
+export function attemptBridgeUrl(
+  product: AttemptSsoProduct,
+  attemptId: string,
+  slug?: string | null,
+): string | null {
+  if (!attemptDetailPath(product, attemptId, slug)) return null;
+  const params = new URLSearchParams({
+    product,
+    attempt: attemptId.trim(),
+  });
+  if (product === "ielts" && slug?.trim()) {
+    params.set("slug", slug.trim());
+  }
+  return `/api/sso/attempt?${params.toString()}`;
+}

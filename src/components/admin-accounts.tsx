@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 
-type AdminRole = "ADMIN" | "STAFF";
+type AdminRole = "ADMIN" | "OFFICE" | "ACA";
 
 type AccountRow = {
   id: string;
@@ -46,18 +46,20 @@ const EMPTY_FORM: FormState = {
   email: "",
   username: "",
   fullName: "",
-  role: "STAFF",
+  role: "OFFICE",
   password: "",
 };
 
 const ROLE_LABEL: Record<AdminRole, string> = {
   ADMIN: "Admin",
-  STAFF: "Staff",
+  OFFICE: "Office",
+  ACA: "ACA",
 };
 
 const ROLE_CLASS: Record<AdminRole, string> = {
   ADMIN: "bg-amber-100 text-amber-800 border-amber-200",
-  STAFF: "bg-sky-100 text-sky-800 border-sky-200",
+  OFFICE: "bg-sky-100 text-sky-800 border-sky-200",
+  ACA: "bg-violet-100 text-violet-800 border-violet-200",
 };
 
 const FIELD_ERROR: Record<string, string> = {
@@ -339,13 +341,6 @@ export function AdminAccounts({ currentUserId }: Props) {
             <h1 className="mt-1 text-2xl font-bold text-wewin-navy">
               Quản lý tài khoản & role
             </h1>
-            <p className="mt-1 text-sm text-zinc-600">
-              Tạo, sửa, xoá tài khoản panel và gán role{" "}
-              <span className="font-medium text-zinc-800">ADMIN</span> /{" "}
-              <span className="font-medium text-zinc-800">STAFF</span>. Tài khoản
-              STAFF được thêm vào danh mục nhân sự Workspace (vị trí / team HR
-              cập nhật sau). Đổi role có hiệu lực sau lần đăng nhập tiếp theo.
-            </p>
             <div className="mt-3 flex flex-wrap gap-2 text-sm">
               <Link
                 href="/admin"
@@ -364,26 +359,6 @@ export function AdminAccounts({ currentUserId }: Props) {
             <Plus className="h-4 w-4" aria-hidden />
             Thêm tài khoản
           </button>
-        </div>
-      </section>
-
-      <section className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl border border-wewin-border bg-white p-4 shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-wide text-amber-700">
-            ADMIN
-          </p>
-          <p className="mt-1 text-sm text-zinc-600">
-            Toàn quyền panel: nhật ký, tài khoản, và các trang admin hệ thống.
-          </p>
-        </div>
-        <div className="rounded-2xl border border-wewin-border bg-white p-4 shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-wide text-sky-700">
-            STAFF
-          </p>
-          <p className="mt-1 text-sm text-zinc-600">
-            Vận hành sản phẩm / workspace; tự vào danh mục nhân sự (để trống vị
-            trí và team cho HR). Không vào khu vực quản trị hệ thống.
-          </p>
         </div>
       </section>
 
@@ -417,7 +392,8 @@ export function AdminAccounts({ currentUserId }: Props) {
             >
               <option value="ALL">Tất cả</option>
               <option value="ADMIN">Admin</option>
-              <option value="STAFF">Staff</option>
+              <option value="OFFICE">Office</option>
+              <option value="ACA">ACA</option>
             </select>
           </label>
           <div className="flex gap-2">
@@ -639,7 +615,8 @@ export function AdminAccounts({ currentUserId }: Props) {
                     }}
                     className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
                   >
-                    <option value="STAFF">Staff</option>
+                    <option value="OFFICE">Office</option>
+                    <option value="ACA">ACA</option>
                     <option value="ADMIN">Admin</option>
                   </select>
                 </label>

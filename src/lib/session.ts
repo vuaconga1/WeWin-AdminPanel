@@ -66,9 +66,24 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return role === "ADMIN";
 }
 
-/** Panel operators: ADMIN or STAFF. */
+/** Panel operators: ADMIN, OFFICE or ACA. */
 export function isPanelRole(role: string | null | undefined): boolean {
-  return role === "ADMIN" || role === "STAFF";
+  return role === "ADMIN" || role === "OFFICE" || role === "ACA";
+}
+
+/** Office operators (formerly STAFF) — same permissions as before. */
+export function isOfficeRole(role: string | null | undefined): boolean {
+  return role === "OFFICE";
+}
+
+/** Academic operators — panel access without Sale Pipeline / /admin / /accounts. */
+export function isAcaRole(role: string | null | undefined): boolean {
+  return role === "ACA";
+}
+
+/** Sale Pipeline is visible to ADMIN and OFFICE only; ACA never sees it. */
+export function canViewSalePipeline(role: string | null | undefined): boolean {
+  return role === "ADMIN" || role === "OFFICE";
 }
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {

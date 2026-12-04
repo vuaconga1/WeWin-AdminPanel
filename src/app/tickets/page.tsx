@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { TicketsApp } from "@/components/tickets/tickets-app";
 import { listProducts } from "@/lib/products";
@@ -12,10 +13,19 @@ export default async function TicketsPage() {
 
   return (
     <AdminShell user={user} products={products} active="tickets">
-      <TicketsApp
-        isAdmin={isAdminRole(user.role)}
-        reporterName={user.fullName || user.username}
-      />
+      <Suspense
+        fallback={
+          <div className="rounded-2xl border border-wewin-border bg-white p-8 text-center text-sm text-zinc-500">
+            Đang tải…
+          </div>
+        }
+      >
+        <TicketsApp
+          isAdmin={isAdminRole(user.role)}
+          reporterName={user.fullName || user.username}
+          role={user.role}
+        />
+      </Suspense>
     </AdminShell>
   );
 }

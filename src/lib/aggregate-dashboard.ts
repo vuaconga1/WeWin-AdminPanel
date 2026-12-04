@@ -392,7 +392,7 @@ export async function aggregateDashboard(): Promise<DashboardOverview> {
         detailUrl: PRODUCT_META.dailytalk.adminHref,
         adminHref: PRODUCT_META.dailytalk.adminHref,
       });
-      dayTimestamps.push(finishedAt);
+      // DailyTalk activity is not an exam attempt — exclude from 7-day attempt totals.
     }
   }
 

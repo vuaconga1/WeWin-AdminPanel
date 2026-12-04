@@ -9,7 +9,8 @@ datasource db {
 
 enum AdminRole {
   ADMIN
-  STAFF
+  OFFICE
+  ACA
 }
 
 enum AdminAuthEventType {

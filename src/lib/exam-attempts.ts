@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attemptBridgeUrl } from "@/lib/embed-sso";
 
 export type ExamAttemptStatus = "draft" | "submitted";
 
@@ -127,7 +128,12 @@ export async function fetchExamAttempts(
     const origin = examPublicOrigin();
     const items = (data.items ?? []).map((row) => ({
       ...row,
+      // Attempt SSO bridge (like Placement Test) so exam.wewin.edu.vn
+      // sets its native staff cookie instead of bouncing to /login.
+      // Bridge rebuilds the canonical staff path server-side; hub
+      // detailUrl is kept only as a fallback.
       detailUrl:
+        attemptBridgeUrl("exam", row.id) ||
         row.detailUrl?.trim() ||
         `${origin}/?screen=staff&attempt=${encodeURIComponent(row.id)}`,
     }));
