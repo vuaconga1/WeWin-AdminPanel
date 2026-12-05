@@ -24,6 +24,20 @@ enum PlacementBranch {
   XVNT
 }
 
+model WeWinAcademicSnapshot {
+  branch     String
+  profileId  String    @map("profile_id")
+  section    String
+  period     String
+  observedAt DateTime  @map("observed_at") @db.Timestamptz(3)
+  dataAt     DateTime? @map("data_at") @db.Timestamptz(3)
+  status     String
+  payload    Json?
+
+  @@id([branch, profileId, section, period])
+  @@map("wewin_academic_snapshot")
+}
+
 model AdminUser {
   id           String    @id @default(cuid())
   email        String    @unique

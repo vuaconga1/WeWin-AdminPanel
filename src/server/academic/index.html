@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Học vụ | WeWIN Education</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap');
+:root{color-scheme:light;--navy:#0d1b3e;--gold:#e8d48b;--ink:#181f30;--muted:#505a70;--border:#dde3ed;--panel:#fff;--focus:#2d74da}
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:var(--ink);font:14px/1.55 "Be Vietnam Pro",system-ui,sans-serif}
+main{max-width:1400px;margin:auto;padding:clamp(12px,2.2vw,26px)}h1,h2,p{margin:0}h1{font-size:1.55rem}h2{font-size:1rem}
+.hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:var(--navy);color:white;padding:18px 22px;border-radius:14px}
+.eyebrow{color:var(--gold);font-size:.69rem;letter-spacing:.17em;text-transform:uppercase;font-weight:700}
+.muted{color:var(--muted);font-size:.82rem}.hero .muted{color:#dee5f4}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.stat,.panel{border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.stat{padding:12px 15px}.stat strong{display:block;color:var(--navy);font-size:1.5rem;font-variant-numeric:tabular-nums;line-height:1.3}
+.panel{margin:12px 0;min-width:0}.toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px}.toolbar h2{margin-right:auto;align-self:center}
+button,select,input{min-height:44px;font:inherit;border:1px solid var(--border);border-radius:8px;background:white;color:var(--navy);padding:7px 11px}
+button{cursor:pointer;font-weight:600}button:disabled{cursor:default;opacity:.65}button[aria-current="true"]{background:var(--navy);color:white}
+.hero button{background:transparent;border-color:#8993ac;color:white}.tabs{display:flex;flex-wrap:wrap;gap:8px;padding:13px}
+label{display:flex;flex-direction:column;gap:3px;font-size:.8rem;color:var(--muted)}input{max-width:100%;width:235px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}a{color:var(--navy)}.class-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.scroll{overflow:auto;max-height:65vh}.scroll:focus-visible{outline-offset:-3px}table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid #e7ebf2;vertical-align:top;min-width:105px;max-width:360px;white-space:pre-wrap;overflow-wrap:anywhere}
+thead th{background:#edf1f8;color:#35445f;position:sticky;top:0;z-index:1;font-size:.76rem;min-width:114px}
+.data-table th:first-child{position:sticky;left:0;background:#f6f8fb}.data-table thead th:first-child{z-index:2;background:#edf1f8}
+.class-table td:first-child{min-width:170px}.badge{display:inline-block;border-radius:5px;padding:2px 7px;font-weight:600;font-size:.73rem;background:#e8f3fd;color:#17466c}
+.badge[data-branch="XVNT"]{background:#eeeafa;color:#492e76}.message{padding:14px;margin:12px 0;border-radius:8px;background:#eaf0f9;color:#334967}
+.warning{background:#fff4d8;color:#68490b}.group-title{padding:12px 14px}
+@media(max-width:600px){.stats{gap:7px}.stat{padding:8px}.stat strong{font-size:1.2rem}.stat .muted{font-size:.72rem}h1{font-size:1.3rem}}
+@media(hover:hover){button:not(:disabled):hover{border-color:var(--focus)}tbody tr:hover td{background:#f5f8fd}}
+</style>
+</head>
+<body>
+<main>
+<header class="hero">
+  <div><p class="eyebrow">WeWIN Education</p><h1 id="title" tabindex="-1">Học vụ</h1><p class="muted" id="subtitle">Tra cứu lớp học · Chỉ xem</p></div>
+  <button id="refresh" type="button">Làm mới dữ liệu</button>
+</header>
+<p id="message" class="message" role="status" hidden></p>
+<section id="overview" aria-label="Tổng quan học vụ">
+  <div class="stats">
+    <div class="stat"><span class="muted">Lớp đang học</span><strong id="classes">—</strong></div>
+    <div class="stat"><span class="muted">Học viên đang học</span><strong id="students">—</strong></div>
+    <div class="stat"><span class="muted">Lượt ghi danh</span><strong id="enrollments">—</strong></div>
+  </div>
+  <div class="panel">
+    <div class="toolbar">
+      <h2>Danh sách lớp</h2>
+      <label>Cơ sở<select id="branch"><option value="">Tất cả</option><option>NTL</option><option>XVNT</option></select></label>
+      <label>Tìm theo mã hoặc tên lớp<input id="search" type="search" placeholder="Ví dụ: WW00181"></label>
+    </div>
+    <div id="class-list"></div>
+  </div>
+</section>
+<section id="detail" aria-label="Chi tiết lớp" hidden>
+  <p style="margin-top:12px"><a id="back" href="?">← Quay lại danh sách</a></p>
+  <div class="panel">
+    <nav id="sections" class="tabs" aria-label="Mục học vụ của lớp"></nav>
+    <div id="period-bar" class="toolbar" hidden style="display:none">
+      <label>Kỳ dữ liệu<select id="period" aria-label="Kỳ dữ liệu"></select></label><p id="data-at" class="muted"></p>
+    </div>
+  </div>
+  <div id="data" aria-live="polite"></div>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const names = {roster:"Danh sách học viên",attendance:"Điểm danh",daily:"Điểm theo buổi",tests:"Mini/Mocktest",feedback:"Nhận xét",lessons:"Báo bài"};
+const time = new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Bangkok"});
+const formatTime = stamp => stamp ? time.format(new Date(stamp)) : "Chưa đồng bộ";
+const normalize = text => text.toLocaleLowerCase("vi").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
+const params = () => new URLSearchParams(location.search);
+let overviewRows = [], controller, requestId = 0, priorScroll = 0, listScroll = 0, lastProfile = "";
+function element(tag,text){ const el=document.createElement(tag); if(text!==undefined) el.textContent=text; return el; }
+function note(text, warning=false){ const el=$("message"); el.hidden=!text; el.textContent=text; el.classList.toggle("warning",warning); }
+function table(columns,rows,label,classes=false){
+  const box=element("div"); box.className="scroll"; box.tabIndex=0; box.setAttribute("role","region"); box.setAttribute("aria-label",label);
+  const node=element("table"); node.className=classes?"class-table":"data-table";
+  const header=node.createTHead().insertRow();
+  columns.forEach(col=>{const cell=element("th",col);cell.scope="col";header.append(cell);});
+  const body=node.createTBody();
+  rows.forEach(values=>{
+    const row=body.insertRow();
+    values.forEach((value,i)=>{
+      const cell=element(i===0&&!classes?"th":"td");
+      if(i===0&&!classes)cell.scope="row";
+      if(value instanceof Node)cell.append(value);else cell.textContent=value===null||value===""?"—":value;
+      row.append(cell);
+    });
+  });
+  box.append(node);return box;
+}
+function move(p, replace=false){
+  const next="?"+p;
+  if(replace) history.replaceState(null,"",next); else history.pushState(null,"",next);
+  load();
+}
+function drawClasses(){
+  const q=normalize($("search").value.trim());
+  const list=overviewRows.filter(c=>normalize(c.code+" "+c.name).includes(q));
+  const target=$("class-list");
+  if(!list.length){const e=element("p",q?"Không có lớp khớp từ khóa.":"Chưa có lớp trong bản đồng bộ này."); e.className="toolbar muted";target.replaceChildren(e);return;}
+  const rows=list.map(c=>{
+    const p=params();p.set("profile",c.profileId);p.set("classBranch",c.branch);
+    const link=element("a",c.name);link.href="?"+p; link.className="class-link";
+    link.dataset.profile=c.profileId;
+    link.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();
+      priorScroll=window.scrollY;listScroll=target.querySelector(".scroll")?.scrollTop||0;lastProfile=c.profileId;
+      move(p);};
+    const badge=element("span",c.branch);badge.className="badge";badge.dataset.branch=c.branch;
+    const status=c.availability==="unverified"?"Chưa xác minh được nguồn":c.failed?"Lỗi đọc · "+formatTime(c.updatedAt):formatTime(c.updatedAt);
+    return [link,c.code,badge,c.teacher,c.schedule,c.enrollmentCount,status];
+  });
+  target.replaceChildren(table(["Lớp","Mã lớp","Cơ sở","Giáo viên","Ca học","Sĩ số","Dữ liệu lớp"],rows,"Danh sách lớp",true));
+}
+function drawOverview(value){
+  overviewRows=value.classes;
+  for(const key of ["classes","students","enrollments"])$(key).textContent=value.branches.length?value.counts[key].toLocaleString("vi-VN"):"—";
+  const selected=$("branch").value;
+  const missing=(selected?[selected]:["NTL","XVNT"]).filter(b=>!value.branches.some(x=>x.branch===b));
+  const unverified=value.classes.filter(c=>c.availability==="unverified").length;
+  const freshness=value.branches.map(b=>b.branch+": "+formatTime(b.updatedAt)).join(" · ");
+  $("subtitle").textContent=freshness?"Danh sách cập nhật · "+freshness:"Chưa có bản đồng bộ";
+  note([missing.length?"Chưa đồng bộ: "+missing.join(", ")+".":"",unverified?unverified+" lớp chưa xác minh nguồn, không tính vào tổng.":""].filter(Boolean).join(" "),Boolean(missing.length||unverified));
+  drawClasses();
+}
+function drawDetail(value,p,section,period){
+  const c=value.classroom;
+  $("title").textContent=c.name;
+  $("subtitle").textContent=[p.get("classBranch"),c.code,c.teacher,c.schedule].filter(Boolean).join(" · ");
+  const focusedSection=document.activeElement?.dataset?.section;
+  $("sections").replaceChildren(...Object.entries(names).map(([id,label])=>{
+    const b=element("button",label);b.type="button";b.dataset.section=id;if(id===section)b.setAttribute("aria-current","true");
+    b.onclick=()=>{const next=params();next.set("section",id);next.delete("period");move(next);};
+    return b;
+  }));
+  if(focusedSection) $("sections").querySelector('[aria-current="true"]')?.focus({preventScroll:true});
+  $("period-bar").style.display=section==="roster"?"none":"";
+  $("period-bar").hidden=section==="roster";
+  const select=$("period");select.replaceChildren();
+  for(const key of new Set(["live",...value.periods,period])){
+    const opt=element("option",key==="live"?"Hiện tại":key==="legacy"?"Lịch sử không rõ tháng":"Tháng "+key.slice(5)+"/"+key.slice(0,4));
+    opt.value=key;select.append(opt);
+  }
+  select.value=period;
+  const s=value.snapshot;
+  $("data-at").textContent=s?.dataAt?"Dữ liệu lớp cập nhật: "+formatTime(s.dataAt):"Chưa có bản dữ liệu";
+  note(c.availability==="unverified"?"Chưa xác minh được trạng thái lớp. Nếu có, bên dưới là bản đã lưu trước đó.":
+    s?.status==="error"?"Không đọc được dữ liệu nguồn ở lần đồng bộ gần nhất. "+(s.dataAt?"Đang hiển thị bản tốt gần nhất.":"Chưa có bản tốt để hiển thị."):"",true);
+  const data=$("data");data.replaceChildren();
+  if(section==="roster"){
+    const panel=element("div");panel.className="panel";
+    if(c.roster.length)panel.append(table(["Mã học viên","Họ tên"],c.roster.map(r=>[r.code,r.name]),"Học viên đang học"));
+    else {const msg=element("p","Chưa có học viên đang học trong bản đồng bộ này.");msg.className="toolbar muted";panel.append(msg);}
+    data.append(panel);return;
+  }
+  if(!s?.payload?.length){
+    const msg=element("p",s?.status==="error"?"Không đọc được nguồn.":s?.dataAt?"Không có dữ liệu trong kỳ này.":"Kỳ này chưa được đồng bộ.");
+    msg.className="message";data.append(msg);return;
+  }
+  for(const item of s.payload){
+    const panel=element("article");panel.className="panel";
+    const heading=element("h2",item.title);heading.className="group-title";panel.append(heading,table(item.columns,item.rows,item.title));data.append(panel);
+  }
+}
+async function load(){
+  controller?.abort();controller=new AbortController();
+  const id=++requestId,p=params(),profile=p.get("profile"),section=p.get("section")||"roster",period=p.get("period")||"live";
+  $("overview").hidden=Boolean(profile);$("detail").hidden=!profile;
+  if(!profile){$("title").textContent="Học vụ";$("search").value=p.get("q")||"";$("branch").value=p.get("branch")||"";}
+  else{
+    $("title").textContent="Chi tiết lớp";$("subtitle").textContent="Tra cứu dữ liệu lớp";
+    $("data").replaceChildren();$("period").disabled=true;
+    for(const b of $("sections").querySelectorAll("button"))b.setAttribute("aria-current",String(b.dataset.section===section));
+  }
+  const api=new URLSearchParams();
+  if(profile){api.set("profile",profile);api.set("branch",p.get("classBranch")||"");api.set("section",section);api.set("period",period);}
+  else if(p.get("branch"))api.set("branch",p.get("branch"));
+  $("refresh").disabled=true;note("Đang tải dữ liệu…");
+  try{
+    const response=await fetch("/api/admin/academic?"+api,{signal:controller.signal,cache:"no-store",credentials:"same-origin"});
+    if(!response.ok)throw new Error(response.status===401?"Phiên đăng nhập đã hết. Hãy đăng nhập lại Admin Panel.":response.status===403?"Bạn không có quyền xem Học vụ.":response.status===404?"Lớp không còn trong danh sách đang theo dõi.":"Không tải được dữ liệu. Hãy thử Làm mới.");
+    const value=await response.json();if(id!==requestId)return;
+    if(profile)drawDetail(value,p,section,period);else {
+      drawOverview(value);
+      if(lastProfile)requestAnimationFrame(()=>{
+        window.scrollTo(0,priorScroll);
+        const scroller=$("class-list").querySelector(".scroll");
+        if(scroller)scroller.scrollTop=listScroll;
+        $("class-list").querySelector('[data-profile="'+CSS.escape(lastProfile)+'"]')?.focus({preventScroll:true});
+      });
+    }
+  }catch(e){
+    if(id!==requestId||e.name==="AbortError")return;
+    if(!profile){overviewRows=[];$("class-list").replaceChildren();for(const key of ["classes","students","enrollments"])$(key).textContent="—";}
+    note(e.message,true);
+  }finally{if(id===requestId){$("refresh").disabled=false;$("period").disabled=false;}}
+}
+$("refresh").onclick=load;
+$("branch").onchange=()=>{const p=params();if($("branch").value)p.set("branch",$("branch").value);else p.delete("branch");priorScroll=0;listScroll=0;lastProfile="";move(p,true);};
+$("search").oninput=()=>{const p=params();if($("search").value)p.set("q",$("search").value);else p.delete("q");history.replaceState(null,"","?"+p);drawClasses();};
+$("period").onchange=()=>{const p=params();p.set("period",$("period").value);move(p);};
+$("back").onclick=e=>{e.preventDefault();const p=params();["profile","classBranch","section","period"].forEach(k=>p.delete(k));move(p);};
+window.addEventListener("popstate",load);
+load();
+</script>
+</body>
+</html>

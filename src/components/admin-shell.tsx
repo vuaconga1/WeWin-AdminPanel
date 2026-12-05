@@ -31,6 +31,7 @@ const SIDEBAR_NOTICES_TTL_MS = 45_000;
 
 type ActiveNav =
   | "home"
+  | "academic"
   | "workspace"
   | "tickets"
   | "admin"
@@ -296,6 +297,14 @@ export function AdminShell({
             icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
             notice: notices?.workspace,
           })}
+          {isAdmin || isAca
+            ? item({
+                href: "/academic",
+                itemActive: active === "academic",
+                title: t(m, "navAcademic"),
+                icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
+              })
+            : null}
           {item({
             href: "/tickets",
             itemActive: active === "tickets",
