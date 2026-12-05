@@ -15,6 +15,7 @@
   "accountStatusAdmin": "Internal admin account",
   "accountStatusOffice": "Internal office account",
   "accountStatusAca": "Internal ACA account",
+  "changePassword": "Change password",
   "collapseSidebar": "Collapse",
   "logout": "Log out",
   "loginRequired": "Admin login required",

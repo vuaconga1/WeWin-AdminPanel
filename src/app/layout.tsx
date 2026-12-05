@@ -13,6 +13,10 @@ const beVietnam = Be_Vietnam_Pro({
 export const metadata: Metadata = {
   title: "WeWIN Admin Panel",
   description: "Unified admin hub for WeWIN learning products",
+  icons: {
+    icon: [{ url: "/wewin-logo.png", type: "image/png" }],
+    shortcut: "/favicon.ico",
+  },
 };
 
 export default function RootLayout({

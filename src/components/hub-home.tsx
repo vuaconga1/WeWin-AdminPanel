@@ -18,7 +18,7 @@ import {
   Percent,
 } from "lucide-react";
 import { FastbotsChats } from "@/components/fastbots-chats";
-import { PanelTopbar, panelRoleLabel } from "@/components/panel-topbar";
+import { PanelTopbar } from "@/components/panel-topbar";
 import type { DashboardOverview } from "@/lib/aggregate-dashboard";
 import { cachedFetch, peekCache } from "@/lib/client-cache";
 
@@ -168,12 +168,8 @@ function parseHomeTab(
 
 export function HubHome({
   canViewSalePipeline = true,
-  userName,
-  role,
 }: {
   canViewSalePipeline?: boolean;
-  userName: string;
-  role: string;
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -292,8 +288,6 @@ export function HubHome({
         tabs={tabs}
         activeId={section}
         onChange={(id) => changeSection(id as HubSection)}
-        userName={userName}
-        roleLabel={panelRoleLabel(role)}
         refreshing={loading && section === "placement"}
         onRefresh={() => {
           if (section === "placement") void load(true);

@@ -13,6 +13,7 @@ import {
   TICKET_BRANCHES,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  TICKET_SYSTEMS,
   TICKET_TEAMS,
   ticketErrorMessage,
   type TicketPriorityValue,
@@ -167,16 +168,34 @@ function imageFilesFrom(
 ): File[] {
   if (!data) return [];
   const out: File[] = [];
-  if ("files" in data && data.files) {
-    for (const f of Array.from(data.files)) {
-      if (f.type.startsWith("image/")) out.push(f);
+  const seen = new Set<string>();
+
+  function push(file: File | null) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const key = `${file.type}:${file.size}:${file.name}:${file.lastModified}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    // Clipboard screenshots often arrive as unnamed blobs — give a usable name.
+    if (!file.name || file.name === "image.png" || file.name === "blob") {
+      const ext = file.type.split("/")[1] || "png";
+      out.push(
+        new File([file], `screenshot-${Date.now()}-${out.length + 1}.${ext}`, {
+          type: file.type,
+          lastModified: file.lastModified || Date.now(),
+        }),
+      );
+      return;
     }
+    out.push(file);
+  }
+
+  if ("files" in data && data.files) {
+    for (const f of Array.from(data.files)) push(f);
   }
   if (out.length) return out;
   for (const item of Array.from("items" in data ? data.items : [])) {
     if (item.kind === "file" && item.type.startsWith("image/")) {
-      const file = item.getAsFile();
-      if (file) out.push(file);
+      push(item.getAsFile());
     }
   }
   return out;
@@ -273,15 +292,16 @@ export function BugCreateDialog({
     [photos.length],
   );
 
-  // Paste images (e.g. screenshots via Win+Shift+S) anywhere in the
-  // dialog. Only intercepted when the clipboard actually carries image
-  // files, so pasting text into title/description is untouched.
+  // Paste images from clipboard (Win+Shift+S / Ctrl+V) anywhere in the
+  // dialog. Only intercept when clipboard has image data so text paste
+  // into title/description stays normal.
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
       if (saving) return;
       const files = imageFilesFrom(e.clipboardData);
       if (!files.length) return;
       e.preventDefault();
+      e.stopPropagation();
       pickPhotos(files);
     }
     document.addEventListener("paste", onPaste);
@@ -341,12 +361,11 @@ export function BugCreateDialog({
     setGeneral(null);
     const parsed = bugCreateSchema.safeParse(values);
     const next = parsed.success ? {} : fieldErrors(parsed.error);
-    if (!photos.length) next.photo = "PHOTO_REQUIRED";
     if (Object.keys(next).length) {
       setErrors(next);
       return;
     }
-    if (!parsed.success || !photos.length) return;
+    if (!parsed.success) return;
 
     const fd = new FormData();
     for (const [k, v] of Object.entries(parsed.data)) fd.append(k, v);
@@ -405,13 +424,20 @@ export function BugCreateDialog({
             </select>
           </Field>
           <Field label="Hệ thống / ứng dụng" required error={errors.system}>
-            <input
+            <select
               className={inputClass}
               value={values.system}
-              maxLength={80}
-              placeholder="CRM, LMS, Exam..."
               onChange={(e) => set("system", e.target.value)}
-            />
+            >
+              <option value="" disabled>
+                Chọn hệ thống / ứng dụng
+              </option>
+              {TICKET_SYSTEMS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
           </Field>
         </div>
 
@@ -430,8 +456,7 @@ export function BugCreateDialog({
         </Field>
 
         <Field
-          label={`Ảnh chụp lỗi (mỗi ảnh tối đa 2 MB, tối đa ${MAX_PHOTOS} ảnh)`}
-          required
+          label={`Ảnh chụp lỗi — tuỳ chọn (mỗi ảnh tối đa 2 MB, tối đa ${MAX_PHOTOS} ảnh)`}
           plain
           error={errors.photo}
         >
@@ -512,14 +537,15 @@ export function BugCreateDialog({
                 <p className="text-sm font-semibold text-zinc-700">
                   {isDragging
                     ? "Thả file ảnh vào đây"
-                    : "dán hoặc kèo file ảnh vào"}
+                    : "Dán ảnh từ clipboard (Ctrl+V) hoặc kéo file vào"}
                 </p>
                 <p className="text-xs text-zinc-500">
                   hoặc{" "}
                   <span className="font-semibold text-wewin-navy underline">
                     bấm để chọn file
                   </span>{" "}
-                  · mỗi ảnh tối đa 2 MB · tối đa {MAX_PHOTOS} ảnh
+                  · không bắt buộc · mỗi ảnh tối đa 2 MB · tối đa {MAX_PHOTOS}{" "}
+                  ảnh
                 </p>
               </div>
             )}
@@ -831,9 +857,15 @@ export function FeatureDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const initialSystem =
+    feature?.system &&
+    (TICKET_SYSTEMS as readonly string[]).includes(feature.system)
+      ? feature.system
+      : "";
+
   const [values, setValues] = useState({
     title: feature?.title ?? "",
-    system: feature?.system ?? "",
+    system: initialSystem,
     version: feature?.version ?? "",
     effectiveDate: feature?.effectiveDate ?? vnTodayIso(),
     description: feature?.description ?? "",
@@ -913,12 +945,20 @@ export function FeatureDialog({
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Field label="Hệ thống" required error={errors.system}>
-            <input
+            <select
               className={inputClass}
               value={values.system}
-              maxLength={80}
               onChange={(e) => set("system", e.target.value)}
-            />
+            >
+              <option value="" disabled>
+                Chọn hệ thống
+              </option>
+              {TICKET_SYSTEMS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="Ngày áp dụng" required error={errors.effectiveDate}>
             <input

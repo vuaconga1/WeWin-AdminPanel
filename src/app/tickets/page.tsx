@@ -23,7 +23,6 @@ export default async function TicketsPage() {
         <TicketsApp
           isAdmin={isAdminRole(user.role)}
           reporterName={user.fullName || user.username}
-          role={user.role}
         />
       </Suspense>
     </AdminShell>

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Globe,
+  KeyRound,
   LogOut,
   Menu,
   Shield,
@@ -20,6 +21,7 @@ import {
 import type { SessionUser } from "@/lib/session";
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
+import { ChangePasswordDialog } from "@/components/change-password-dialog";
 import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
@@ -118,6 +120,7 @@ export function AdminShell({
 }: Props) {
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [notices, setNotices] = useState<SidebarNotices | null>(() =>
     peekCache<SidebarNotices>(SIDEBAR_NOTICES_CACHE_KEY),
@@ -277,10 +280,30 @@ export function AdminShell({
             ) : null}
           </div>
           {!compact ? (
-            <div className="mt-3 rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
-              {accountStatus}
+            <div className="mt-3 space-y-2">
+              <div className="rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
+                {accountStatus}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordOpen(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-wewin-border/80 bg-white px-3 py-2 text-xs font-semibold text-wewin-navy hover:bg-white/90"
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden />
+                {t(m, "changePassword")}
+              </button>
             </div>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPasswordOpen(true)}
+              className="mt-3 grid h-9 w-9 place-items-center rounded-full border border-wewin-border/80 bg-white text-wewin-navy hover:bg-white/90"
+              title={t(m, "changePassword")}
+              aria-label={t(m, "changePassword")}
+            >
+              <KeyRound className="h-4 w-4" aria-hidden />
+            </button>
+          )}
         </div>
 
         <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-4">
@@ -453,6 +476,12 @@ export function AdminShell({
           <div className="mx-auto max-w-[1400px]">{children}</div>
         </main>
       </div>
+
+      <ChangePasswordDialog
+        open={passwordOpen}
+        onClose={() => setPasswordOpen(false)}
+        accountLabel={user.username}
+      />
     </div>
   );
 }

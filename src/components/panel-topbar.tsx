@@ -13,27 +13,10 @@ type Props = {
   tabs: PanelTopbarTab[];
   activeId: string;
   onChange: (id: string) => void;
-  userName: string;
-  roleLabel: string;
   onRefresh?: () => void;
   refreshing?: boolean;
   ariaLabel: string;
 };
-
-export function panelRoleLabel(role: string): string {
-  if (role === "ADMIN") return "Quản trị viên";
-  if (role === "ACA") return "ACA";
-  return "Office";
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  return parts
-    .slice(-2)
-    .map((part) => part[0]?.toUpperCase() || "")
-    .join("");
-}
 
 const idleTab =
   "border-transparent bg-transparent font-medium text-slate-200 shadow-none hover:bg-transparent hover:text-white";
@@ -46,8 +29,6 @@ export function PanelTopbar({
   tabs,
   activeId,
   onChange,
-  userName,
-  roleLabel,
   onRefresh,
   refreshing = false,
   ariaLabel,
@@ -56,11 +37,6 @@ export function PanelTopbar({
     <header className="border-b border-white/10 bg-[linear-gradient(180deg,#0d1b3e_0%,#142852_70%,#0a1530_100%)] text-[#eef2ff] shadow-none">
       <div className="grid items-center gap-2.5 px-3.5 py-3 sm:px-[18px] lg:grid-cols-[minmax(140px,1fr)_auto_minmax(160px,1fr)] lg:gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <img
-            src="/wewin-logo.png"
-            alt="WeWIN Education"
-            className="h-9 w-auto shrink-0 mix-blend-screen"
-          />
           <small className="block truncate text-[10px] font-bold uppercase tracking-[0.04em] text-[rgb(232_212_139/0.85)]">
             {kicker}
           </small>
@@ -96,19 +72,6 @@ export function PanelTopbar({
         </nav>
 
         <div className="flex items-center justify-end gap-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-wewin-accent-blue-bg text-[11px] font-bold text-wewin-navy">
-              {initials(userName)}
-            </span>
-            <span className="hidden min-w-0 sm:block">
-              <strong className="block max-w-[140px] truncate text-xs font-semibold text-white">
-                {userName}
-              </strong>
-              <small className="mt-0.5 block truncate text-[10px] text-wewin-gold-soft">
-                {roleLabel}
-              </small>
-            </span>
-          </div>
           {onRefresh ? (
             <button
               type="button"

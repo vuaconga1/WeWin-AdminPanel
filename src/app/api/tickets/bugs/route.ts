@@ -62,15 +62,13 @@ export async function POST(request: Request) {
   if (!parsed.success) return invalidInput(parsed.error);
 
   // "photos" (repeated) is the multi-upload field; "photo" is legacy single.
+  // Screenshots are optional — empty upload is allowed.
   const files = form
     .getAll("photos")
     .filter((f): f is File => f instanceof File && f.size > 0);
   if (files.length === 0) {
     const legacy = form.get("photo");
     if (legacy instanceof File && legacy.size > 0) files.push(legacy);
-  }
-  if (files.length === 0) {
-    return errorJson("INVALID_INPUT", 400, { photo: "PHOTO_REQUIRED" });
   }
   if (files.length > MAX_PHOTOS) {
     return errorJson("INVALID_INPUT", 400, { photo: "PHOTOS_TOO_MANY" });

@@ -4,6 +4,7 @@ import {
   TICKET_BRANCHES,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  TICKET_SYSTEMS,
   TICKET_TEAMS,
 } from "@/lib/tickets/constants";
 
@@ -29,6 +30,13 @@ const prioritySchema = z.enum(TICKET_PRIORITIES, {
   error: "PRIORITY_INVALID",
 });
 const statusSchema = z.enum(TICKET_STATUSES, { error: "STATUS_INVALID" });
+const systemSchema = z.preprocess(
+  (v) => (typeof v === "string" ? v.trim() : v),
+  z
+    .string({ error: "SYSTEM_REQUIRED" })
+    .min(1, "SYSTEM_REQUIRED")
+    .pipe(z.enum(TICKET_SYSTEMS, { error: "SYSTEM_INVALID" })),
+);
 
 export const bugCreateSchema = z.object({
   title: z
@@ -36,11 +44,7 @@ export const bugCreateSchema = z.object({
     .trim()
     .min(1, "TITLE_REQUIRED")
     .max(160, "TITLE_TOO_LONG"),
-  system: z
-    .string({ error: "SYSTEM_REQUIRED" })
-    .trim()
-    .min(1, "SYSTEM_REQUIRED")
-    .max(80, "SYSTEM_TOO_LONG"),
+  system: systemSchema,
   team: teamSchema,
   branch: branchSchema,
   priority: prioritySchema,
@@ -79,11 +83,7 @@ export const featureSchema = z.object({
     .trim()
     .min(1, "TITLE_REQUIRED")
     .max(160, "TITLE_TOO_LONG"),
-  system: z
-    .string({ error: "SYSTEM_REQUIRED" })
-    .trim()
-    .min(1, "SYSTEM_REQUIRED")
-    .max(80, "SYSTEM_TOO_LONG"),
+  system: systemSchema,
   version: z.string().trim().max(32, "VERSION_TOO_LONG").default(""),
   effectiveDate: isoDateSchema,
   description: z

@@ -19,11 +19,7 @@ export default async function HomePage() {
           </div>
         }
       >
-        <HubHome
-          canViewSalePipeline={canViewSalePipeline(user.role)}
-          userName={user.fullName || user.username}
-          role={user.role}
-        />
+        <HubHome canViewSalePipeline={canViewSalePipeline(user.role)} />
       </Suspense>
     </AdminShell>
   );

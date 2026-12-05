@@ -377,16 +377,20 @@ model BugTicket {
   @@index([owner(ops: raw("gin_trgm_ops"))], type: Gin, map: "BugTicket_owner_trgm_idx")
 }
 
-/// Screenshot blobs kept off the hot list table (1:N, loaded on demand).
+/// Screenshot metadata (1:N). Prefer Google Drive (`driveFileId`); `data` kept
+/// for legacy rows / local fallback when Drive is not configured.
 model BugTicketAttachment {
-  id        String    @id @default(cuid())
-  ticketId  String
-  ticket    BugTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  id          String    @id @default(cuid())
+  ticketId    String
+  ticket      BugTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   /// Display order within the ticket (0-based, upload order).
-  position  Int       @default(0)
-  mimeType  String
-  data      Bytes
-  createdAt DateTime  @default(now())
+  position    Int       @default(0)
+  mimeType    String
+  /// Empty when the file lives on Google Drive.
+  data        Bytes
+  /// Google Drive file id in the Ticket Image AdminPanel folder.
+  driveFileId String?   @unique
+  createdAt   DateTime  @default(now())
 
   /// Detail page loads one ticket's photos in display order.
   @@index([ticketId, position])

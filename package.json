@@ -21,6 +21,7 @@
   "dependencies": {
     "@prisma/client": "^6.19.0",
     "bcryptjs": "^3.0.3",
+    "googleapis": "^191.0.0",
     "lucide-react": "^1.80.0",
     "next": "15.5.24",
     "pg": "^8.23.1",

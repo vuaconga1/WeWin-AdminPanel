@@ -10,6 +10,28 @@ export const TICKET_TEAMS = [
 
 export const TICKET_BRANCHES = ["NTL", "XVNT", "Toàn hệ thống"] as const;
 
+/**
+ * Systems / apps for bug & feature forms.
+ */
+export const TICKET_SYSTEMS = [
+  "IELTS",
+  "Placement Test",
+  "Cambridge",
+  "TOEIC",
+  "VSTEP",
+  "DailyTalk",
+  "Chinese",
+  "Sale Pipeline",
+  "Lịch Làm Việc",
+  "Gameslib (Kid)",
+  "Elearning (Global Success)",
+  "Admin Panel",
+  "Báo Bài",
+  "Khác",
+] as const;
+
+export type TicketSystemValue = (typeof TICKET_SYSTEMS)[number];
+
 export const TICKET_STATUSES = [
   "open",
   "review",
@@ -67,7 +89,8 @@ export const BUG_PAGE_SIZE = 25;
 export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   TITLE_REQUIRED: "Vui lòng nhập tiêu đề lỗi.",
   TITLE_TOO_LONG: "Tiêu đề tối đa 160 ký tự.",
-  SYSTEM_REQUIRED: "Vui lòng nhập hệ thống / ứng dụng.",
+  SYSTEM_REQUIRED: "Vui lòng chọn hệ thống / ứng dụng.",
+  SYSTEM_INVALID: "Hệ thống / ứng dụng không hợp lệ.",
   SYSTEM_TOO_LONG: "Tên hệ thống tối đa 80 ký tự.",
   TEAM_INVALID: "Team không hợp lệ.",
   BRANCH_INVALID: "Chi nhánh không hợp lệ.",

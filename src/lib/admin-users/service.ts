@@ -1,4 +1,4 @@
-import { hashSync } from "bcryptjs";
+import { compare, hashSync } from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import type { SessionUser } from "@/lib/session";
 import { prisma } from "@/lib/db";
@@ -227,6 +227,42 @@ export async function updateAdminUser(
     }
     mapUniqueConflict(err);
   }
+}
+
+/** Self-service password change for the signed-in panel user. */
+export async function changeOwnPassword(
+  actor: SessionUser,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const row = await prisma.adminUser.findUnique({
+    where: { id: actor.id },
+    select: { id: true, passwordHash: true },
+  });
+  if (!row) {
+    throw new AdminUsersError("NOT_FOUND", "Không tìm thấy tài khoản.");
+  }
+
+  const ok = await compare(currentPassword, row.passwordHash);
+  if (!ok) {
+    throw new AdminUsersError(
+      "BAD_CURRENT_PASSWORD",
+      "Mật khẩu hiện tại không đúng.",
+    );
+  }
+
+  if (currentPassword === newPassword) {
+    throw new AdminUsersError(
+      "SAME_PASSWORD",
+      "Mật khẩu mới phải khác mật khẩu hiện tại.",
+    );
+  }
+
+  await prisma.adminUser.update({
+    where: { id: row.id },
+    data: { passwordHash: hashSync(newPassword, 12) },
+    select: { id: true },
+  });
 }
 
 export async function deleteAdminUser(

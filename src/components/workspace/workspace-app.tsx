@@ -121,18 +121,6 @@ function pct(done: number, total: number) {
   return total ? Math.round((done * 100) / total) : 0;
 }
 
-function initials(name: string) {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(-2)
-      .map((w) => w[0] || "")
-      .join("")
-      .toUpperCase() || "?"
-  );
-}
-
 async function readError(res: Response): Promise<string> {
   const body = (await res.json().catch(() => null)) as {
     message?: string;
@@ -428,12 +416,6 @@ export function WorkspaceApp() {
     );
   }
 
-  const roleLabel = board.user.admin
-    ? "Quản trị viên"
-    : canCreate
-      ? "Trưởng nhóm"
-      : "Nhân sự";
-
   const isAdmin = board.user.admin;
   const visiblePages = (Object.keys(PAGES) as PageKey[]).filter(
     (key) => key !== "tasks" || isAdmin,
@@ -444,11 +426,6 @@ export function WorkspaceApp() {
       <div className="layout">
         <header className="topbar">
           <div className="brand">
-            <img
-              src="/wewin-logo.png"
-              alt="WeWIN Education"
-              className="h-9 w-auto shrink-0 mix-blend-screen"
-            />
             <small>Workspace</small>
           </div>
 
@@ -466,13 +443,6 @@ export function WorkspaceApp() {
           </nav>
 
           <div className="topbar-end">
-            <div className="account">
-              <span className="avatar">{initials(board.user.name)}</span>
-              <span className="account-text">
-                <strong>{board.user.name}</strong>
-                <small>{roleLabel}</small>
-              </span>
-            </div>
             <button
               type="button"
               className="icon-button"

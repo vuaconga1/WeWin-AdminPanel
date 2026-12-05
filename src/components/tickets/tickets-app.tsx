@@ -42,7 +42,7 @@ import {
   StatusPill,
 } from "@/components/tickets/dialogs";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
-import { PanelTopbar, panelRoleLabel } from "@/components/panel-topbar";
+import { PanelTopbar } from "@/components/panel-topbar";
 
 type Tab = "all" | "bugs" | "features" | "archive";
 
@@ -60,7 +60,7 @@ function parseTicketTab(value: string | null): Tab {
   return "all";
 }
 
-type Props = { isAdmin: boolean; reporterName: string; role: string };
+type Props = { isAdmin: boolean; reporterName: string };
 
 /** Shift a "YYYY-MM" value by `delta` months. Empty or invalid falls back to the current month. */
 function shiftMonth(value: string, delta: number): string {
@@ -81,7 +81,7 @@ type DialogState =
   | { type: "bug-detail"; id: string }
   | { type: "feature"; feature: FeatureItem | null };
 
-export function TicketsApp({ isAdmin, reporterName, role }: Props) {
+export function TicketsApp({ isAdmin, reporterName }: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -274,8 +274,6 @@ export function TicketsApp({ isAdmin, reporterName, role }: Props) {
         }))}
         activeId={tab}
         onChange={(id) => changeTab(id as Tab)}
-        userName={reporterName}
-        roleLabel={panelRoleLabel(role)}
         refreshing={loading}
         onRefresh={reload}
       />

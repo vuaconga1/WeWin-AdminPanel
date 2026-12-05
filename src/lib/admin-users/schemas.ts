@@ -56,9 +56,20 @@ export const updateAdminUserSchema = z
     { message: "EMPTY_UPDATE" },
   );
 
+export const changeOwnPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: strongPasswordSchema,
+  })
+  .refine((body) => body.currentPassword !== body.newPassword, {
+    message: "SAME_PASSWORD",
+    path: ["newPassword"],
+  });
+
 export type CreateAdminUserInput = z.infer<typeof createAdminUserSchema>;
 export type UpdateAdminUserInput = z.infer<typeof updateAdminUserSchema>;
 export type ListAdminUsersQuery = z.infer<typeof listAdminUsersQuerySchema>;
+export type ChangeOwnPasswordInput = z.infer<typeof changeOwnPasswordSchema>;
 
 export { firstZodCode };
 
@@ -70,6 +81,8 @@ const CODE_MESSAGE: Record<string, string> = {
   WEAK_PASSWORD: "Mật khẩu 8–128 ký tự, gồm ít nhất một chữ và một số.",
   EMPTY_UPDATE: "Không có thay đổi để lưu.",
   INVALID_INPUT: "Dữ liệu không hợp lệ.",
+  SAME_PASSWORD: "Mật khẩu mới phải khác mật khẩu hiện tại.",
+  BAD_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
 };
 
 export function messageForCode(code: string): string {

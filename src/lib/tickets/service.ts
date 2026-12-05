@@ -52,6 +52,87 @@ function vnDateKey(date = new Date()): string {
     .replaceAll("-", "");
 }
 
+/** Calendar day (1–31) in Asia/Ho_Chi_Minh. */
+export function vnDayOfMonth(date = new Date()): number {
+  const day = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "numeric",
+  }).format(date);
+  return Number(day);
+}
+
+/** Start of the current calendar month in Asia/Ho_Chi_Minh (as UTC Date). */
+export function vnMonthStart(date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value;
+  const month = parts.find((p) => p.type === "month")?.value;
+  if (!year || !month) throw new Error("VN_MONTH_PARSE_FAILED");
+  return new Date(`${year}-${month}-01T00:00:00${VN_OFFSET}`);
+}
+
+/**
+ * Monthly cleanup: delete previous-month screenshots from Google Drive and DB.
+ * Ticket rows stay; `hasPhoto` is cleared when no attachments remain.
+ */
+export async function purgeTicketPhotosBefore(before = vnMonthStart()) {
+  const { deleteTicketPhotosCreatedBefore, isTicketDriveConfigured } =
+    await import("@/lib/tickets/drive");
+
+  let driveDeleted = 0;
+  let driveScanned = 0;
+  if (isTicketDriveConfigured()) {
+    const drive = await deleteTicketPhotosCreatedBefore(before);
+    driveDeleted = drive.deletedIds.length;
+    driveScanned = drive.scanned;
+  }
+
+  const stale = await prisma.bugTicketAttachment.findMany({
+    where: { createdAt: { lt: before } },
+    select: { id: true, ticketId: true },
+  });
+
+  if (!stale.length) {
+    return {
+      deleted: 0,
+      driveDeleted,
+      driveScanned,
+      ticketsTouched: 0,
+      before: before.toISOString(),
+    };
+  }
+
+  const ticketIds = [...new Set(stale.map((row) => row.ticketId))];
+  const deleted = await prisma.bugTicketAttachment.deleteMany({
+    where: { id: { in: stale.map((row) => row.id) } },
+  });
+
+  const stillHave = await prisma.bugTicketAttachment.findMany({
+    where: { ticketId: { in: ticketIds } },
+    select: { ticketId: true },
+    distinct: ["ticketId"],
+  });
+  const stillHaveSet = new Set(stillHave.map((row) => row.ticketId));
+  const clearIds = ticketIds.filter((id) => !stillHaveSet.has(id));
+  if (clearIds.length) {
+    await prisma.bugTicket.updateMany({
+      where: { id: { in: clearIds } },
+      data: { hasPhoto: false },
+    });
+  }
+
+  return {
+    deleted: deleted.count,
+    driveDeleted,
+    driveScanned,
+    ticketsTouched: ticketIds.length,
+    before: before.toISOString(),
+  };
+}
+
 function displayName(user: SessionUser): string {
   return (user.fullName || user.username).slice(0, 120);
 }
@@ -232,11 +313,10 @@ export async function readPhoto(
   return { mimeType, data };
 }
 
-/** Validate a batch of uploads: 1..MAX_PHOTOS files, each checked as above. */
+/** Validate a batch of uploads: 0..MAX_PHOTOS files, each checked as above. */
 export async function readPhotos(
   files: File[],
 ): Promise<{ mimeType: string; data: Buffer }[]> {
-  if (files.length === 0) throw new TicketError("PHOTO_REQUIRED");
   if (files.length > MAX_PHOTOS) throw new TicketError("PHOTOS_TOO_MANY");
   return Promise.all(files.map((f) => readPhoto(f)));
 }
@@ -252,11 +332,87 @@ export async function createBug(
   photos: { mimeType: string; data: Buffer }[],
 ) {
   const actorName = displayName(user);
+  const {
+    deleteTicketPhoto,
+    isDriveStorageQuotaError,
+    isTicketDriveConfigured,
+    uploadTicketPhoto,
+  } = await import("@/lib/tickets/drive");
+  let useDrive = isTicketDriveConfigured();
+
   for (let attempt = 0; attempt < 5; attempt += 1) {
+    const code = newBugCode();
+    const driveFileIds: string[] = [];
     try {
+      let attachmentRows: {
+        mimeType: string;
+        data: Buffer;
+        position: number;
+        driveFileId?: string;
+      }[] = [];
+
+      if (photos.length) {
+        if (useDrive) {
+          try {
+            for (let position = 0; position < photos.length; position += 1) {
+              const photo = photos[position]!;
+              const uploaded = await uploadTicketPhoto({
+                ticketCode: code,
+                position,
+                mimeType: photo.mimeType,
+                data: photo.data,
+              });
+              driveFileIds.push(uploaded.fileId);
+              attachmentRows.push({
+                mimeType: photo.mimeType,
+                data: Buffer.alloc(0),
+                position,
+                driveFileId: uploaded.fileId,
+              });
+            }
+          } catch (driveErr) {
+            // Personal My Drive + service account has no storage quota.
+            // Roll back partial uploads and keep the ticket by storing in DB.
+            if (driveFileIds.length) {
+              await Promise.all(
+                driveFileIds.map((fileId) =>
+                  deleteTicketPhoto(fileId).catch(() => undefined),
+                ),
+              );
+              driveFileIds.length = 0;
+            }
+            if (isDriveStorageQuotaError(driveErr)) {
+              console.warn(
+                "[tickets] Drive rejected service-account upload (no storage quota on My Drive). " +
+                  "Use a Shared Drive, or set GOOGLE_DRIVE_IMPERSONATE_USER / OAuth refresh token. " +
+                  "Falling back to DB for this ticket.",
+                driveErr instanceof Error ? driveErr.message : driveErr,
+              );
+              useDrive = false;
+              attachmentRows = photos.map((photo, position) => ({
+                mimeType: photo.mimeType,
+                data: photo.data,
+                position,
+              }));
+            } else {
+              throw driveErr;
+            }
+          }
+        } else {
+          console.warn(
+            "[tickets] Drive not configured — storing photos in DB",
+          );
+          attachmentRows = photos.map((photo, position) => ({
+            mimeType: photo.mimeType,
+            data: photo.data,
+            position,
+          }));
+        }
+      }
+
       const row = await prisma.bugTicket.create({
         data: {
-          code: newBugCode(),
+          code,
           title: input.title,
           system: input.system,
           team: input.team,
@@ -266,15 +422,22 @@ export async function createBug(
           reporterId: user.id,
           reporterName: actorName,
           hasPhoto: photos.length > 0,
-          attachments: {
-            createMany: {
-              data: photos.map((photo, position) => ({
-                mimeType: photo.mimeType,
-                data: new Uint8Array(photo.data),
-                position,
-              })),
-            },
-          },
+          ...(attachmentRows.length
+            ? {
+                attachments: {
+                  createMany: {
+                    data: attachmentRows.map((row) => ({
+                      mimeType: row.mimeType,
+                      data: Uint8Array.from(row.data),
+                      position: row.position,
+                      ...(row.driveFileId
+                        ? { driveFileId: row.driveFileId }
+                        : {}),
+                    })),
+                  },
+                },
+              }
+            : {}),
           history: {
             create: {
               status: "open",
@@ -287,6 +450,15 @@ export async function createBug(
       });
       return serializeBugRow(row);
     } catch (err) {
+      if (driveFileIds.length) {
+        await Promise.all(
+          driveFileIds.map((fileId) =>
+            deleteTicketPhoto(fileId).catch((deleteErr) => {
+              console.error("[tickets] orphan Drive cleanup failed", fileId, deleteErr);
+            }),
+          ),
+        );
+      }
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === "P2002"
@@ -365,15 +537,48 @@ export async function getBugAttachment(id: string, photoId?: string) {
   const row = photoId
     ? await prisma.bugTicketAttachment.findUnique({
         where: { id: photoId },
-        select: { ticketId: true, mimeType: true, data: true },
+        select: {
+          ticketId: true,
+          mimeType: true,
+          data: true,
+          driveFileId: true,
+        },
       })
     : await prisma.bugTicketAttachment.findFirst({
         where: { ticketId: id },
         orderBy: { position: "asc" },
-        select: { ticketId: true, mimeType: true, data: true },
+        select: {
+          ticketId: true,
+          mimeType: true,
+          data: true,
+          driveFileId: true,
+        },
       });
   if (!row || row.ticketId !== id) throw new TicketError("NOT_FOUND");
-  return row;
+
+  if (row.driveFileId) {
+    const { downloadTicketPhoto, isTicketDriveConfigured } = await import(
+      "@/lib/tickets/drive"
+    );
+    if (!isTicketDriveConfigured()) throw new TicketError("SERVER_ERROR");
+    try {
+      const file = await downloadTicketPhoto(row.driveFileId);
+      return {
+        ticketId: row.ticketId,
+        mimeType: file.mimeType || row.mimeType,
+        data: file.data,
+      };
+    } catch (err) {
+      console.error("[tickets] Drive download failed", row.driveFileId, err);
+      throw new TicketError("NOT_FOUND");
+    }
+  }
+
+  return {
+    ticketId: row.ticketId,
+    mimeType: row.mimeType,
+    data: Buffer.from(row.data),
+  };
 }
 
 // ---------------------------------------------------------------------------
