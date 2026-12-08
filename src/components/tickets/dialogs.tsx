@@ -11,6 +11,7 @@ import {
   STATUS_TONE,
   STATUSES_NEED_NOTE,
   TICKET_BRANCHES,
+  TICKET_OWNERS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TICKET_SYSTEMS,
@@ -627,7 +628,11 @@ export function BugDetailDialog({
         setForm({
           status: data.status,
           priority: data.priority,
-          owner: data.owner ?? "",
+          owner:
+            data.owner &&
+            (TICKET_OWNERS as readonly string[]).includes(data.owner)
+              ? data.owner
+              : "",
           resolution: data.resolution,
         });
       })
@@ -674,7 +679,7 @@ export function BugDetailDialog({
   const needNote = STATUSES_NEED_NOTE.includes(form.status);
 
   return (
-    <Modal title={bug ? `Ticket ${bug.code}` : "Ticket"} onClose={onClose}>
+    <Modal title={bug ? "Chi tiết ticket" : "Ticket"} onClose={onClose}>
       {loadError ? <FormError message={loadError} /> : null}
       {!bug && !loadError ? (
         <p className="flex items-center gap-2 py-8 text-sm text-zinc-500">
@@ -765,13 +770,18 @@ export function BugDetailDialog({
                 </Field>
               </div>
               <Field label="IT phụ trách" error={errors.owner}>
-                <input
+                <select
                   className={inputClass}
                   value={form.owner}
-                  maxLength={100}
-                  placeholder="Chưa phân công"
                   onChange={(e) => set("owner", e.target.value)}
-                />
+                >
+                  <option value="">Chưa phân công</option>
+                  {TICKET_OWNERS.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </Field>
               <Field
                 label="Ghi chú xử lý / hướng dẫn user"

@@ -41,8 +41,12 @@ export const TICKET_STATUSES = [
 
 export const TICKET_PRIORITIES = ["normal", "high", "urgent"] as const;
 
+/** Fixed IT owners for triage dropdown (stored on BugTicket.owner). */
+export const TICKET_OWNERS = ["Nhàn", "Tín"] as const;
+
 export type TicketStatusValue = (typeof TICKET_STATUSES)[number];
 export type TicketPriorityValue = (typeof TICKET_PRIORITIES)[number];
+export type TicketOwnerValue = (typeof TICKET_OWNERS)[number];
 
 export const STATUS_LABEL: Record<TicketStatusValue, string> = {
   open: "Chưa fix",
@@ -99,6 +103,7 @@ export const TICKET_ERROR_MESSAGES: Record<string, string> = {
   DESCRIPTION_REQUIRED: "Vui lòng mô tả hiện trạng / bước tái hiện lỗi.",
   DESCRIPTION_TOO_LONG: "Nội dung tối đa 4000 ký tự.",
   OWNER_TOO_LONG: "Tên người phụ trách tối đa 100 ký tự.",
+  OWNER_INVALID: "IT phụ trách không hợp lệ.",
   RESOLUTION_REQUIRED: "Vui lòng ghi rõ tình trạng xử lý.",
   RESOLUTION_TOO_LONG: "Ghi chú xử lý tối đa 4000 ký tự.",
   VERSION_TOO_LONG: "Phiên bản tối đa 32 ký tự.",

@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   STATUSES_NEED_NOTE,
   TICKET_BRANCHES,
+  TICKET_OWNERS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TICKET_SYSTEMS,
@@ -60,12 +61,20 @@ export const bugUpdateSchema = z
   .object({
     status: statusSchema,
     priority: prioritySchema,
-    owner: z
-      .string()
-      .trim()
-      .max(100, "OWNER_TOO_LONG")
-      .optional()
-      .transform((v) => (v ? v : null)),
+    owner: z.preprocess(
+      (v) => {
+        if (v === undefined || v === null) return null;
+        if (typeof v === "string") {
+          const t = v.trim();
+          return t === "" ? null : t;
+        }
+        return v;
+      },
+      z.union([
+        z.null(),
+        z.enum(TICKET_OWNERS, { error: "OWNER_INVALID" }),
+      ]),
+    ),
     resolution: z
       .string()
       .trim()

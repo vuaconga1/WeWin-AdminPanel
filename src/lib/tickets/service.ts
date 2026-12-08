@@ -13,7 +13,10 @@ import {
   TICKET_STATUSES,
   type TicketStatusValue,
 } from "@/lib/tickets/constants";
-import { notifyTicketReview } from "@/lib/tickets/notify";
+import {
+  notifyTicketReview,
+  notifyUrgentTicket,
+} from "@/lib/tickets/notify";
 import type {
   bugCreateSchema,
   bugUpdateSchema,
@@ -448,6 +451,21 @@ export async function createBug(
         },
         select: bugListSelect,
       });
+
+      if (input.priority === "urgent") {
+        after(() =>
+          notifyUrgentTicket({
+            code: row.code,
+            title: row.title,
+            system: row.system,
+            team: row.team,
+            branch: row.branch,
+            reporterName: row.reporterName,
+            description: input.description,
+          }),
+        );
+      }
+
       return serializeBugRow(row);
     } catch (err) {
       if (driveFileIds.length) {

@@ -8,7 +8,6 @@ import {
   Download,
   ExternalLink,
   Megaphone,
-  Paperclip,
   Plus,
 } from "lucide-react";
 import {
@@ -402,7 +401,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
               <div>
                 <h2 className="text-lg font-bold text-zinc-900">Bug Tickets</h2>
                 <p className="mt-1 text-xs text-zinc-500">
-                  Theo tháng tiếp nhận · bấm mã ticket để xem và cập nhật
+                  Theo tháng tiếp nhận · bấm ngày báo hoặc «Xem» để mở ticket
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -423,7 +422,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                 <thead className="bg-zinc-50 text-xs text-zinc-500">
                   <tr>
                     {[
-                      "Mã / Ngày báo",
+                      "Ngày báo",
                       "Lỗi / Hệ thống",
                       "Team / Người báo",
                       "Ảnh lỗi",
@@ -448,11 +447,8 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                             setDialog({ type: "bug-detail", id: b.id })
                           }
                         >
-                          {b.code}
-                        </button>
-                        <span className="mt-1 block text-xs text-zinc-500">
                           {formatVnDate(b.createdAt)}
-                        </span>
+                        </button>
                       </td>
                       <td className="px-4 py-3">
                         <strong className="text-zinc-900">{b.title}</strong>
@@ -466,14 +462,26 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                           {b.reporterName} · {b.branch}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-xs text-zinc-600">
+                      <td className="px-4 py-3">
                         {b.hasPhoto ? (
-                          <span className="inline-flex items-center gap-1">
-                            <Paperclip className="h-3.5 w-3.5" aria-hidden /> Có
-                            ảnh
-                          </span>
+                          <button
+                            type="button"
+                            className="block overflow-hidden rounded-md border border-wewin-border bg-zinc-50"
+                            onClick={() =>
+                              setDialog({ type: "bug-detail", id: b.id })
+                            }
+                            title="Xem ảnh chụp"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={`/api/tickets/bugs/${b.id}/attachment`}
+                              alt="Ảnh lỗi"
+                              loading="lazy"
+                              className="h-14 w-20 object-cover"
+                            />
+                          </button>
                         ) : (
-                          "—"
+                          <span className="text-xs text-zinc-400">—</span>
                         )}
                       </td>
                       <td className="px-4 py-3">
