@@ -2491,10 +2491,11 @@ function RecordEditor({
     people.forEach((email) => {
       if (!list.some((p) => p.email === email)) {
         list.push({
+          id: "",
           name: email,
           email,
           position: "",
-          team: "",
+          hrTeams: [],
           active: false,
         });
       }
