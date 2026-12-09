@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import {
+  defaultHomePath,
+  isNonAdminPanelRole,
+  isPanelRole,
+} from "@/lib/roles";
 
 const ERROR_MESSAGES: Record<string, string> = {
   ADMIN_REQUIRED: "Tài khoản này không có quyền admin.",
@@ -18,13 +23,15 @@ const ERROR_MESSAGES: Record<string, string> = {
 const IDLE_LOGOUT_MESSAGE =
   "Phiên đã hết hạn do không có hoạt động trong 10 phút. Vui lòng đăng nhập lại.";
 
-function isPanelRole(role: string | null | undefined): boolean {
-  return role === "ADMIN" || role === "OFFICE" || role === "ACA";
-}
-
-/** Non-admin panel roles (OFFICE, ACA) never land on /admin after login. */
-function isNonAdminPanelRole(role: string | null | undefined): boolean {
-  return role === "OFFICE" || role === "ACA";
+function resolvePostLoginPath(
+  role: string | null | undefined,
+  nextPath: string,
+): string {
+  if (isNonAdminPanelRole(role) && nextPath.startsWith("/admin")) {
+    return defaultHomePath(role);
+  }
+  if (role === "ACCOUNTANT") return defaultHomePath(role);
+  return nextPath;
 }
 
 function messageForCode(code: string | null | undefined): string | null {
@@ -59,12 +66,7 @@ export function LoginForm() {
         } | null;
         if (cancelled) return;
         if (isPanelRole(body?.user?.role)) {
-          const dest =
-            isNonAdminPanelRole(body?.user?.role) &&
-            nextPath.startsWith("/admin")
-              ? "/"
-              : nextPath;
-          router.replace(dest);
+          router.replace(resolvePostLoginPath(body?.user?.role, nextPath));
           return;
         }
       } catch {
@@ -97,10 +99,7 @@ export function LoginForm() {
         return;
       }
       const role = (data as { user?: { role?: string } }).user?.role;
-      const dest =
-        isNonAdminPanelRole(role) && nextPath.startsWith("/admin")
-          ? "/"
-          : nextPath;
+      const dest = resolvePostLoginPath(role, nextPath);
       try {
         sessionStorage.setItem("wewin_show_task_notify", "1");
       } catch {

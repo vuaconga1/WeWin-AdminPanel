@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardList, ExternalLink } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import { getMessages, t } from "@/i18n/get-messages";
 import type { AggregatedPlacement } from "@/lib/aggregate-placement";
 
@@ -9,6 +9,8 @@ type Props = {
   locale?: "vi" | "en";
   /** When set, list only that product source (ielts, cambridge, …). */
   source?: string;
+  /** Hero kicker label. Defaults to the source id. */
+  sourceLabel?: string;
   title?: string;
   lead?: string;
   /** When true, omit the navy hero (parent hub already shows one). */
@@ -47,6 +49,7 @@ function initials(name: string): string {
 export function PlacementPanel({
   locale = "vi",
   source,
+  sourceLabel,
   title,
   lead,
   hideHero = false,
@@ -116,7 +119,7 @@ export function PlacementPanel({
         <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-wewin-navy via-[#142852] to-wewin-navy-hover px-5 py-6 text-white sm:px-7 sm:py-8">
           <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-wewin-gold-soft">
             WeWIN · NTL & XVNT
-            {source ? ` · ${source.toUpperCase()}` : ""}
+            {source ? ` · ${(sourceLabel || source).toUpperCase()}` : ""}
           </p>
           <h1 className="mt-2 max-w-2xl text-2xl font-bold tracking-tight sm:text-3xl">
             {heading}
@@ -232,19 +235,18 @@ export function PlacementPanel({
                 <th className="px-3 py-2.5">{t(m, "colTest")}</th>
                 <th className="px-3 py-2.5">{t(m, "colFinished")}</th>
                 <th className="px-3 py-2.5">{t(m, "colScore")}</th>
-                <th className="px-4 py-2.5 text-right">{t(m, "colDetail")}</th>
               </tr>
             </thead>
             <tbody>
               {loading && !data ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-zinc-500">
+                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
                     {t(m, "loading")}
                   </td>
                 </tr>
               ) : !data?.items.length ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-zinc-500">
+                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
                     {t(m, "empty")}
                   </td>
                 </tr>
@@ -311,17 +313,6 @@ export function PlacementPanel({
                             {Math.round(row.scorePercent)}%
                           </span>
                         ) : null}
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <a
-                          href={row.detailUrl || `#`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-navy hover:underline"
-                        >
-                          {t(m, "viewDetail")}
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                        </a>
                       </td>
                     </tr>
                   );

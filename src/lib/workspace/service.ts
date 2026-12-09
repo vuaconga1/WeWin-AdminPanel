@@ -3,12 +3,13 @@ import { createId } from "@/lib/workspace/id";
 import {
   isoDateOnly,
   normalizeEmail,
+  normalizeHrTeams,
   normalizeVi,
   parseIsoDate,
   vnToday,
 } from "@/lib/workspace/constants";
 import { prisma } from "@/lib/db";
-import { isAdminRole, type SessionUser } from "@/lib/session";
+import { isAdminRole, isHrDirectoryRole, type SessionUser } from "@/lib/session";
 import { ensureActiveHrStaff } from "@/lib/workspace/ensure-hr-staff";
 import type {
   saveProjectSchema,
@@ -53,7 +54,7 @@ async function loadSnapshot() {
         email: true,
         fullName: true,
         position: true,
-        hrTeam: true,
+        hrTeams: true,
         active: true,
       },
     }),
@@ -173,10 +174,11 @@ function peopleList(
 export type WorkspaceBoard = {
   user: { email: string; name: string; admin: boolean };
   people: Array<{
+    id: string;
     name: string;
     email: string;
     position: string;
-    team: string;
+    hrTeams: string[];
     active: boolean;
   }>;
   teams: Array<{
@@ -284,10 +286,11 @@ function buildBoard(
     people: snap.people
       .filter((person) => managesTeam || related.has(normalizeEmail(person.email)))
       .map((person) => ({
+        id: person.id,
         name: person.fullName,
         email: normalizeEmail(person.email),
         position: person.position,
-        team: person.hrTeam,
+        hrTeams: normalizeHrTeams(person.hrTeams),
         active: person.active,
       }))
       .sort((a, b) => a.name.localeCompare(b.name, "vi")),
@@ -340,8 +343,8 @@ function buildBoard(
 export async function getWorkspaceBoard(
   user: SessionUser,
 ): Promise<WorkspaceBoard> {
-  // OFFICE/ACA panel accounts always belong in the HR directory; position/team come later.
-  if ((user.role === "OFFICE" || user.role === "ACA") && user.email) {
+  // Non-admin panel accounts always belong in the HR directory; position/team come later.
+  if (isHrDirectoryRole(user.role) && user.email) {
     await ensureActiveHrStaff({
       email: user.email,
       username: user.username,
@@ -722,6 +725,7 @@ export async function saveHrStaff(
     );
   }
   const email = normalizeEmail(input.email);
+  const hrTeams = normalizeHrTeams(input.hrTeams);
   if (input.id) {
     await prisma.hrStaff.update({
       where: { id: input.id },
@@ -729,7 +733,7 @@ export async function saveHrStaff(
         email,
         fullName: input.fullName,
         position: input.position || "",
-        hrTeam: input.hrTeam || "",
+        hrTeams,
         active: input.active,
       },
     });
@@ -739,18 +743,54 @@ export async function saveHrStaff(
       update: {
         fullName: input.fullName,
         position: input.position || "",
-        hrTeam: input.hrTeam || "",
+        hrTeams,
         active: input.active,
       },
       create: {
         email,
         fullName: input.fullName,
         position: input.position || "",
-        hrTeam: input.hrTeam || "",
+        hrTeams,
         active: input.active,
       },
     });
   }
+  return getWorkspaceBoard(user);
+}
+
+export async function deleteHrStaff(
+  user: SessionUser,
+  input: { id: string },
+): Promise<WorkspaceBoard> {
+  const settings = await ensureSetting();
+  if (!isWorkspaceAdmin(user, settings)) {
+    throw new WorkspaceError(
+      "FORBIDDEN",
+      "Chỉ quản trị viên được xoá nhân sự.",
+    );
+  }
+  const id = String(input.id || "").trim();
+  if (!id) {
+    throw new WorkspaceError("INVALID_INPUT", "Thiếu mã nhân sự.");
+  }
+
+  const row = await prisma.hrStaff.findUnique({
+    where: { id },
+    select: { id: true, email: true },
+  });
+  if (!row) {
+    throw new WorkspaceError("NOT_FOUND", "Không tìm thấy nhân sự.");
+  }
+
+  const actorEmail = normalizeEmail(user.email || "");
+  if (actorEmail && normalizeEmail(row.email) === actorEmail) {
+    throw new WorkspaceError(
+      "FORBIDDEN",
+      "Không thể xoá chính tài khoản đang đăng nhập khỏi danh mục.",
+    );
+  }
+
+  await prisma.hrStaff.delete({ where: { id: row.id } });
   return getWorkspaceBoard(user);
 }
 
@@ -828,7 +868,7 @@ export async function listMyOpenAssignedTasks(
   };
 }
 
-/** Staff/self can update own HR directory row (name, position, hrTeam). */
+/** Staff/self can update own HR directory row (name, position, hrTeams). */
 export async function updateMyHrProfile(
   user: SessionUser,
   input: z.infer<typeof updateMyHrProfileSchema>,
@@ -847,13 +887,15 @@ export async function updateMyHrProfile(
     fullName: input.fullName,
   });
 
+  const hrTeams = normalizeHrTeams(input.hrTeams);
+
   await prisma.$transaction([
     prisma.hrStaff.update({
       where: { email },
       data: {
         fullName: input.fullName,
         position: input.position || "",
-        hrTeam: input.hrTeam || "",
+        hrTeams,
         active: true,
         syncedAt: new Date(),
       },

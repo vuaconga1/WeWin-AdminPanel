@@ -21,8 +21,6 @@ import {
   getFastbotsWebhookUrl,
 } from "@/lib/fastbots/webhook-auth";
 
-/** Channels kept in Chat History (website / API bots only). */
-const EXCLUDED_CHANNELS = ["MESSENGER", "FACEBOOK_COMMENT"] as const;
 const LIST_PREVIEW_CHARS = 280;
 
 function trimPreview(text: string | null): string | null {
@@ -68,26 +66,10 @@ export async function listFastbotsConversations(
 ): Promise<FastbotsChatListResult> {
   const q = query.q.trim();
   const hasExplicitChannel = Boolean(query.channel && query.channel !== "ALL");
-  const andClauses: Prisma.FastbotsConversationWhereInput[] = [
-    {
-      NOT: [
-        { externalId: { startsWith: "messenger:" } },
-        { externalId: { startsWith: "fbcomment:" } },
-        { externalId: { startsWith: "seed-" } },
-      ],
-    },
-  ];
-
-  if (!hasExplicitChannel) {
-    andClauses.push({
-      OR: [
-        { channel: null },
-        { channel: { notIn: [...EXCLUDED_CHANNELS] } },
-      ],
-    });
-  }
-
-  const where: Prisma.FastbotsConversationWhereInput = { AND: andClauses };
+  const where: Prisma.FastbotsConversationWhereInput = {
+    // Hide local seed fixtures only — keep every real Fastbots channel.
+    NOT: { externalId: { startsWith: "seed-" } },
+  };
 
   if (query.status && query.status !== "ALL") {
     where.status = query.status;

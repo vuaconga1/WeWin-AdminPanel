@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, Eye, MessageSquare, X } from "lucide-react";
+import { ExternalLink, Eye, MessageSquare, X } from "lucide-react";
 import { cachedFetch, peekCache } from "@/lib/client-cache";
 import type {
   FastbotsChatDetail,
@@ -9,8 +9,6 @@ import type {
 } from "@/lib/fastbots/types";
 
 const CHATS_CACHE_TTL_MS = 30_000;
-
-type WebhookStatus = FastbotsChatListResult["config"]["webhookStatus"];
 
 function formatVnDateTime(iso: string | null): { date: string; time: string } {
   if (!iso) return { date: "—", time: "" };
@@ -37,39 +35,6 @@ function statusBadgeClass(status: string): string {
   return "bg-amber-50 text-amber-900";
 }
 
-function webhookOutcomeBadgeClass(outcome: string): string {
-  if (outcome === "ACCEPTED") return "bg-emerald-50 text-emerald-800";
-  if (
-    outcome === "UNAUTHORIZED" ||
-    outcome === "NOT_CONFIGURED" ||
-    outcome === "SERVER_ERROR"
-  ) {
-    return "bg-rose-50 text-rose-800";
-  }
-  return "bg-amber-50 text-amber-900";
-}
-
-function webhookOutcomeLabel(outcome: string): string {
-  switch (outcome) {
-    case "ACCEPTED":
-      return "Đã nhận";
-    case "SKIPPED":
-      return "Đã nhận — bỏ qua";
-    case "INVALID_INPUT":
-      return "Payload không hợp lệ";
-    case "UNAUTHORIZED":
-      return "Sai secret";
-    case "RATE_LIMITED":
-      return "Giới hạn gửi";
-    case "NOT_CONFIGURED":
-      return "Chưa cấu hình";
-    case "SERVER_ERROR":
-      return "Lỗi server";
-    default:
-      return outcome;
-  }
-}
-
 function statusLabel(status: string): string {
   if (status === "OPEN") return "Đang mở";
   if (status === "CLOSED") return "Đã đóng";
@@ -79,8 +44,15 @@ function statusLabel(status: string): string {
 function channelLabel(channel: string | null | undefined): string {
   if (!channel) return "—";
   const key = channel.trim().toUpperCase();
-  if (key === "WEB") return "Website";
+  if (key === "WEB" || key === "W1" || key === "WEBSITE") return "Website";
   if (key === "API") return "API";
+  if (key === "MESSENGER" || key === "FB" || key === "FACEBOOK") {
+    return "Messenger";
+  }
+  if (key === "FACEBOOK_COMMENT" || key === "FB_COMMENT") {
+    return "FB Comment";
+  }
+  if (key === "WHATSAPP" || key === "WA") return "WhatsApp";
   return channel;
 }
 
@@ -92,110 +64,17 @@ function roleLabel(role: string): string {
 }
 
 type StatusFilter = "ALL" | "OPEN" | "CLOSED" | "UNKNOWN";
-type ChannelFilter = "ALL" | "WEB" | "API";
+type ChannelFilter =
+  | "ALL"
+  | "WEB"
+  | "API"
+  | "MESSENGER"
+  | "WHATSAPP"
+  | "FACEBOOK_COMMENT";
 
 type Props = {
   hideHero?: boolean;
 };
-
-function WebhookDeliveries({ status }: { status: WebhookStatus | null }) {
-  const lastReceived = formatVnDateTime(status?.lastReceivedAt ?? null);
-  const recent = status?.recent ?? [];
-  const lastOutcome = status?.lastOutcome ?? null;
-  const neverReceived = !status?.lastReceivedAt;
-  const hint =
-    lastOutcome === "UNAUTHORIZED"
-      ? "Lượt gửi gần nhất bị từ chối vì sai secret — kiểm tra lại ?secret=… trong FastBots → Contacts → Contact Settings."
-      : lastOutcome === "SKIPPED"
-        ? "FastBots có gửi, nhưng payload không chứa hội thoại để đồng bộ (normalize bỏ qua). Cần kiểm tra mẫu payload thật từ FastBots."
-        : neverReceived
-          ? "Chưa có lượt webhook nào được ghi nhận (audit bắt đầu theo dõi từ bản cập nhật này). FastBots chỉ gửi khi contact được tạo/cập nhật — tin nhắn mới trong hội thoại cũ không tự bắn webhook. Kiểm tra endpoint trong FastBots → Contacts → Contact Settings và đối chiếu với FastBots → Chat History."
-          : null;
-
-  return (
-    <div className="border-b border-wewin-border px-4 py-3 sm:px-5">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <p className="text-xs font-bold uppercase tracking-wide text-zinc-500">
-          Webhook deliveries
-        </p>
-        <p className="text-xs text-zinc-600">
-          {neverReceived ? (
-            <span className="font-semibold text-amber-900">
-              Chưa nhận được webhook nào từ FastBots
-            </span>
-          ) : (
-            <>
-              Webhook cuối nhận:{" "}
-              <span className="font-semibold text-zinc-900">
-                {lastReceived.date} {lastReceived.time}
-              </span>
-              {lastOutcome ? (
-                <span
-                  className={`ml-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${webhookOutcomeBadgeClass(lastOutcome)}`}
-                >
-                  {webhookOutcomeLabel(lastOutcome)}
-                </span>
-              ) : null}
-            </>
-          )}
-        </p>
-      </div>
-      {hint ? (
-        <p className="mt-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 ring-1 ring-amber-200">
-          {hint}
-        </p>
-      ) : null}
-      {recent.length ? (
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-xs">
-            <thead className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">
-              <tr>
-                <th className="py-1 pr-3">Thời gian</th>
-                <th className="py-1 pr-3">Kết quả</th>
-                <th className="py-1 pr-3">Sự kiện</th>
-                <th className="py-1 pr-3">Kênh</th>
-                <th className="py-1">ID liên hệ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((event) => {
-                const when = formatVnDateTime(event.receivedAt);
-                return (
-                  <tr key={event.id} className="border-t border-zinc-100">
-                    <td className="whitespace-nowrap py-1 pr-3 text-zinc-600">
-                      {when.date} {when.time}
-                    </td>
-                    <td className="py-1 pr-3">
-                      <span
-                        className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${webhookOutcomeBadgeClass(event.outcome)}`}
-                        title={
-                          event.upserted != null || event.skipped != null
-                            ? `upserted=${event.upserted ?? 0}, skipped=${event.skipped ?? 0}`
-                            : event.outcome
-                        }
-                      >
-                        {webhookOutcomeLabel(event.outcome)}
-                      </span>
-                    </td>
-                    <td className="py-1 pr-3 text-zinc-700">
-                      {event.eventType || "—"}
-                    </td>
-                    <td className="py-1 pr-3 text-zinc-700">
-                      {event.channel || "—"}
-                    </td>
-                    <td className="max-w-[220px] truncate py-1 text-zinc-500">
-                      {event.externalId || "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 export function FastbotsChats({ hideHero = false }: Props) {
   const [query, setQuery] = useState("");
@@ -293,21 +172,6 @@ export function FastbotsChats({ hideHero = false }: Props) {
   }, []);
 
   const dashboardUrl = data?.config.dashboardUrl || "https://app.fastbots.ai/";
-  const webhookConfigured = data?.config.webhookConfigured ?? false;
-  const webhookUrl =
-    data?.config.webhookUrl || "https://admin.wewin.edu.vn/api/webhooks/fastbots";
-  const webhookExampleUrl = `${webhookUrl}?secret=<secret>`;
-  const [copied, setCopied] = useState(false);
-
-  const copyWebhookUrl = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(webhookExampleUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  }, [webhookExampleUrl]);
 
   return (
     <div className="space-y-5">
@@ -320,7 +184,8 @@ export function FastbotsChats({ hideHero = false }: Props) {
             Chat History · Fastbots
           </h1>
           <p className="mt-2 max-w-xl text-sm text-white/80">
-            Hội thoại chatbot AI trên website (đồng bộ webhook Fastbots).
+            Hội thoại chatbot AI (Website, Messenger, WhatsApp…) đồng bộ qua
+            webhook Fastbots khi contact được tạo/cập nhật.
           </p>
           <MessageSquare
             className="pointer-events-none absolute right-8 top-1/2 hidden h-16 w-16 -translate-y-1/2 text-wewin-gold/40 sm:block"
@@ -350,46 +215,6 @@ export function FastbotsChats({ hideHero = false }: Props) {
             </div>
           </div>
         </header>
-
-        {!webhookConfigured && data ? (
-          <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:px-5">
-            <p className="font-semibold">
-              Chưa cấu hình webhook Fastbots trên server.
-            </p>
-            <p className="mt-1 break-words text-amber-900/90">
-              Thêm FASTBOTS_WEBHOOK_SECRET (≥16 ký tự) vào env, rồi trong
-              Fastbots → Contacts → Contact Settings đặt Endpoint URL (cho cả
-              Contact Created và Contact Updated):
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 break-all rounded-md bg-white/80 px-2 py-1 text-[11px] text-amber-950 ring-1 ring-amber-200">
-                {webhookExampleUrl}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copyWebhookUrl()}
-                className="inline-flex min-h-8 items-center gap-1 rounded-md bg-amber-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-900"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5" aria-hidden />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" aria-hidden />
-                )}
-                {copied ? "Đã copy" : "Copy"}
-              </button>
-            </div>
-            <p className="mt-1.5 text-amber-900/80">
-              Thay <code>&lt;secret&gt;</code> bằng FASTBOTS_WEBHOOK_SECRET.
-              Đây là URL của Admin Panel — không dùng ielts.wewin.edu.vn.
-            </p>
-          </div>
-        ) : null}
-
-        {data ? (
-          <WebhookDeliveries
-            status={data.config.webhookStatus ?? null}
-          />
-        ) : null}
 
         {error ? (
           <div className="px-4 pt-3 sm:px-5">
@@ -424,7 +249,10 @@ export function FastbotsChats({ hideHero = false }: Props) {
           >
             <option value="ALL">Tất cả kênh</option>
             <option value="WEB">Website</option>
+            <option value="MESSENGER">Messenger</option>
+            <option value="WHATSAPP">WhatsApp</option>
             <option value="API">API</option>
+            <option value="FACEBOOK_COMMENT">FB Comment</option>
           </select>
           <button
             type="button"

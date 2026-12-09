@@ -30,7 +30,7 @@ export async function requireAdminApi(): Promise<
   return { ok: true, user };
 }
 
-/** Sale Pipeline API — ADMIN and OFFICE only; ACA is rejected server-side. */
+/** Sale Pipeline API — ADMIN / OFFICE / ACCOUNTANT / LEADER; ACA rejected. */
 export async function requireSalePipelineApi(): Promise<
   | { ok: true; user: SessionUser }
   | { ok: false; status: 401 | 403; code: string }

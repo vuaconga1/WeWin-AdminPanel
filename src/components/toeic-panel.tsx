@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardList, ExternalLink } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import type { ToeicAttemptsResult, ToeicAttemptStatus } from "@/lib/toeic-attempts";
 
 type Props = {
@@ -207,19 +207,18 @@ export function ToeicPanel({
                 <th className="px-3 py-2.5">Bài luyện</th>
                 <th className="px-3 py-2.5">Trạng thái</th>
                 <th className="px-3 py-2.5">Số câu đúng</th>
-                <th className="px-4 py-2.5 text-right">Chi tiết</th>
               </tr>
             </thead>
             <tbody>
               {loading && !data ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-zinc-500">
+                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
                     Đang tải…
                   </td>
                 </tr>
               ) : !data?.items.length ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-zinc-500">
+                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
                     Không tìm thấy bài làm phù hợp.
                   </td>
                 </tr>
@@ -297,19 +296,6 @@ export function ToeicPanel({
                         <span className="font-bold tabular-nums text-emerald-800">
                           {score}
                         </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <a
-                          href={row.detailUrl || "#"}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-navy hover:underline"
-                        >
-                          {row.status === "submitted"
-                            ? "Xem kết quả"
-                            : "Xem lượt làm"}
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                        </a>
                       </td>
                     </tr>
                   );

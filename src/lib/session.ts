@@ -6,6 +6,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { cache } from "react";
+import { isAdminRole, isPanelRole } from "@/lib/roles";
 
 export const COOKIE_NAME = "wewin_session";
 
@@ -16,6 +17,20 @@ export type SessionUser = {
   fullName: string | null;
   role: string;
 };
+
+export {
+  canViewSalePipeline,
+  defaultHomePath,
+  isAccountantAllowedPath,
+  isAccountantRole,
+  isAdminRole,
+  isAcaRole,
+  isHrDirectoryRole,
+  isLeaderRole,
+  isNonAdminPanelRole,
+  isOfficeRole,
+  isPanelRole,
+} from "@/lib/roles";
 
 function sessionSecret(): string {
   const s = process.env.SESSION_SECRET;
@@ -59,31 +74,6 @@ export function decodeSession(token: string): SessionUser | null {
   } catch {
     return null;
   }
-}
-
-/** Full admin — logs & account audit page. */
-export function isAdminRole(role: string | null | undefined): boolean {
-  return role === "ADMIN";
-}
-
-/** Panel operators: ADMIN, OFFICE or ACA. */
-export function isPanelRole(role: string | null | undefined): boolean {
-  return role === "ADMIN" || role === "OFFICE" || role === "ACA";
-}
-
-/** Office operators (formerly STAFF) — same permissions as before. */
-export function isOfficeRole(role: string | null | undefined): boolean {
-  return role === "OFFICE";
-}
-
-/** Academic operators — panel access without Sale Pipeline / /admin / /accounts. */
-export function isAcaRole(role: string | null | undefined): boolean {
-  return role === "ACA";
-}
-
-/** Sale Pipeline is visible to ADMIN and OFFICE only; ACA never sees it. */
-export function canViewSalePipeline(role: string | null | undefined): boolean {
-  return role === "ADMIN" || role === "OFFICE";
 }
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {

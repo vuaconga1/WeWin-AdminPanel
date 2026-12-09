@@ -16,7 +16,9 @@ export default async function PlacementDetailPage({ params }: Props) {
   const product = getProduct(productId);
   if (!product) notFound();
 
-  const user = await requirePanelPage(`${product.href}/${id}`);
+  const user = await requirePanelPage(
+    product.href.includes("?") ? `/p/${product.id}/${id}` : `${product.href}/${id}`,
+  );
   // PK lookup first (O(1)); source check rejects cross-product ids.
   const row = await prisma.placementAttempt.findUnique({
     where: { id },
@@ -41,7 +43,11 @@ export default async function PlacementDetailPage({ params }: Props) {
   });
 
   return (
-    <AdminShell user={user} products={listProducts()} active={product.id}>
+    <AdminShell
+      user={user}
+      products={listProducts()}
+      active={product.id === "cambridge" ? "ielts" : product.id}
+    >
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3">
           <Link

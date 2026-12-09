@@ -34,7 +34,7 @@ async function main() {
           email,
           fullName,
           position: "",
-          hrTeam: "",
+          hrTeams: [],
           active: true,
           syncedAt: new Date(),
         },

@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 
-type AdminRole = "ADMIN" | "OFFICE" | "ACA";
+type AdminRole = "ADMIN" | "OFFICE" | "ACA" | "ACCOUNTANT" | "LEADER";
 
 type AccountRow = {
   id: string;
@@ -54,19 +54,23 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   ADMIN: "Admin",
   OFFICE: "Office",
   ACA: "ACA",
+  ACCOUNTANT: "Kế toán",
+  LEADER: "Leader",
 };
 
 const ROLE_CLASS: Record<AdminRole, string> = {
   ADMIN: "bg-amber-100 text-amber-800 border-amber-200",
   OFFICE: "bg-sky-100 text-sky-800 border-sky-200",
   ACA: "bg-violet-100 text-violet-800 border-violet-200",
+  ACCOUNTANT: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  LEADER: "bg-orange-100 text-orange-800 border-orange-200",
 };
 
 const FIELD_ERROR: Record<string, string> = {
   INVALID_EMAIL: "Email không hợp lệ.",
   EMAIL_TYPO_GMAIL: "Email có vẻ gõ sai (gợi ý: gmail.com).",
   INVALID_USERNAME: "Username 2–64 ký tự, chỉ chữ/số và . _ -",
-  WEAK_PASSWORD: "Mật khẩu 8–128 ký tự, gồm ít nhất một chữ và một số.",
+  WEAK_PASSWORD: "Mật khẩu không hợp lệ (tối đa 128 ký tự).",
   EMAIL_TAKEN: "Email đã được sử dụng.",
   USERNAME_TAKEN: "Username đã được sử dụng.",
   LAST_ADMIN: "Không thể hạ/xoá admin cuối cùng.",
@@ -394,6 +398,8 @@ export function AdminAccounts({ currentUserId }: Props) {
               <option value="ADMIN">Admin</option>
               <option value="OFFICE">Office</option>
               <option value="ACA">ACA</option>
+              <option value="ACCOUNTANT">Kế toán</option>
+              <option value="LEADER">Leader</option>
             </select>
           </label>
           <div className="flex gap-2">
@@ -617,6 +623,8 @@ export function AdminAccounts({ currentUserId }: Props) {
                   >
                     <option value="OFFICE">Office</option>
                     <option value="ACA">ACA</option>
+                    <option value="ACCOUNTANT">Kế toán</option>
+                    <option value="LEADER">Leader</option>
                     <option value="ADMIN">Admin</option>
                   </select>
                 </label>
@@ -638,10 +646,8 @@ export function AdminAccounts({ currentUserId }: Props) {
                   }}
                   className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
                   required
+                  maxLength={128}
                 />
-                <span className="mt-1 block text-xs text-zinc-400">
-                  Tối thiểu 8 ký tự, có chữ và số.
-                </span>
               </label>
             ) : null}
           </div>

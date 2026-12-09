@@ -10,13 +10,8 @@ const email = (
 ).toLowerCase();
 const rawPassword = process.argv[2]?.trim() || process.env.ADMIN_SEED_PASSWORD?.trim() || "";
 
-if (
-  rawPassword.length < 8 ||
-  rawPassword.length > 128 ||
-  !/[A-Za-z]/.test(rawPassword) ||
-  !/\d/.test(rawPassword)
-) {
-  console.error("Password must be 8–128 chars with at least one letter and one digit.");
+if (!rawPassword || rawPassword.length > 128) {
+  console.error("Password is required (max 128 chars).");
   process.exit(1);
 }
 

@@ -11,6 +11,10 @@ enum AdminRole {
   ADMIN
   OFFICE
   ACA
+  /// Sale Pipeline only (kế toán).
+  ACCOUNTANT
+  /// Full panel except /admin and /admin/accounts.
+  LEADER
 }
 
 enum AdminAuthEventType {
@@ -209,7 +213,8 @@ model HrStaff {
   email     String    @unique
   fullName  String
   position  String    @default("")
-  hrTeam    String    @default("")
+  /// One person may belong to multiple HR teams (sale NTL, IT, …).
+  hrTeams   String[]  @default([])
   active    Boolean   @default(true)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt

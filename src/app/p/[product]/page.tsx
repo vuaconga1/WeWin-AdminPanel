@@ -1,12 +1,18 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { DailyTalkPanel } from "@/components/dailytalk-panel";
 import { ExamPanel } from "@/components/exam-panel";
+import {
+  IeltsPlacementTabs,
+  parseIeltsPlacementTab,
+  type IeltsPlacementTab,
+} from "@/components/ielts-placement-tabs";
 import { PlacementPanel } from "@/components/placement-panel";
 import { ProductWorkspace } from "@/components/product-workspace";
 import { ToeicPanel } from "@/components/toeic-panel";
 import { VstepPanel } from "@/components/vstep-panel";
 import {
+  CAMBRIDGE_PLACEMENT_ADMIN_HREF,
   getProduct,
   getProductPublicSiteUrl,
   listProducts,
@@ -17,14 +23,31 @@ export const dynamic = "force-dynamic";
 
 type Props = {
   params: Promise<{ product: string }>;
+  searchParams: Promise<{ tab?: string | string[] }>;
 };
 
-export default async function ProductAdminPage({ params }: Props) {
+export default async function ProductAdminPage({ params, searchParams }: Props) {
   const { product: productId } = await params;
+  if (productId === "cambridge") {
+    redirect(CAMBRIDGE_PLACEMENT_ADMIN_HREF);
+  }
+
   const product = getProduct(productId);
   if (!product) notFound();
 
-  const user = await requirePanelPage(product.href);
+  let ieltsTab: IeltsPlacementTab | null = null;
+  if (product.id === "ielts") {
+    const rawTab = (await searchParams).tab;
+    const raw = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+    if (raw && raw !== "ielts" && raw !== "cambridge") {
+      redirect("/p/ielts?tab=ielts");
+    }
+    ieltsTab = parseIeltsPlacementTab(raw);
+  }
+
+  const user = await requirePanelPage(
+    ieltsTab === "cambridge" ? CAMBRIDGE_PLACEMENT_ADMIN_HREF : product.href,
+  );
   const products = listProducts();
   const publicSiteUrl = getProductPublicSiteUrl(product.id);
 
@@ -54,6 +77,8 @@ export default async function ProductAdminPage({ params }: Props) {
     history = (
       <VstepPanel title="Lịch sử làm bài · VSTEP" lead={product.descriptionVi} />
     );
+  } else if (product.id === "ielts") {
+    history = <IeltsPlacementTabs tab={ieltsTab ?? "ielts"} />;
   } else {
     history = (
       <PlacementPanel

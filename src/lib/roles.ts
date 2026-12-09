@@ -1,0 +1,74 @@
+/** Pure role helpers — safe for client and server. */
+
+/** Full admin — logs & account audit page. */
+export function isAdminRole(role: string | null | undefined): boolean {
+  return role === "ADMIN";
+}
+
+/** Panel operators that may sign in. */
+export function isPanelRole(role: string | null | undefined): boolean {
+  return (
+    role === "ADMIN" ||
+    role === "OFFICE" ||
+    role === "ACA" ||
+    role === "ACCOUNTANT" ||
+    role === "LEADER"
+  );
+}
+
+/** Office operators (formerly STAFF) — same permissions as before. */
+export function isOfficeRole(role: string | null | undefined): boolean {
+  return role === "OFFICE";
+}
+
+/** Academic operators — panel access without Sale Pipeline / /admin / /accounts. */
+export function isAcaRole(role: string | null | undefined): boolean {
+  return role === "ACA";
+}
+
+/** Accountant — Sale Pipeline only. */
+export function isAccountantRole(role: string | null | undefined): boolean {
+  return role === "ACCOUNTANT";
+}
+
+/** Leader — full panel except /admin and /admin/accounts. */
+export function isLeaderRole(role: string | null | undefined): boolean {
+  return role === "LEADER";
+}
+
+/** Roles that sync into Workspace HR directory (non-admin operators). */
+export function isHrDirectoryRole(role: string | null | undefined): boolean {
+  return (
+    role === "OFFICE" ||
+    role === "ACA" ||
+    role === "ACCOUNTANT" ||
+    role === "LEADER"
+  );
+}
+
+/** Non-admin panel roles never land on /admin* after login. */
+export function isNonAdminPanelRole(role: string | null | undefined): boolean {
+  return isPanelRole(role) && !isAdminRole(role);
+}
+
+/** Sale Pipeline: ADMIN, OFFICE, ACCOUNTANT, LEADER. ACA never sees it. */
+export function canViewSalePipeline(role: string | null | undefined): boolean {
+  return (
+    role === "ADMIN" ||
+    role === "OFFICE" ||
+    role === "ACCOUNTANT" ||
+    role === "LEADER"
+  );
+}
+
+/** Default landing path after login / forbidden redirects. */
+export function defaultHomePath(role: string | null | undefined): string {
+  if (isAccountantRole(role)) return "/?tab=sale-pipeline";
+  return "/";
+}
+
+/** Accountant may only use home (Sale Pipeline). Other panel pages redirect. */
+export function isAccountantAllowedPath(path: string): boolean {
+  const bare = path.split("?")[0] || "/";
+  return bare === "/" || bare.startsWith("/admin/sale-pipeline");
+}

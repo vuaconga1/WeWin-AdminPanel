@@ -4,7 +4,10 @@ import { fetchDailyTalkAdmin } from "@/lib/dailytalk-admin";
 import { fetchExamAttempts } from "@/lib/exam-attempts";
 import { fetchToeicAttempts } from "@/lib/toeic-attempts";
 import { fetchVstepAttempts } from "@/lib/vstep-attempts";
-import type { ProductId } from "@/lib/products";
+import {
+  CAMBRIDGE_PLACEMENT_ADMIN_HREF,
+  type ProductId,
+} from "@/lib/products";
 
 export type DashboardProductId = ProductId;
 
@@ -62,7 +65,7 @@ const PRODUCT_META: Record<
   ielts: { label: "IELTS", adminHref: "/p/ielts", kind: "users" },
   cambridge: {
     label: "Placement Test",
-    adminHref: "/p/cambridge",
+    adminHref: CAMBRIDGE_PLACEMENT_ADMIN_HREF,
     kind: "users",
   },
   exam: { label: "Cambridge", adminHref: "/p/exam", kind: "users" },

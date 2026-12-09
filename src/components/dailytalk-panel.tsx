@@ -380,7 +380,6 @@ function LearnersView({
             <th className="px-4 py-3 font-semibold">Gói</th>
             <th className="px-4 py-3 font-semibold">Buổi</th>
             <th className="px-4 py-3 font-semibold">Chuyên viên</th>
-            <th className="px-4 py-3 font-semibold">Chi tiết</th>
           </tr>
         </thead>
         <tbody>
@@ -397,21 +396,11 @@ function LearnersView({
               <td className="min-w-0 break-words px-4 py-3 text-zinc-600">{l.packageName ?? "—"}</td>
               <td className="px-4 py-3">{l.sessionsDone}</td>
               <td className="px-4 py-3 text-zinc-600">{l.consultant?.name ?? "—"}</td>
-              <td className="px-4 py-3">
-                <a
-                  href={`${origin}/admin/learners/${l.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold text-teal-700 hover:underline"
-                >
-                  Xem kết quả
-                </a>
-              </td>
             </tr>
           ))}
           {!items.length && (
             <tr>
-              <td colSpan={6} className="px-4 py-8 text-center text-zinc-500">
+              <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
                 Không có học viên phù hợp.
               </td>
             </tr>

@@ -1,3 +1,5 @@
+import { isAdminRole, isAcaRole, isLeaderRole } from "@/lib/roles";
+
 export function canViewAcademic(role: string | null | undefined) {
-  return role === "ADMIN" || role === "ACA";
+  return isAdminRole(role) || isAcaRole(role) || isLeaderRole(role);
 }

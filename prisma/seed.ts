@@ -209,14 +209,11 @@ async function main() {
     });
   }
 
-  // Fastbots Chat History: no demo rows — real data comes from website webhooks only.
+  // Fastbots Chat History: drop seed fixtures only. Live rows come from webhooks.
   await prisma.fastbotsConversation.deleteMany({
     where: {
       OR: [
         { externalId: { startsWith: "seed-" } },
-        { externalId: { startsWith: "messenger:" } },
-        { externalId: { startsWith: "fbcomment:" } },
-        { channel: { in: ["MESSENGER", "FACEBOOK_COMMENT"] } },
         { tags: { has: "seed" } },
       ],
     },
@@ -242,50 +239,50 @@ async function main() {
     {
       email,
       fullName: "WeWIN Admin",
-      position: "Quản trị",
-      hrTeam: "Ban quản lý",
+      position: "OFFICE MANAGER",
+      hrTeams: ["Leader", "IT"],
     },
     {
       email: staffEmail,
       fullName: "WeWIN Office",
-      position: "Nhân sự",
-      hrTeam: "Công nghệ",
+      position: "OFFICE ADMIN",
+      hrTeams: ["IT"],
     },
     {
       email: "phuong@wewin.local",
       fullName: "Hà Phương",
-      position: "Trưởng nhóm",
-      hrTeam: "Học thuật",
+      position: "ACADEMIC MANAGER",
+      hrTeams: ["ACA", "Leader"],
     },
     {
       email: "anh@wewin.local",
       fullName: "Minh Anh",
-      position: "Chuyên viên",
-      hrTeam: "Học thuật",
+      position: "ACADEMIC COORDINATOR",
+      hrTeams: ["ACA"],
     },
     {
       email: "nam@wewin.local",
       fullName: "Hoàng Nam",
-      position: "Trưởng nhóm",
-      hrTeam: "Công nghệ",
+      position: "IT",
+      hrTeams: ["IT", "Leader"],
     },
     {
       email: "vy@wewin.local",
       fullName: "Thảo Vy",
-      position: "Chuyên viên",
-      hrTeam: "Công nghệ",
+      position: "IT",
+      hrTeams: ["IT"],
     },
     {
       email: "mai@wewin.local",
       fullName: "Ngọc Mai",
-      position: "Trưởng nhóm",
-      hrTeam: "Vận hành",
+      position: "Marketing",
+      hrTeams: ["Marketing", "Leader"],
     },
     {
       email: "truc@wewin.local",
       fullName: "Thanh Trúc",
-      position: "Chuyên viên",
-      hrTeam: "Vận hành",
+      position: "Marketing",
+      hrTeams: ["Marketing"],
     },
   ];
 
@@ -295,14 +292,14 @@ async function main() {
       update: {
         fullName: person.fullName,
         position: person.position,
-        hrTeam: person.hrTeam,
+        hrTeams: person.hrTeams,
         active: true,
       },
       create: {
         email: person.email,
         fullName: person.fullName,
         position: person.position,
-        hrTeam: person.hrTeam,
+        hrTeams: person.hrTeams,
         active: true,
       },
     });

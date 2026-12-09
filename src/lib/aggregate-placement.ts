@@ -158,8 +158,17 @@ async function fetchRemoteHub(
 }> {
   const key = hubKey();
   const sessionToken = opts?.sessionToken?.trim() || null;
-  // IELTS Phase 1: wewin_session cookie. Cambridge (and later IELTS): Bearer.
-  if (!key && !sessionToken) {
+  // IELTS: wewin_session cookie first. A mismatched Bearer (e.g. local-dev
+  // key against production ielts.wewin.edu.vn) often short-circuits cookie
+  // auth and returns 401 LOGIN_REQUIRED. Cambridge: Bearer (+ optional cookie).
+  if (sourceId === "ielts") {
+    if (!sessionToken && !key) {
+      return {
+        items: [],
+        status: { ok: false, error: "HUB_KEY_NOT_CONFIGURED" },
+      };
+    }
+  } else if (!key && !sessionToken) {
     return {
       items: [],
       status: { ok: false, error: "HUB_KEY_NOT_CONFIGURED" },
@@ -172,8 +181,16 @@ async function fetchRemoteHub(
   if (query.take) url.searchParams.set("take", String(query.take));
 
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (key) headers.Authorization = `Bearer ${key}`;
-  if (sessionToken) headers.Cookie = `${COOKIE_NAME}=${sessionToken}`;
+  if (sourceId === "ielts") {
+    if (sessionToken) {
+      headers.Cookie = `${COOKIE_NAME}=${sessionToken}`;
+    } else if (key) {
+      headers.Authorization = `Bearer ${key}`;
+    }
+  } else {
+    if (key) headers.Authorization = `Bearer ${key}`;
+    if (sessionToken) headers.Cookie = `${COOKIE_NAME}=${sessionToken}`;
+  }
 
   const controller = new AbortController();
   // Cold Vercel hubs often need >8s; keep under dashboard Promise.all budget.
@@ -346,25 +363,30 @@ export async function aggregatePlacement(
   } else if (ieltsRemote?.status.ok) {
     sources.ielts = { ok: true };
     items.push(...ieltsRemote.items);
-  } else if (ieltsHub && isLocalHubHost(ieltsHub)) {
+  } else {
+    // Remote hub failed — fall back to AdminPanel PlacementAttempt (IELTS).
+    // Matches .env.example; keeps dashboard/product pages usable when the
+    // product hub rejects a mismatched Bearer or is temporarily down.
     try {
       const local = await listLocalPlacement(query, "ielts");
-      sources.ielts = {
-        ok: true,
-        error: `${ieltsRemote?.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
-      };
-      items.push(...local);
+      if (local.length > 0 || isLocalHubHost(ieltsHub || "")) {
+        sources.ielts = {
+          ok: true,
+          error: `${ieltsRemote?.status.error || "REMOTE_FAILED"};LOCAL_FALLBACK`,
+        };
+        items.push(...local);
+      } else {
+        sources.ielts = {
+          ok: false,
+          error: ieltsRemote?.status.error || "IELTS_HUB_FAILED",
+        };
+      }
     } catch {
       sources.ielts = {
         ok: false,
         error: ieltsRemote?.status.error || "IELTS_HUB_FAILED",
       };
     }
-  } else {
-    sources.ielts = {
-      ok: false,
-      error: ieltsRemote?.status.error || "IELTS_HUB_FAILED",
-    };
   }
 
   if (!loadCambridge) {

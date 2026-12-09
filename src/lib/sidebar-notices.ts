@@ -22,8 +22,10 @@ function matchProducts(text: string): ProductId[] {
   if (s.includes("vstep")) hits.push("vstep");
   if (/daily[\s-]?talk/.test(s)) hits.push("dailytalk");
   if (s.includes("chinese") || s.includes("tieng trung")) hits.push("chinese");
-  if (s.includes("placement")) hits.push("cambridge");
-  else if (s.includes("cambridge")) hits.push("exam");
+  // Placement Test is a tab on the IELTS nav item, not its own sidebar entry.
+  if (s.includes("placement")) {
+    if (!hits.includes("ielts")) hits.push("ielts");
+  } else if (s.includes("cambridge")) hits.push("exam");
   return hits;
 }
 

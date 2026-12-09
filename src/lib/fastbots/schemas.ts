@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 const statusQuerySchema = z.enum(["OPEN", "CLOSED", "UNKNOWN", "ALL"]).optional();
-const channelQuerySchema = z.enum(["ALL", "WEB", "API"]).optional();
+const channelQuerySchema = z
+  .enum(["ALL", "WEB", "API", "MESSENGER", "WHATSAPP", "FACEBOOK_COMMENT"])
+  .optional();
 
 export const fastbotsChatListQuerySchema = z.object({
   q: z.string().trim().max(200).optional().default(""),

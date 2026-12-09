@@ -1,4 +1,24 @@
 import { z } from "zod";
+import {
+  HR_POSITION_OPTIONS,
+  HR_TEAM_OPTIONS,
+  normalizeHrPosition,
+  normalizeHrTeams,
+} from "@/lib/workspace/constants";
+
+const hrTeamsSchema = z
+  .array(z.enum(HR_TEAM_OPTIONS))
+  .max(HR_TEAM_OPTIONS.length)
+  .default([])
+  .transform((values) => normalizeHrTeams(values));
+
+const hrPositionSchema = z
+  .string()
+  .trim()
+  .max(160)
+  .default("")
+  .transform((value) => normalizeHrPosition(value))
+  .pipe(z.union([z.literal(""), z.enum(HR_POSITION_OPTIONS)]));
 
 const emailSchema = z
   .string()
@@ -61,16 +81,20 @@ export const saveStaffSchema = z.object({
   id: z.string().trim().max(64).optional().or(z.literal("")),
   email: emailSchema,
   fullName: z.string().trim().min(1).max(160),
-  position: z.string().trim().max(160).default(""),
-  hrTeam: z.string().trim().max(100).default(""),
+  position: hrPositionSchema,
+  hrTeams: hrTeamsSchema,
   active: z.boolean().default(true),
+});
+
+export const deleteStaffSchema = z.object({
+  id: z.string().trim().min(1).max(64),
 });
 
 /** Self-service profile on Team & nhân sự (cannot change email). */
 export const updateMyHrProfileSchema = z.object({
   fullName: z.string().trim().min(1).max(160),
-  position: z.string().trim().max(160).default(""),
-  hrTeam: z.string().trim().max(100).default(""),
+  position: hrPositionSchema,
+  hrTeams: hrTeamsSchema,
 });
 
 export const saveRecordBodySchema = z.discriminatedUnion("kind", [

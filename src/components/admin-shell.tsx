@@ -19,6 +19,13 @@ import {
   X,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/session";
+import {
+  defaultHomePath,
+  isAccountantRole,
+  isAdminRole,
+  isAcaRole,
+  isLeaderRole,
+} from "@/lib/roles";
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
 import { ChangePasswordDialog } from "@/components/change-password-dialog";
@@ -195,18 +202,30 @@ export function AdminShell({
   }
 
   const displayName = user.fullName || user.username;
-  const isAdmin = user.role === "ADMIN";
-  const isAca = user.role === "ACA";
+  const isAdmin = isAdminRole(user.role);
+  const isAca = isAcaRole(user.role);
+  const isAccountant = isAccountantRole(user.role);
+  const isLeader = isLeaderRole(user.role);
+  const homeHref = defaultHomePath(user.role);
   const roleLabel = isAdmin
     ? t(m, "roleAdmin")
-    : isAca
-      ? t(m, "roleAca")
-      : t(m, "roleOffice");
+    : isAccountant
+      ? t(m, "roleAccountant")
+      : isLeader
+        ? t(m, "roleLeader")
+        : isAca
+          ? t(m, "roleAca")
+          : t(m, "roleOffice");
   const accountStatus = isAdmin
     ? t(m, "accountStatusAdmin")
-    : isAca
-      ? t(m, "accountStatusAca")
-      : t(m, "accountStatusOffice");
+    : isAccountant
+      ? t(m, "accountStatusAccountant")
+      : isLeader
+        ? t(m, "accountStatusLeader")
+        : isAca
+          ? t(m, "accountStatusAca")
+          : t(m, "accountStatusOffice");
+  const navProducts = isAccountant ? [] : products;
   const initials =
     displayName
       .split(/\s+/)
@@ -308,19 +327,21 @@ export function AdminShell({
 
         <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-4">
           {item({
-            href: "/",
+            href: homeHref,
             itemActive: active === "home",
-            title: t(m, "navHome"),
+            title: isAccountant ? t(m, "navSalePipeline") : t(m, "navHome"),
             icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
           })}
-          {item({
-            href: "/workspace",
-            itemActive: active === "workspace",
-            title: t(m, "navWorkspace"),
-            icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
-            notice: notices?.workspace,
-          })}
-          {isAdmin || isAca
+          {!isAccountant
+            ? item({
+                href: "/workspace",
+                itemActive: active === "workspace",
+                title: t(m, "navWorkspace"),
+                icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
+                notice: notices?.workspace,
+              })
+            : null}
+          {!isAccountant && (isAdmin || isAca || isLeader)
             ? item({
                 href: "/academic",
                 itemActive: active === "academic",
@@ -328,13 +349,15 @@ export function AdminShell({
                 icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
               })
             : null}
-          {item({
-            href: "/tickets",
-            itemActive: active === "tickets",
-            title: t(m, "navTickets"),
-            icon: <Ticket className="h-4 w-4 shrink-0" aria-hidden />,
-            notice: notices?.tickets,
-          })}
+          {!isAccountant
+            ? item({
+                href: "/tickets",
+                itemActive: active === "tickets",
+                title: t(m, "navTickets"),
+                icon: <Ticket className="h-4 w-4 shrink-0" aria-hidden />,
+                notice: notices?.tickets,
+              })
+            : null}
 
           {isAdmin ? (
             <>
@@ -353,15 +376,17 @@ export function AdminShell({
             </>
           ) : null}
 
-          <p
-            className={`mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400 ${
-              compact ? "sr-only" : ""
-            }`}
-          >
-            {t(m, "navAdminProducts")}
-          </p>
+          {!isAccountant ? (
+            <p
+              className={`mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400 ${
+                compact ? "sr-only" : ""
+              }`}
+            >
+              {t(m, "navAdminProducts")}
+            </p>
+          ) : null}
 
-          {products.map((p) => {
+          {navProducts.map((p) => {
             const label = locale === "en" ? p.nameEn : p.nameVi;
             return item({
               key: p.id,

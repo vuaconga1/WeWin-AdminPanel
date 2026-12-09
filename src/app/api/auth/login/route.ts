@@ -13,7 +13,7 @@ import { isPanelRole } from "@/lib/session";
 export const runtime = "nodejs";
 
 /**
- * Panel login against AdminPanel PostgreSQL (ADMIN + OFFICE + ACA).
+ * Panel login against AdminPanel PostgreSQL (ADMIN / OFFICE / ACA / ACCOUNTANT / LEADER).
  * Issues wewin_session (same secret/Domain as sibling WeWIN apps).
  */
 export async function POST(request: Request) {

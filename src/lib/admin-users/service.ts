@@ -1,6 +1,6 @@
 import { compare, hashSync } from "bcryptjs";
-import { Prisma } from "@prisma/client";
-import type { SessionUser } from "@/lib/session";
+import { Prisma, type AdminRole } from "@prisma/client";
+import { isHrDirectoryRole, type SessionUser } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import type {
   CreateAdminUserInput,
@@ -28,7 +28,7 @@ export type LeanAdminUser = {
   email: string;
   username: string;
   fullName: string | null;
-  role: "ADMIN" | "OFFICE" | "ACA";
+  role: AdminRole;
   createdAt: string;
   updatedAt: string;
 };
@@ -48,7 +48,7 @@ function toLean(row: {
   email: string;
   username: string;
   fullName: string | null;
-  role: "ADMIN" | "OFFICE" | "ACA";
+  role: AdminRole;
   createdAt: Date;
   updatedAt: Date;
 }): LeanAdminUser {
@@ -141,7 +141,7 @@ export async function createAdminUser(
       },
       select: leanUserSelect,
     });
-    if (row.role === "OFFICE" || row.role === "ACA") {
+    if (isHrDirectoryRole(row.role)) {
       await ensureActiveHrStaff(row);
     }
     return toLean(row);
@@ -208,7 +208,7 @@ export async function updateAdminUser(
       select: leanUserSelect,
     });
 
-    if (row.role === "OFFICE" || row.role === "ACA") {
+    if (isHrDirectoryRole(row.role)) {
       await syncHrStaffEmailChange({
         previousEmail: existing.email,
         nextEmail: row.email,
@@ -296,7 +296,7 @@ export async function deleteAdminUser(
 
   try {
     await prisma.adminUser.delete({ where: { id } });
-    if (existing.role === "OFFICE" || existing.role === "ACA") {
+    if (isHrDirectoryRole(existing.role)) {
       await deactivateHrStaffByEmail(existing.email);
     }
   } catch (err) {

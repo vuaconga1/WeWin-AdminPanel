@@ -1,13 +1,27 @@
 import { redirect } from "next/navigation";
-import { getSessionUser, isAdminRole, isPanelRole } from "@/lib/session";
+import {
+  defaultHomePath,
+  getSessionUser,
+  isAccountantAllowedPath,
+  isAccountantRole,
+  isAdminRole,
+  isPanelRole,
+} from "@/lib/session";
 
 /**
- * Guard RSC pages for panel operators (ADMIN + OFFICE + ACA).
+ * Guard RSC pages for panel operators.
  * Unauthenticated users go to local /login.
+ * ACCOUNTANT is limited to Sale Pipeline home.
  */
 export async function requirePanelPage(returnPath: string) {
   const user = await getSessionUser();
   if (user && isPanelRole(user.role)) {
+    if (
+      isAccountantRole(user.role) &&
+      !isAccountantAllowedPath(returnPath)
+    ) {
+      redirect(defaultHomePath(user.role));
+    }
     return user;
   }
 
@@ -23,7 +37,7 @@ export async function requirePanelPage(returnPath: string) {
 
 /**
  * Admin-only RSC guard (logs / account audit).
- * OFFICE and ACA are sent back to home.
+ * Other panel roles are sent back to their home.
  */
 export async function requireAdminPage(returnPath: string) {
   const user = await getSessionUser();
@@ -32,7 +46,9 @@ export async function requireAdminPage(returnPath: string) {
   }
 
   if (user && isPanelRole(user.role)) {
-    redirect("/?error=ADMIN_REQUIRED");
+    const home = defaultHomePath(user.role);
+    const sep = home.includes("?") ? "&" : "?";
+    redirect(`${home}${sep}error=ADMIN_REQUIRED`);
   }
 
   const path = returnPath.startsWith("/") ? returnPath : `/${returnPath}`;

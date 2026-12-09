@@ -6,12 +6,20 @@ import {
   usernameSchema,
 } from "@/lib/auth-credentials";
 
-export const adminRoleSchema = z.enum(["ADMIN", "OFFICE", "ACA"]);
+export const adminRoleSchema = z.enum([
+  "ADMIN",
+  "OFFICE",
+  "ACA",
+  "ACCOUNTANT",
+  "LEADER",
+]);
 
 export const listAdminUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(30),
-  role: z.enum(["ADMIN", "OFFICE", "ACA", "ALL"]).default("ALL"),
+  role: z
+    .enum(["ADMIN", "OFFICE", "ACA", "ACCOUNTANT", "LEADER", "ALL"])
+    .default("ALL"),
   q: z.string().trim().max(128).optional(),
 });
 
@@ -78,7 +86,7 @@ const CODE_MESSAGE: Record<string, string> = {
   EMAIL_TYPO_GMAIL: "Email có vẻ gõ sai (gợi ý: gmail.com).",
   INVALID_USERNAME:
     "Username 2–64 ký tự, chỉ chữ/số và . _ -",
-  WEAK_PASSWORD: "Mật khẩu 8–128 ký tự, gồm ít nhất một chữ và một số.",
+  WEAK_PASSWORD: "Mật khẩu không hợp lệ (tối đa 128 ký tự).",
   EMPTY_UPDATE: "Không có thay đổi để lưu.",
   INVALID_INPUT: "Dữ liệu không hợp lệ.",
   SAME_PASSWORD: "Mật khẩu mới phải khác mật khẩu hiện tại.",

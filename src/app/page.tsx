@@ -3,13 +3,14 @@ import { AdminShell } from "@/components/admin-shell";
 import { HubHome } from "@/components/hub-home";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { canViewSalePipeline } from "@/lib/session";
+import { canViewSalePipeline, isAccountantRole } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const user = await requirePanelPage("/");
   const products = listProducts();
+  const salePipelineOnly = isAccountantRole(user.role);
   return (
     <AdminShell user={user} products={products} active="home">
       <Suspense
@@ -19,7 +20,10 @@ export default async function HomePage() {
           </div>
         }
       >
-        <HubHome canViewSalePipeline={canViewSalePipeline(user.role)} />
+        <HubHome
+          canViewSalePipeline={canViewSalePipeline(user.role)}
+          salePipelineOnly={salePipelineOnly}
+        />
       </Suspense>
     </AdminShell>
   );

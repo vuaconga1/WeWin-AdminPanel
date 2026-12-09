@@ -11,8 +11,64 @@ export const WORKSPACE_PRIORITY = {
   urgent: "Khẩn",
 } as const;
 
+/** Fixed HR directory teams — one person may belong to several. */
+export const HR_TEAM_OPTIONS = [
+  "sale NTL",
+  "sale XVNT",
+  "Leader",
+  "Kế toán",
+  "ACA",
+  "IT",
+  "Marketing",
+] as const;
+
+/**
+ * Job titles from WeWIN HR sheet (Bảng thông tin nhân viên).
+ * Single choice — separate from Team HR (department / multi-select).
+ */
+export const HR_POSITION_OPTIONS = [
+  "OFFICE MANAGER",
+  "OFFICE ADMIN",
+  "ADMINISTRATIVE STAFF",
+  "EDUCATION CONSULTANT",
+  "Educational Consultant",
+  "ACADEMIC MANAGER",
+  "ACADEMIC COORDINATOR",
+  "ACADEMIC COORDINATOR B2B",
+  "Teacher - Giáo viên",
+  "TA - Trợ giảng",
+  "TA - Thực tập sinh",
+  "Sales",
+  "Marketing",
+  "IT",
+] as const;
+
+export type HrTeamOption = (typeof HR_TEAM_OPTIONS)[number];
+export type HrPositionOption = (typeof HR_POSITION_OPTIONS)[number];
 export type WorkspaceStatusKey = keyof typeof WORKSPACE_STATUS;
 export type WorkspacePriorityKey = keyof typeof WORKSPACE_PRIORITY;
+
+export function normalizeHrPosition(value: string): string {
+  const key = String(value || "").trim();
+  if (!key) return "";
+  return (HR_POSITION_OPTIONS as readonly string[]).includes(key) ? key : "";
+}
+
+export function normalizeHrTeams(values: readonly string[]): HrTeamOption[] {
+  const allowed = new Set<string>(HR_TEAM_OPTIONS);
+  const out: HrTeamOption[] = [];
+  for (const value of values) {
+    const key = String(value || "").trim();
+    if (!allowed.has(key)) continue;
+    if (!out.includes(key as HrTeamOption)) out.push(key as HrTeamOption);
+  }
+  return HR_TEAM_OPTIONS.filter((opt) => out.includes(opt));
+}
+
+export function formatHrTeams(values: readonly string[]): string {
+  const teams = normalizeHrTeams(values);
+  return teams.length ? teams.join(", ") : "—";
+}
 
 export const ZONE = "Asia/Ho_Chi_Minh";
 

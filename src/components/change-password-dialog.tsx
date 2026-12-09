@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { KeyRound } from "lucide-react";
 
 const ERROR_MAP: Record<string, string> = {
-  WEAK_PASSWORD: "Mật khẩu mới 8–128 ký tự, gồm ít nhất một chữ và một số.",
+  WEAK_PASSWORD: "Mật khẩu mới không hợp lệ (tối đa 128 ký tự).",
   SAME_PASSWORD: "Mật khẩu mới phải khác mật khẩu hiện tại.",
   BAD_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
   LOGIN_REQUIRED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
@@ -156,10 +156,8 @@ export function ChangePasswordDialog({ open, onClose, accountLabel }: Props) {
                   }}
                   className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
                   required
+                  maxLength={128}
                 />
-                <span className="mt-1 block text-xs text-zinc-400">
-                  Tối thiểu 8 ký tự, có chữ và số.
-                </span>
               </label>
               <label className="block text-sm">
                 <span className="mb-1 block text-zinc-500">

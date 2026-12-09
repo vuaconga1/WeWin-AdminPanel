@@ -20,6 +20,12 @@ export type ProductLink = {
   href: string;
 };
 
+/**
+ * Cambridge Placement list lives on the IELTS admin page.
+ * `/p/cambridge` redirects here so older dashboard and bookmark links keep working.
+ */
+export const CAMBRIDGE_PLACEMENT_ADMIN_HREF = "/p/ielts?tab=cambridge";
+
 const DEFAULT_PUBLIC_ORIGINS: Partial<Record<ProductId, string>> = {
   ielts: "https://ielts.wewin.edu.vn",
   cambridge: "https://cambridge-placement-test.vercel.app",
@@ -85,70 +91,77 @@ export function getProductAdminPath(id: ProductId): string {
   }
 }
 
-/** Product admin pages in the sidebar (in-app, not external). */
+/**
+ * Full product catalog, including ids that are not their own sidebar page.
+ * Cambridge stays a ProductId (SSO, embed, dashboard cards) but its admin list
+ * is the Placement Test tab on `/p/ielts`.
+ */
+const PRODUCT_LINKS: ProductLink[] = [
+  {
+    id: "ielts",
+    nameVi: "IELTS",
+    nameEn: "IELTS",
+    descriptionVi: "Placement IELTS trong AdminPanel",
+    descriptionEn: "IELTS placement in AdminPanel",
+    href: "/p/ielts",
+  },
+  {
+    id: "cambridge",
+    nameVi: "Placement Test",
+    nameEn: "Placement Test",
+    descriptionVi: "Kết quả Placement Test trên cambridge-placement-test.vercel.app",
+    descriptionEn: "Placement Test results from cambridge-placement-test.vercel.app",
+    href: CAMBRIDGE_PLACEMENT_ADMIN_HREF,
+  },
+  {
+    id: "exam",
+    nameVi: "Cambridge",
+    nameEn: "Cambridge",
+    descriptionVi: "Lịch sử luyện thi Cambridge trên exam.wewin.edu.vn",
+    descriptionEn: "Cambridge practice history from exam.wewin.edu.vn",
+    href: "/p/exam",
+  },
+  {
+    id: "toeic",
+    nameVi: "TOEIC",
+    nameEn: "TOEIC",
+    descriptionVi: "Lịch sử làm bài TOEIC trên toeic.wewin.edu.vn",
+    descriptionEn: "TOEIC attempt history from toeic.wewin.edu.vn",
+    href: "/p/toeic",
+  },
+  {
+    id: "vstep",
+    nameVi: "VSTEP",
+    nameEn: "VSTEP",
+    descriptionVi: "Lịch sử làm bài VSTEP trên vstep.wewin.edu.vn",
+    descriptionEn: "VSTEP attempt history from vstep.wewin.edu.vn",
+    href: "/p/vstep",
+  },
+  {
+    id: "dailytalk",
+    nameVi: "DailyTalk",
+    nameEn: "DailyTalk",
+    descriptionVi: "Tổng quan, học viên, nhân sự và nhật ký từ dailytalk.wewin.edu.vn",
+    descriptionEn: "Overview, learners, staff and activity from dailytalk.wewin.edu.vn",
+    href: "/p/dailytalk",
+  },
+  {
+    id: "chinese",
+    nameVi: "Chinese",
+    nameEn: "Chinese",
+    descriptionVi: "Placement Chinese trong AdminPanel",
+    descriptionEn: "Chinese placement in AdminPanel",
+    href: "/p/chinese",
+  },
+];
+
+/** Product admin pages in the sidebar. Cambridge Placement is an IELTS tab. */
 export function listProducts(): ProductLink[] {
-  return [
-    {
-      id: "ielts",
-      nameVi: "IELTS",
-      nameEn: "IELTS",
-      descriptionVi: "Placement IELTS trong AdminPanel",
-      descriptionEn: "IELTS placement in AdminPanel",
-      href: "/p/ielts",
-    },
-    {
-      id: "cambridge",
-      nameVi: "Placement Test",
-      nameEn: "Placement Test",
-      descriptionVi: "Kết quả Placement Test trên cambridge-placement-test.vercel.app",
-      descriptionEn: "Placement Test results from cambridge-placement-test.vercel.app",
-      href: "/p/cambridge",
-    },
-    {
-      id: "exam",
-      nameVi: "Cambridge",
-      nameEn: "Cambridge",
-      descriptionVi: "Lịch sử luyện thi Cambridge trên exam.wewin.edu.vn",
-      descriptionEn: "Cambridge practice history from exam.wewin.edu.vn",
-      href: "/p/exam",
-    },
-    {
-      id: "toeic",
-      nameVi: "TOEIC",
-      nameEn: "TOEIC",
-      descriptionVi: "Lịch sử làm bài TOEIC trên toeic.wewin.edu.vn",
-      descriptionEn: "TOEIC attempt history from toeic.wewin.edu.vn",
-      href: "/p/toeic",
-    },
-    {
-      id: "vstep",
-      nameVi: "VSTEP",
-      nameEn: "VSTEP",
-      descriptionVi: "Lịch sử làm bài VSTEP trên vstep.wewin.edu.vn",
-      descriptionEn: "VSTEP attempt history from vstep.wewin.edu.vn",
-      href: "/p/vstep",
-    },
-    {
-      id: "dailytalk",
-      nameVi: "DailyTalk",
-      nameEn: "DailyTalk",
-      descriptionVi: "Tổng quan, học viên, nhân sự và nhật ký từ dailytalk.wewin.edu.vn",
-      descriptionEn: "Overview, learners, staff and activity from dailytalk.wewin.edu.vn",
-      href: "/p/dailytalk",
-    },
-    {
-      id: "chinese",
-      nameVi: "Chinese",
-      nameEn: "Chinese",
-      descriptionVi: "Placement Chinese trong AdminPanel",
-      descriptionEn: "Chinese placement in AdminPanel",
-      href: "/p/chinese",
-    },
-  ];
+  return PRODUCT_LINKS.filter((p) => p.id !== "cambridge");
 }
 
 export function getProduct(id: string): ProductLink | null {
-  return listProducts().find((p) => p.id === id) ?? null;
+  return PRODUCT_LINKS.find((p) => p.id === id) ?? null;
 }
 
 export function isProductId(id: string): id is ProductId {
