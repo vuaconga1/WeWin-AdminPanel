@@ -5,9 +5,51 @@ import vm from "node:vm";
 import { test } from "node:test";
 import { canViewAcademic } from "../../src/lib/academic-access";
 import { getHeadcounts, packetSchema, verifySignature } from "../../src/server/academic/contract";
+import { isTutorClass, summarizeClass } from "../../src/server/academic/metrics";
 
 const rawScript = readFileSync(new URL("./Code.gs", import.meta.url), "utf8");
 const run = (js: string) => JSON.parse(JSON.stringify(vm.runInNewContext(rawScript + "\n" + js)));
+const testClass = {
+  profileId: "A".repeat(30), code: "WW00001", name: "TUTOR — Lớp A", teacher: "GV A", schedule: "",
+  availability: "active" as const, roster: [{ code: "HV1", name: "Mẫu" }, { code: "HV2", name: "Mẫu" }],
+};
+const sample = (title: string, columns: string[], rows: string[][]) => ({ title, columns, rows });
+
+test("Academic dashboard scores valid fractions for active student IDs only", () => {
+  const columns = ["Mã", "Tên", "L", "S"];
+  const live = {
+    tests: [sample("Test 09/12/2026", columns, [["hv1", "Mẫu", "4,5/9", "0/5"],
+      ["HV2", "Mẫu", "4.5/9", ""], ["HV3", "Mẫu", "9/9", "9/9"]]),
+    sample("Test 05/12/26", columns, [["HV1", "Mẫu", "7/9", ""]]),
+    sample("Test 10/12/2026", columns, [["HV1", "Mẫu", "11/10", "1/0"]])],
+    feedback: [sample("Nhận xét", ["Mã", "Tên", "Cần cải thiện"], [["hv1", "Mẫu", "Có nhận xét"],
+      ["HV2", "Mẫu", "#N/A"], ["HV3", "Mẫu", "Đã chuyển lớp"]])],
+  };
+  const result = summarizeClass(testClass, live);
+  assert.deepEqual(result.latestTest, { title: "Test 09/12/2026", date: "2026-12-09", percent: 37.5, belowThreshold: true, students: 2 });
+  assert.deepEqual(result.feedback, { done: 1, total: 2 });
+  assert.equal(isTutorClass(testClass.name), true);
+  assert.equal(isTutorClass("TUTORIAL 1"), false);
+  assert.deepEqual(summarizeClass({ ...testClass, availability: "unverified" }, live),
+    { tutor: true, latestTest: null, feedback: null, tracking: null });
+  const at = (fraction: string) => summarizeClass(testClass, { tests: [sample("Test", columns, [["HV1", "Mẫu", fraction, ""]])] }).latestTest;
+  assert.equal(at("6/10")?.belowThreshold, false);
+  assert.equal(at("5.999/10")?.belowThreshold, true);
+});
+
+test("tracking uses the union of observed past dates, never today or an unavailable source", () => {
+  const now = new Date("2026-12-08T18:00:00Z"); // 01:00 Dec 9 in Vietnam
+  const live = {
+    attendance: [sample("Điểm danh", ["Mã", "Tên", "05/12/2026", "08/12/2026", "09/12/2026", "31/11/2026"],
+      [["HV1", "Mẫu", "Đúng giờ", "", "Đúng giờ", "Đúng giờ"]])],
+    lessons: [sample("Báo bài", ["Ngày", "Nội dung"], [["05/12/2026", "Buổi 1"], ["05/12/2026", "Bổ sung"],
+      ["06/12/2026", "Học bù"], ["09/12/2026", "Hôm nay"]])],
+  };
+  assert.deepEqual(summarizeClass(testClass, live, now).tracking, { days: 3, attendance: 1, lessons: 2 });
+  assert.equal(summarizeClass(testClass, { attendance: live.attendance }, now).tracking, null);
+  assert.equal(summarizeClass(testClass, { attendance: [], lessons: [] }, now).tracking, null);
+  assert.deepEqual(summarizeClass(testClass, { ...live, lessons: [] }, now).tracking, { days: 2, attendance: 1, lessons: 0 });
+});
 
 test("Academic permissions exclude Office and unauthenticated users", () => {
   assert.equal(canViewAcademic("ADMIN"), true);

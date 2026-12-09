@@ -2,6 +2,13 @@
 
 Tab Học vụ chỉ xem, dùng tài khoản Admin Panel có vai trò **ADMIN** hoặc **ACA**. Code không chỉnh Google Sheets, không dùng Web App Apps Script, không gửi mail hay Zalo. Sale Pipeline dùng dữ liệu, route và keys riêng.
 
+## Cách đọc dashboard
+
+- Năm tab dùng chung bộ lọc cơ sở, lớp/giáo viên và tình trạng. Các thẻ số tổng hợp theo cơ sở, không phụ thuộc từ khóa hoặc tình trạng. Lớp có từ `Tutor` trong tên vào nhóm Tutor; lớp chưa xác minh không tính vào tổng.
+- Mini/Mocktest dùng điểm dạng `điểm/tối đa`: trung bình các kỹ năng đã nhập của mỗi học viên đang học, rồi trung bình giữa học viên có điểm. Dùng bài có ngày mới nhất nếu các bài có điểm đều có ngày; nếu không, dùng bài có điểm cuối theo thứ tự bảng. Điểm trống không tính là 0; lớp dưới 60% được xác định trước khi làm tròn phần trăm hiển thị.
+- Báo bài/điểm danh dùng các ngày đã qua (UTC+7) xuất hiện trong một trong hai bản hiện tại. Điểm danh ghi nhận ít nhất một trạng thái trong ngày, không xác nhận đủ cả lớp. Nếu một nguồn không đọc được hoặc chưa đồng bộ, không suy ra lớp thiếu; cũng không phát hiện được buổi vắng ở cả hai nguồn. Nhận xét đếm học viên đang học có ít nhất một trường nhận xét.
+- Có thể dùng nguyên `Code.gs`, Script Properties và trigger hiện tại khi cập nhật riêng dashboard. Ngày khai giảng và mục tiêu Tutor chưa có trong nguồn đồng bộ, nên hiển thị `—`. Không cần migration mới.
+
 ## Phía quản lý Admin Panel
 
 1. Review riêng feature branch. Triển khai thử với **PostgreSQL biệt lập**, cho migration Academic chạy theo pipeline Prisma của repo. Không dùng mật khẩu sản xuất hoặc `env.download` trong Git. Bản preview có dữ liệu học viên thật chỉ dùng khi WeWIN đã phê duyệt nơi lưu và quyền truy cập; dùng dữ liệu giả để thử trước.

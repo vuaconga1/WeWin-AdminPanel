@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
-import { getHeadcounts, type Branch, type Classroom, type Packet } from "./contract";
+import { getHeadcounts, type Branch, type Classroom, type Packet, type Table } from "./contract";
+import { summarizeClass } from "./metrics";
 
 export async function saveAcademicPacket(branch: Branch, packet: Packet) {
   const observed = new Date(packet.observedAt);
@@ -37,10 +38,25 @@ async function directories(branch?: Branch): Promise<Directory[]> {
 export async function readAcademicOverview(branch?: Branch) {
   const data = await directories(branch);
   const classes = data.flatMap(d => d.payload.map(c => ({ ...c, branch: d.branch })));
-  const updates = classes.length ? await prisma.weWinAcademicSnapshot.findMany({
-    where: { section: { not: "directory" }, period: "live", ...(branch ? { branch } : {}) },
-    select: { profileId: true, branch: true, dataAt: true, status: true },
-  }) : [];
+  const scope = data.map(d => ({ branch: d.branch, profileId: { in: d.payload.map(c => c.profileId) } }));
+  const [updates, inputs] = classes.length ? await Promise.all([
+    prisma.weWinAcademicSnapshot.findMany({
+      where: { section: { not: "directory" }, period: "live", OR: scope },
+      select: { profileId: true, branch: true, dataAt: true, status: true },
+    }),
+    prisma.weWinAcademicSnapshot.findMany({
+      where: { section: { in: ["tests", "feedback", "attendance", "lessons"] }, period: "live", status: "ok", OR: scope },
+      select: { profileId: true, branch: true, section: true, payload: true },
+    }),
+  ]) : [[], []];
+  const summaries = new Map<string, Record<string, Table[]>>();
+  for (const r of inputs) {
+    if (!Array.isArray(r.payload)) continue;
+    const key = r.branch + "|" + r.profileId;
+    const snapshot = summaries.get(key) ?? {};
+    snapshot[r.section] = r.payload as unknown as Table[];
+    summaries.set(key, snapshot);
+  }
   const stamp = new Map<string, { updatedAt: Date | null; failed: boolean }>();
   for (const r of updates) {
     const key = r.branch + "|" + r.profileId, entry = stamp.get(key);
@@ -49,13 +65,18 @@ export async function readAcademicOverview(branch?: Branch) {
       failed: Boolean(entry?.failed) || r.status === "error",
     });
   }
+  const now = new Date();
   return {
     counts: getHeadcounts(classes),
     branches: data.map(({ branch: id, dataAt }) => ({ branch: id, updatedAt: dataAt })),
-    classes: classes.map(({ roster, ...c }) => ({
-      ...c, enrollmentCount: c.availability === "active" ? roster.length : null,
-      ...(stamp.get(c.branch + "|" + c.profileId) ?? { updatedAt: null, failed: false }),
-    })),
+    classes: classes.map(({ roster, ...c }) => {
+      const key = c.branch + "|" + c.profileId;
+      return {
+        ...c, enrollmentCount: c.availability === "active" ? getHeadcounts([{ ...c, roster }]).enrollments : null,
+        ...(stamp.get(key) ?? { updatedAt: null, failed: false }),
+        metrics: summarizeClass({ ...c, roster }, summaries.get(key) ?? {}, now),
+      };
+    }),
   };
 }
 

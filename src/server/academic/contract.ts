@@ -35,6 +35,7 @@ export const packetSchema = z.discriminatedUnion("kind", [
 
 export type Branch = typeof branches[number];
 export type Classroom = z.infer<typeof classroom>;
+export type Table = z.infer<typeof tableSchema>;
 export type Packet = z.infer<typeof packetSchema>;
 
 export function verifySignature(branch: Branch, stamp: string, signature: string, raw: Uint8Array, secret?: string, now = Date.now()) {

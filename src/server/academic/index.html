@@ -6,53 +6,66 @@
 <title>Học vụ | WeWIN Education</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap');
-:root{color-scheme:light;--navy:#0d1b3e;--gold:#e8d48b;--ink:#181f30;--muted:#505a70;--border:#dde3ed;--panel:#fff;--focus:#2d74da}
-*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:var(--ink);font:14px/1.55 "Be Vietnam Pro",system-ui,sans-serif}
-main{max-width:1400px;margin:auto;padding:clamp(12px,2.2vw,26px)}h1,h2,p{margin:0}h1{font-size:1.55rem}h2{font-size:1rem}
-.hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:var(--navy);color:white;padding:18px 22px;border-radius:14px}
+:root{color-scheme:light;--navy:#0d1b3e;--blue:#144fb4;--gold:#e8d48b;--ink:#182945;--muted:#505f77;--border:#dce5f2;--panel:#fff;--focus:#206bd2;--gradient:linear-gradient(105deg,#1349a8,#1269ca)}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#edf2fa;color:var(--ink);font:14px/1.55 "Be Vietnam Pro",system-ui,sans-serif}
+main{max-width:1580px;margin:auto;padding:clamp(12px,1.7vw,24px)}h1,h2,p{margin:0}h1{font-size:clamp(1.45rem,3.2vw,1.95rem);line-height:1.25}h2{font-size:1rem}
+.hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:linear-gradient(112deg,#0d1b3e,#174b8e);color:white;padding:20px clamp(16px,2vw,26px);border-radius:14px}
 .eyebrow{color:var(--gold);font-size:.69rem;letter-spacing:.17em;text-transform:uppercase;font-weight:700}
 .muted{color:var(--muted);font-size:.82rem}.hero .muted{color:#dee5f4}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:14px 0}
 .stat,.panel{border:1px solid var(--border);border-radius:12px;background:var(--panel)}
-.stat{padding:12px 15px}.stat strong{display:block;color:var(--navy);font-size:1.5rem;font-variant-numeric:tabular-nums;line-height:1.3}
-.panel{margin:12px 0;min-width:0}.toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px}.toolbar h2{margin-right:auto;align-self:center}
+.stat{padding:13px 15px;min-width:0}.stat strong{display:block;color:var(--navy);font-size:1.65rem;font-variant-numeric:tabular-nums;line-height:1.3;margin:6px 0 3px}
+.stat:nth-child(1){background:linear-gradient(135deg,#e2efff,#f4f8ff)}.stat:nth-child(2){background:linear-gradient(135deg,#dcf4e9,#f3fcf7)}.stat:nth-child(3){background:linear-gradient(135deg,#ebe7fc,#f8f6ff)}.stat:nth-child(4){background:linear-gradient(135deg,#ffe5e3,#fff6f4)}.stat:nth-child(5){background:linear-gradient(135deg,#fff1d2,#fffaf0)}.stat:nth-child(4) strong{color:#9f2932}
+.panel{margin:12px 0;min-width:0;overflow:hidden}.toolbar{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:14px}.filters{padding:0;margin:0 0 14px}
 button,select,input{min-height:44px;font:inherit;border:1px solid var(--border);border-radius:8px;background:white;color:var(--navy);padding:7px 11px}
-button{cursor:pointer;font-weight:600}button:disabled{cursor:default;opacity:.65}button[aria-current="true"]{background:var(--navy);color:white}
-.hero button{background:transparent;border-color:#8993ac;color:white}.tabs{display:flex;flex-wrap:wrap;gap:8px;padding:13px}
+button{cursor:pointer;font-weight:600}button:disabled{cursor:default;opacity:.65}button[aria-current="true"],.primary{background:var(--blue);color:white;border-color:transparent}
+.hero button{background:#ffffff18;border-color:#ffffff55;color:white}.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:8px}
+.views{margin:12px 0;flex-wrap:nowrap;overflow:auto}.views button{white-space:nowrap;flex:none}.views button:not([aria-current="true"]){background:transparent;border-color:transparent}
 label{display:flex;flex-direction:column;gap:3px;font-size:.8rem;color:var(--muted)}input{max-width:100%;width:235px}
-:focus-visible{outline:3px solid var(--focus);outline-offset:2px}a{color:var(--navy)}.class-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}.hero :focus-visible{outline-color:var(--gold)}a{color:#134fae}.class-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700;text-decoration:none}.class-link:hover{text-decoration:underline}
 .scroll{overflow:auto;max-height:65vh}.scroll:focus-visible{outline-offset:-3px}table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-variant-numeric:tabular-nums}
 th,td{padding:10px 12px;border-bottom:1px solid #e7ebf2;vertical-align:top;min-width:105px;max-width:360px;white-space:pre-wrap;overflow-wrap:anywhere}
 thead th{background:#edf1f8;color:#35445f;position:sticky;top:0;z-index:1;font-size:.76rem;min-width:114px}
 .data-table th:first-child{position:sticky;left:0;background:#f6f8fb}.data-table thead th:first-child{z-index:2;background:#edf1f8}
-.class-table td:first-child{min-width:170px}.badge{display:inline-block;border-radius:5px;padding:2px 7px;font-weight:600;font-size:.73rem;background:#e8f3fd;color:#17466c}
+.class-table td:first-child{min-width:190px}.class-table td{vertical-align:middle}.class-table td:last-child{min-width:76px}.class-table tr:last-child td{border-bottom:0}.class-table .row-meta{display:block;color:var(--muted);font-size:.76rem}.class-table .class-name{font-weight:700;color:#134fae}
+.badge{display:inline-block;border-radius:999px;padding:3px 8px;font-weight:600;font-size:.73rem;background:#e8eef7;color:#3f516e;white-space:nowrap}.badge.good{background:#def4e8;color:#175a3d}.badge.warn{background:#fff0ce;color:#744507}.badge.bad{background:#ffe5e6;color:#a02330}
 .badge[data-branch="XVNT"]{background:#eeeafa;color:#492e76}.message{padding:14px;margin:12px 0;border-radius:8px;background:#eaf0f9;color:#334967}
 .warning{background:#fff4d8;color:#68490b}.group-title{padding:12px 14px}
-@media(max-width:600px){.stats{gap:7px}.stat{padding:8px}.stat strong{font-size:1.2rem}.stat .muted{font-size:.72rem}h1{font-size:1.3rem}}
+.sync-note{padding:9px 13px;background:#f7f9fd;border:1px solid var(--border);border-radius:8px}.panels{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}.panels .panel{margin:0}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;min-height:50px;background:var(--gradient);color:#fff}.panel-head button{min-height:36px;font-size:.8rem}
+.panel-empty{padding:16px 14px}.chart-list,.issue-list{list-style:none;padding:5px 14px;margin:0}.chart-list li,.issue-list li{padding:6px 0 10px;border-bottom:1px solid #e7ebf2}.chart-list li:last-child,.issue-list li:last-child{border-bottom:0}.line{display:flex;justify-content:space-between;align-items:center;gap:10px}.line .class-link{min-width:0;overflow-wrap:anywhere}.line .badge{flex:none}
+.bar-track{height:7px;border-radius:999px;background:#e7edf7;overflow:hidden}.bar-fill{display:block;height:100%;background:#155ec1;border-radius:inherit}.bar-fill.bad{background:#c43140}.help{margin-top:10px}
+@media(max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat{padding:10px}.stat:last-child{grid-column:1/-1}.stat strong{font-size:1.4rem}.panels{grid-template-columns:minmax(0,1fr)}.filters label:has(input){order:-1;width:100%}.filters input{width:100%}}
 @media(hover:hover){button:not(:disabled):hover{border-color:var(--focus)}tbody tr:hover td{background:#f5f8fd}}
 </style>
 </head>
 <body>
 <main>
 <header class="hero">
-  <div><p class="eyebrow">WeWIN Education</p><h1 id="title" tabindex="-1">Học vụ</h1><p class="muted" id="subtitle">Tra cứu lớp học · Chỉ xem</p></div>
+  <div><p class="eyebrow">WeWIN Education · Học vụ</p><h1 id="title" tabindex="-1">Academic Dashboard</h1><p class="muted" id="subtitle">Điều hành học thuật · NTL / XVNT</p></div>
   <button id="refresh" type="button">Làm mới dữ liệu</button>
 </header>
 <p id="message" class="message" role="status" hidden></p>
 <section id="overview" aria-label="Tổng quan học vụ">
+  <nav id="views" class="tabs panel views" aria-label="Khu vực Học vụ"></nav>
+  <p id="freshness" class="sync-note muted">Chưa có bản đồng bộ.</p>
   <div class="stats">
-    <div class="stat"><span class="muted">Lớp đang học</span><strong id="classes">—</strong></div>
-    <div class="stat"><span class="muted">Học viên đang học</span><strong id="students">—</strong></div>
-    <div class="stat"><span class="muted">Lượt ghi danh</span><strong id="enrollments">—</strong></div>
+    <div class="stat">Lớp đang học<strong id="classes">—</strong><span class="muted">Lớp đã xác minh</span></div>
+    <div class="stat">Học viên đang học<strong id="students">—</strong><span id="enrollment-caption" class="muted">Lượt ghi danh: —</span></div>
+    <div class="stat">Lớp Tutor<strong id="tutors">—</strong><span class="muted">Phân loại theo tên lớp</span></div>
+    <div class="stat">Lớp dưới 60%<strong id="low-scores">—</strong><span id="tested-caption" class="muted">Mini/Mocktest có điểm</span></div>
+    <div class="stat">Lớp thiếu báo bài / ĐD<strong id="gaps">—</strong><span id="tracking-caption" class="muted">Ngày đã kết thúc, có dữ liệu</span></div>
   </div>
-  <div class="panel">
-    <div class="toolbar">
-      <h2>Danh sách lớp</h2>
-      <label>Cơ sở<select id="branch"><option value="">Tất cả</option><option>NTL</option><option>XVNT</option></select></label>
-      <label>Tìm theo mã hoặc tên lớp<input id="search" type="search" placeholder="Ví dụ: WW00181"></label>
-    </div>
-    <div id="class-list"></div>
+  <div class="toolbar filters" aria-label="Bộ lọc lớp">
+    <label>Cơ sở<select id="branch"><option value="">Tất cả cơ sở</option><option>NTL</option><option>XVNT</option></select></label>
+    <label>Tìm lớp hoặc giáo viên<input id="search" type="search" placeholder="Tên lớp, mã lớp, giáo viên…"></label>
+    <label>Tình trạng<select id="status"><option value="">Tất cả tình trạng</option><option value="low">Điểm dưới 60%</option><option value="missing">Thiếu báo bài / điểm danh</option><option value="unknown">Chưa đủ dữ liệu / lỗi nguồn</option></select></label>
+    <button id="reset" class="primary" type="button">Đặt lại bộ lọc</button>
   </div>
+  <div id="class-list"></div>
+  <p class="help muted">Tỷ lệ báo bài và điểm danh tính trên các ngày quá khứ có ghi nhận ở một trong hai nguồn hiện tại. Điểm danh có ghi nhận không có nghĩa cả lớp đã được điểm danh đầy đủ.</p>
+  <p class="help muted">Điểm Mini/Mocktest là trung bình theo học viên có điểm ở bài mới nhất có thể xác định, hoặc bài có điểm cuối trong bảng. Chưa đồng bộ ngày khai giảng và mục tiêu Tutor.</p>
 </section>
 <section id="detail" aria-label="Chi tiết lớp" hidden>
   <p style="margin-top:12px"><a id="back" href="?">← Quay lại danh sách</a></p>
@@ -69,11 +82,14 @@ thead th{background:#edf1f8;color:#35445f;position:sticky;top:0;z-index:1;font-s
 "use strict";
 const $ = id => document.getElementById(id);
 const names = {roster:"Danh sách học viên",attendance:"Điểm danh",daily:"Điểm theo buổi",tests:"Mini/Mocktest",feedback:"Nhận xét",lessons:"Báo bài"};
+const views = {overview:"Tổng quan",regular:"Lớp chính khóa",tutor:"Lớp Tutor",alerts:"Cảnh báo học thuật",tracking:"Báo bài & điểm danh"};
 const time = new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Bangkok"});
 const formatTime = stamp => stamp ? time.format(new Date(stamp)) : "Chưa đồng bộ";
 const normalize = text => text.toLocaleLowerCase("vi").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
+const num = new Intl.NumberFormat("vi-VN",{maximumFractionDigits:1});
 const params = () => new URLSearchParams(location.search);
-let overviewRows = [], controller, requestId = 0, priorScroll = 0, listScroll = 0, lastProfile = "";
+const currentView = () => {const key=params().get("view");return Object.hasOwn(views,key)?key:"overview";};
+let overviewRows = [], controller, requestId = 0, priorScroll = 0, priorTable, lastLink = "";
 function element(tag,text){ const el=document.createElement(tag); if(text!==undefined) el.textContent=text; return el; }
 function note(text, warning=false){ const el=$("message"); el.hidden=!text; el.textContent=text; el.classList.toggle("warning",warning); }
 function table(columns,rows,label,classes=false){
@@ -98,32 +114,129 @@ function move(p, replace=false){
   if(replace) history.replaceState(null,"",next); else history.pushState(null,"",next);
   load();
 }
-function drawClasses(){
-  const q=normalize($("search").value.trim());
-  const list=overviewRows.filter(c=>normalize(c.code+" "+c.name).includes(q));
-  const target=$("class-list");
-  if(!list.length){const e=element("p",q?"Không có lớp khớp từ khóa.":"Chưa có lớp trong bản đồng bộ này."); e.className="toolbar muted";target.replaceChildren(e);return;}
-  const rows=list.map(c=>{
-    const p=params();p.set("profile",c.profileId);p.set("classBranch",c.branch);
-    const link=element("a",c.name);link.href="?"+p; link.className="class-link";
-    link.dataset.profile=c.profileId;
-    link.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();
-      priorScroll=window.scrollY;listScroll=target.querySelector(".scroll")?.scrollTop||0;lastProfile=c.profileId;
-      move(p);};
-    const badge=element("span",c.branch);badge.className="badge";badge.dataset.branch=c.branch;
-    const status=c.availability==="unverified"?"Chưa xác minh được nguồn":c.failed?"Lỗi đọc · "+formatTime(c.updatedAt):formatTime(c.updatedAt);
-    return [link,c.code,badge,c.teacher,c.schedule,c.enrollmentCount,status];
+function setView(id){
+  const p=params();if(id==="overview")p.delete("view");else p.set("view",id);
+  history.pushState(null,"","?"+p);drawClasses();
+}
+for(const [id,label] of Object.entries(views)){
+  const button=element("button",label);button.type="button";button.dataset.view=id;
+  button.onclick=()=>setView(id);$("views").append(button);
+}
+const missingData = c => Boolean(c.metrics?.tracking && (c.metrics.tracking.lessons<c.metrics.tracking.days || c.metrics.tracking.attendance<c.metrics.tracking.days));
+const lowScore = c => Boolean(c.metrics?.latestTest?.belowThreshold);
+const unknown = c => c.availability!=="active"||c.failed||!c.metrics?.tracking||!c.metrics?.latestTest;
+const scoreText = test => test.belowThreshold&&test.percent===60?"<60%":num.format(test.percent)+"%";
+function badge(text,tone=""){const el=element("span",text);el.className="badge "+tone;return el;}
+function ratio(done,total){return total?badge(`${num.format(done)}/${num.format(total)}`,done===total?"good":"warn"):badge("Chưa đủ dữ liệu");}
+function linkClass(c,group,label=c.name,section){
+  const p=params();p.set("profile",c.profileId);p.set("classBranch",c.branch);if(section)p.set("section",section);
+  const link=element("a",label);link.href="?"+p;link.className="class-link";
+  link.setAttribute("aria-label",label===c.name?`${c.name}, ${c.code}`:`${label} ${c.name}, ${c.code}`);
+  link.dataset.link=[group,c.branch,c.profileId].join("|");
+  link.onclick=e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();
+    const scroll=link.closest(".scroll");priorScroll=window.scrollY;priorTable=scroll?{top:scroll.scrollTop,left:scroll.scrollLeft}:null;lastLink=link.dataset.link;
+    move(p);};
+  return link;
+}
+function panel(title, destination){
+  const box=element("section");box.className="panel";
+  const head=element("div");head.className="panel-head";head.append(element("h2",title));
+  if(destination){const b=element("button","Xem tất cả");b.type="button";b.setAttribute("aria-label","Xem tất cả: "+title);
+    b.onclick=()=>{setView(destination);$("views").querySelector('[aria-current="true"]')?.focus();};head.append(b);}
+  box.append(head);return box;
+}
+function empty(box,text){const e=element("p",text);e.className="panel-empty muted";box.append(e);}
+function rowLabel(primary,secondary,highlight=false){
+  const el=element("div"), first=element("span",primary||"—"), sub=element("span",secondary);
+  if(highlight)first.className="class-name";sub.className="row-meta";el.append(first);if(secondary)el.append(sub);return el;
+}
+function testBadge(c){
+  const test=c.metrics?.latestTest;
+  if(!test)return badge(c.failed?"Lỗi / chưa có điểm":"Chưa có điểm");
+  const el=element("div"), mark=badge(scoreText(test),lowScore(c)?"bad":"good");
+  const date=test.date?test.date.split("-").reverse().join("/"):"";
+  el.append(mark,rowLabel(test.title,date));return el;
+}
+function listPanel(list,group,short=false){
+  const tutor=group==="tutor",tracking=group==="tracking";
+  const title=tracking?"Theo dõi báo bài & điểm danh":tutor?"Danh sách lớp Tutor":"Danh sách lớp chính khóa";
+  const box=panel(title,short?group:null);
+  if(!list.length){empty(box,"Không có lớp phù hợp trong dữ liệu hiện có.");return box;}
+  const rows=(short?list.slice(0,5):list).map(c=>{
+    const m=c.metrics||{},track=m.tracking, feed=m.feedback;
+    const label=rowLabel(c.name,`${c.code} · ${c.branch}${c.availability!=="active"?" · Chưa xác minh nguồn":""}`,true);
+    const teacher=rowLabel(c.teacher,c.schedule);
+    const profile=element("div"), link=linkClass(c,group,"Xem →",tracking?"attendance":undefined);
+    profile.append(link);
+    const freshness=element("span",c.failed?"Lỗi đọc nguồn":formatTime(c.updatedAt));freshness.className="row-meta";profile.append(freshness);
+    const lessons=ratio(track?.lessons,track?.days), attendance=ratio(track?.attendance,track?.days);
+    if(tracking)return [label,teacher,lessons,attendance,profile];
+    const branch=badge(c.branch);branch.dataset.branch=c.branch;
+    const base=[label,branch,c.enrollmentCount];
+    if(tutor){
+      const status=c.availability!=="active"?badge("Chưa xác minh"):c.enrollmentCount===0?badge("Chưa có HV"):lowScore(c)?badge("Điểm dưới 60%","bad"):missingData(c)?badge("Thiếu báo bài / ĐD","warn"):c.failed?badge("Lỗi đọc nguồn","warn"):badge("—");
+      return [...base,teacher,"—",testBadge(c),status,profile];
+    }
+    return [...base,"—",teacher,testBadge(c),ratio(feed?.done,feed?.total),lessons,attendance,profile];
   });
-  target.replaceChildren(table(["Lớp","Mã lớp","Cơ sở","Giáo viên","Ca học","Sĩ số","Dữ liệu lớp"],rows,"Danh sách lớp",true));
+  const columns=tracking?["Lớp","Giáo viên","Báo bài có ghi nhận","Điểm danh có ghi nhận","Hồ sơ"]:
+    tutor?["Lớp / Mã lớp","Cơ sở","Sĩ số","GV phụ trách","Mục tiêu","Mini/Mocktest","Tình hình","Hồ sơ"]:
+    ["Lớp / Mã lớp","Cơ sở","Sĩ số","Ngày khai giảng","GV phụ trách","Mini/Mocktest","Nhận xét GV","Báo bài","Điểm danh","Hồ sơ"];
+  box.append(table(columns,rows,title,true));return box;
+}
+function highlights(list){
+  const grid=element("div");grid.className="panels";
+  const chart=panel("Chất lượng lớp chính khóa"), alerts=panel("Cần Academic xử lý","alerts");
+  for(const [box,group,items] of [[chart,"chart",list.filter(c=>!c.metrics?.tutor&&c.metrics?.latestTest).sort((a,b)=>a.metrics.latestTest.percent-b.metrics.latestTest.percent)],
+    [alerts,"issue",list.filter(c=>lowScore(c)||missingData(c)).sort((a,b)=>Number(lowScore(b))-Number(lowScore(a))) ]]){
+    if(!items.length){empty(box,group==="chart"?"Chưa có điểm Mini/Mocktest phù hợp.":"Không có cảnh báo trong dữ liệu đủ điều kiện.");continue;}
+    const ul=element("ul");ul.className=group==="chart"?"chart-list":"issue-list";
+    for(const c of items.slice(0,5)){
+      const li=element("li"),line=element("div"), test=c.metrics.latestTest;line.className="line";
+      line.append(linkClass(c,group),test?badge(scoreText(test),lowScore(c)?"bad":"good"):badge("Chưa có điểm"));li.append(line);
+      if(group==="chart"){
+        const track=element("div"), fill=element("span");track.className="bar-track";track.setAttribute("aria-hidden","true");
+        fill.className="bar-fill"+(lowScore(c)?" bad":"");fill.style.width=test.percent+"%";track.append(fill);li.append(track);
+      }else{
+        const reason=element("p",[c.code,lowScore(c)?"Điểm dưới 60%":"",missingData(c)?"Thiếu báo bài / điểm danh":""].filter(Boolean).join(" · "));
+        reason.className="muted";li.append(reason);
+      }
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  grid.append(chart,alerts);return grid;
+}
+function drawClasses(){
+  const q=normalize($("search").value.trim()),status=$("status").value,view=currentView();
+  $("title").textContent=view==="overview"?"Academic Dashboard":views[view];
+  for(const b of $("views").querySelectorAll("button"))b.setAttribute("aria-current",String(b.dataset.view===view));
+  const list=overviewRows.filter(c=>normalize(`${c.code} ${c.name} ${c.teacher}`).includes(q)&&
+    (status==="low"?lowScore(c):status==="missing"?missingData(c):status==="unknown"?unknown(c):true));
+  const regular=list.filter(c=>!c.metrics?.tutor),tutors=list.filter(c=>c.metrics?.tutor);
+  const target=$("class-list");target.replaceChildren();
+  if(view==="overview")target.append(highlights(list),listPanel(regular,"regular",true),listPanel(tutors,"tutor",true));
+  if(view==="regular")target.append(listPanel(regular,"regular"));
+  if(view==="tutor")target.append(listPanel(tutors,"tutor"));
+  if(view==="alerts")target.append(listPanel(regular.filter(c=>lowScore(c)||missingData(c)),"regular"),listPanel(tutors.filter(c=>lowScore(c)||missingData(c)),"tutor"));
+  if(view==="tracking")target.append(listPanel(list,"tracking"));
 }
 function drawOverview(value){
   overviewRows=value.classes;
-  for(const key of ["classes","students","enrollments"])$(key).textContent=value.branches.length?value.counts[key].toLocaleString("vi-VN"):"—";
+  const active=value.classes.filter(c=>c.availability==="active");
+  const tested=active.filter(c=>c.metrics?.latestTest).length, tracked=active.filter(c=>c.metrics?.tracking).length;
+  const counts={classes:value.counts.classes,students:value.counts.students,tutors:active.filter(c=>c.metrics?.tutor).length,
+    "low-scores":tested?active.filter(lowScore).length:null,gaps:tracked?active.filter(missingData).length:null};
+  for(const [key,amount] of Object.entries(counts))$(key).textContent=value.branches.length&&amount!==null?num.format(amount):"—";
+  $("enrollment-caption").textContent="Lượt ghi danh: "+(value.branches.length?num.format(value.counts.enrollments):"—");
+  $("tested-caption").textContent=`Có điểm: ${num.format(tested)}/${num.format(active.length)} lớp`;
+  $("tracking-caption").textContent=`Đủ nguồn để đối chiếu: ${num.format(tracked)}/${num.format(active.length)} lớp`;
   const selected=$("branch").value;
   const missing=(selected?[selected]:["NTL","XVNT"]).filter(b=>!value.branches.some(x=>x.branch===b));
   const unverified=value.classes.filter(c=>c.availability==="unverified").length;
   const freshness=value.branches.map(b=>b.branch+": "+formatTime(b.updatedAt)).join(" · ");
-  $("subtitle").textContent=freshness?"Danh sách cập nhật · "+freshness:"Chưa có bản đồng bộ";
+  $("subtitle").textContent="Điều hành học thuật · "+(selected||"NTL / XVNT")+" · Chỉ xem";
+  $("freshness").textContent=freshness?"Danh sách lớp cập nhật: "+freshness:"Chưa có bản đồng bộ.";
   note([missing.length?"Chưa đồng bộ: "+missing.join(", ")+".":"",unverified?unverified+" lớp chưa xác minh nguồn, không tính vào tổng.":""].filter(Boolean).join(" "),Boolean(missing.length||unverified));
   drawClasses();
 }
@@ -169,8 +282,9 @@ function drawDetail(value,p,section,period){
 async function load(){
   controller?.abort();controller=new AbortController();
   const id=++requestId,p=params(),profile=p.get("profile"),section=p.get("section")||"roster",period=p.get("period")||"live";
+  const enteringClass=profile&&$("detail").hidden;
   $("overview").hidden=Boolean(profile);$("detail").hidden=!profile;
-  if(!profile){$("title").textContent="Học vụ";$("search").value=p.get("q")||"";$("branch").value=p.get("branch")||"";}
+  if(!profile){$("title").textContent=currentView()==="overview"?"Academic Dashboard":views[currentView()];$("search").value=p.get("q")||"";$("branch").value=p.get("branch")||"";$("status").value=p.get("status")||"";}
   else{
     $("title").textContent="Chi tiết lớp";$("subtitle").textContent="Tra cứu dữ liệu lớp";
     $("data").replaceChildren();$("period").disabled=true;
@@ -184,24 +298,28 @@ async function load(){
     const response=await fetch("/api/admin/academic?"+api,{signal:controller.signal,cache:"no-store",credentials:"same-origin"});
     if(!response.ok)throw new Error(response.status===401?"Phiên đăng nhập đã hết. Hãy đăng nhập lại Admin Panel.":response.status===403?"Bạn không có quyền xem Học vụ.":response.status===404?"Lớp không còn trong danh sách đang theo dõi.":"Không tải được dữ liệu. Hãy thử Làm mới.");
     const value=await response.json();if(id!==requestId)return;
-    if(profile)drawDetail(value,p,section,period);else {
+    if(profile){drawDetail(value,p,section,period);if(enteringClass){window.scrollTo(0,0);$("title").focus({preventScroll:true});}}else {
       drawOverview(value);
-      if(lastProfile)requestAnimationFrame(()=>{
+      if(lastLink)requestAnimationFrame(()=>{
         window.scrollTo(0,priorScroll);
-        const scroller=$("class-list").querySelector(".scroll");
-        if(scroller)scroller.scrollTop=listScroll;
-        $("class-list").querySelector('[data-profile="'+CSS.escape(lastProfile)+'"]')?.focus({preventScroll:true});
+        const link=$("class-list").querySelector('[data-link="'+CSS.escape(lastLink)+'"]');
+        const scroller=link?.closest(".scroll");
+        if(scroller&&priorTable)scroller.scrollTo(priorTable.left,priorTable.top);
+        link?.focus({preventScroll:true});lastLink="";
       });
     }
   }catch(e){
     if(id!==requestId||e.name==="AbortError")return;
-    if(!profile){overviewRows=[];$("class-list").replaceChildren();for(const key of ["classes","students","enrollments"])$(key).textContent="—";}
+    if(!profile){drawOverview({classes:[],branches:[],counts:{}});$("class-list").replaceChildren();}
     note(e.message,true);
   }finally{if(id===requestId){$("refresh").disabled=false;$("period").disabled=false;}}
 }
 $("refresh").onclick=load;
-$("branch").onchange=()=>{const p=params();if($("branch").value)p.set("branch",$("branch").value);else p.delete("branch");priorScroll=0;listScroll=0;lastProfile="";move(p,true);};
-$("search").oninput=()=>{const p=params();if($("search").value)p.set("q",$("search").value);else p.delete("q");history.replaceState(null,"","?"+p);drawClasses();};
+$("branch").onchange=()=>{const p=params();if($("branch").value)p.set("branch",$("branch").value);else p.delete("branch");lastLink="";move(p,true);};
+function updateFilter(id,key){const p=params(),value=$(id).value;if(value)p.set(key,value);else p.delete(key);history.replaceState(null,"","?"+p);drawClasses();}
+$("search").oninput=()=>updateFilter("search","q");
+$("status").onchange=()=>updateFilter("status","status");
+$("reset").onclick=()=>{const p=params();["branch","q","status"].forEach(key=>p.delete(key));lastLink="";move(p,true);};
 $("period").onchange=()=>{const p=params();p.set("period",$("period").value);move(p);};
 $("back").onclick=e=>{e.preventDefault();const p=params();["profile","classBranch","section","period"].forEach(k=>p.delete(k));move(p);};
 window.addEventListener("popstate",load);
