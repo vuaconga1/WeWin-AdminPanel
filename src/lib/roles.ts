@@ -61,14 +61,26 @@ export function canViewSalePipeline(role: string | null | undefined): boolean {
   );
 }
 
+/** Contracts: ADMIN, OFFICE, ACCOUNTANT only. */
+export function canViewContracts(role: string | null | undefined): boolean {
+  return (
+    role === "ADMIN" || role === "OFFICE" || role === "ACCOUNTANT"
+  );
+}
+
 /** Default landing path after login / forbidden redirects. */
 export function defaultHomePath(role: string | null | undefined): string {
   if (isAccountantRole(role)) return "/?tab=sale-pipeline";
   return "/";
 }
 
-/** Accountant may only use home (Sale Pipeline). Other panel pages redirect. */
+/** Accountant may only use home (Sale Pipeline) and Contracts. */
 export function isAccountantAllowedPath(path: string): boolean {
   const bare = path.split("?")[0] || "/";
-  return bare === "/" || bare.startsWith("/admin/sale-pipeline");
+  return (
+    bare === "/" ||
+    bare.startsWith("/admin/sale-pipeline") ||
+    bare === "/contracts" ||
+    bare.startsWith("/contracts/")
+  );
 }

@@ -19,6 +19,7 @@ export type SessionUser = {
 };
 
 export {
+  canViewContracts,
   canViewSalePipeline,
   defaultHomePath,
   isAccountantAllowedPath,

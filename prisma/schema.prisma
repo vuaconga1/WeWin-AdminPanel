@@ -39,6 +39,8 @@ model WeWinAcademicSnapshot {
   payload    Json?
 
   @@id([branch, profileId, section, period])
+  /// Overview live sections: WHERE period = 'live' AND section IN (…)
+  @@index([period, section, branch])
   @@map("wewin_academic_snapshot")
 }
 
@@ -102,6 +104,8 @@ model PlacementAttempt {
   @@index([branch, finishedAt])
   @@index([source, finishedAt])
   @@index([source, branch, finishedAt])
+  /// Dashboard unique-user COUNT(DISTINCT studentName) WHERE source = …
+  @@index([source, studentName])
   @@index([studentName])
   /// ILIKE / contains search on name & externalId (pg_trgm).
   @@index([studentName(ops: raw("gin_trgm_ops"))], type: Gin, map: "PlacementAttempt_studentName_trgm_idx")
@@ -442,4 +446,47 @@ model FeatureRead {
 
   @@id([announcementId, userId])
   @@index([userId])
+}
+
+/// Zalo OA OAuth tokens (one shared OA for NTL + XVNT). Tokens stored encrypted.
+model ZaloOaCredential {
+  id                    String   @id @default("shared")
+  oaId                  String
+  accessTokenEncrypted  String   @db.Text
+  refreshTokenEncrypted String   @db.Text
+  accessTokenExpiresAt  DateTime
+  scope                 String?
+  updatedAt             DateTime @updatedAt
+  createdAt             DateTime @default(now())
+
+  @@index([oaId])
+  @@index([accessTokenExpiresAt])
+}
+
+/// Short-lived PKCE state for OA OAuth start → callback.
+model ZaloOAuthState {
+  state         String   @id
+  codeVerifier  String
+  createdById   String?
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+/// Audit rows for /api/webhooks/zalo (no raw body / secrets).
+model ZaloWebhookEvent {
+  id         String   @id @default(cuid())
+  receivedAt DateTime @default(now())
+  outcome    String
+  eventName  String?
+  oaId       String?
+  senderId   String?
+  msgId      String?
+  bodyBytes  Int?
+  ipHash     String?
+
+  @@index([receivedAt])
+  @@index([outcome, receivedAt])
+  @@index([eventName, receivedAt])
 }

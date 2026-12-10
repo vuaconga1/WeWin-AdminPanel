@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  FileText,
   Globe,
   KeyRound,
   LogOut,
@@ -16,10 +17,12 @@ import {
   Shield,
   Ticket,
   Users,
+  MessageCircle,
   X,
 } from "lucide-react";
 import type { SessionUser } from "@/lib/session";
 import {
+  canViewContracts,
   defaultHomePath,
   isAccountantRole,
   isAdminRole,
@@ -41,8 +44,10 @@ const SIDEBAR_NOTICES_TTL_MS = 45_000;
 type ActiveNav =
   | "home"
   | "academic"
+  | "contracts"
   | "workspace"
   | "tickets"
+  | "zalo"
   | "admin"
   | "admin-accounts"
   | ProductId;
@@ -168,8 +173,9 @@ export function AdminShell({
     }
 
     void load();
+    // Respect client TTL — do not force every tick (EPES poll discipline).
     const timer = window.setInterval(() => {
-      void load(true);
+      if (document.visibilityState === "visible") void load(false);
     }, NOTICE_POLL_MS);
 
     function onRefresh() {
@@ -206,6 +212,7 @@ export function AdminShell({
   const isAca = isAcaRole(user.role);
   const isAccountant = isAccountantRole(user.role);
   const isLeader = isLeaderRole(user.role);
+  const showContracts = canViewContracts(user.role);
   const homeHref = defaultHomePath(user.role);
   const roleLabel = isAdmin
     ? t(m, "roleAdmin")
@@ -349,6 +356,14 @@ export function AdminShell({
                 icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
               })
             : null}
+          {showContracts
+            ? item({
+                href: "/contracts",
+                itemActive: active === "contracts",
+                title: t(m, "navContracts"),
+                icon: <FileText className="h-4 w-4 shrink-0" aria-hidden />,
+              })
+            : null}
           {!isAccountant
             ? item({
                 href: "/tickets",
@@ -356,6 +371,16 @@ export function AdminShell({
                 title: t(m, "navTickets"),
                 icon: <Ticket className="h-4 w-4 shrink-0" aria-hidden />,
                 notice: notices?.tickets,
+              })
+            : null}
+          {!isAccountant
+            ? item({
+                href: "/zalo",
+                itemActive: active === "zalo",
+                title: t(m, "navZalo"),
+                icon: (
+                  <MessageCircle className="h-4 w-4 shrink-0" aria-hidden />
+                ),
               })
             : null}
 

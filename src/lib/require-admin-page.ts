@@ -11,7 +11,7 @@ import {
 /**
  * Guard RSC pages for panel operators.
  * Unauthenticated users go to local /login.
- * ACCOUNTANT is limited to Sale Pipeline home.
+ * ACCOUNTANT is limited to Sale Pipeline home and Contracts.
  */
 export async function requirePanelPage(returnPath: string) {
   const user = await getSessionUser();
