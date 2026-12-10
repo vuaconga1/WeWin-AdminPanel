@@ -37,10 +37,43 @@ type ListRow = {
   oaId: string;
   userId: string;
   customerName: string;
+  avatarUrl: string | null;
   preview: string;
   updatedAt: string;
   unread: number;
 };
+
+function Avatar({
+  name,
+  avatarUrl,
+  sizeClass = "h-10 w-10",
+  textClass = "text-xs",
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  sizeClass?: string;
+  textClass?: string;
+}) {
+  if (avatarUrl) {
+    return (
+      // Zalo CDN URLs — plain img avoids next/image remotePatterns churn.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={avatarUrl}
+        alt=""
+        className={`${sizeClass} shrink-0 rounded-full object-cover`}
+        referrerPolicy="no-referrer"
+      />
+    );
+  }
+  return (
+    <span
+      className={`grid ${sizeClass} shrink-0 place-items-center rounded-full bg-wewin-navy ${textClass} font-bold text-white`}
+    >
+      {initials(name)}
+    </span>
+  );
+}
 
 const POLL_MS = 15_000;
 
@@ -100,6 +133,7 @@ function listToConversation(row: ListRow, messages: ZaloMessage[] = []): ZaloCon
     oaId: row.oaId,
     userId: row.userId,
     customerName: row.customerName,
+    avatarUrl: row.avatarUrl,
     preview: row.preview,
     updatedAt: row.updatedAt,
     unread: row.unread,
@@ -224,12 +258,25 @@ export function ZaloApp({ zalo }: Props) {
         setThreadMessages([]);
         return;
       }
-      setThreadMessages(json.conversation.messages || []);
+      const conv = json.conversation;
+      setThreadMessages(conv.messages || []);
+      setList((prev) =>
+        prev.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                customerName: conv.customerName || row.customerName,
+                avatarUrl: conv.avatarUrl ?? row.avatarUrl,
+                unread: 0,
+              }
+            : row,
+        ),
+      );
       void fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "mark_read" }),
-      }).then(() => loadList({ silent: true }));
+      });
     } finally {
       setThreadLoading(false);
     }
@@ -496,9 +543,7 @@ export function ZaloApp({ zalo }: Props) {
                             : "bg-white hover:bg-zinc-50/80"
                         }`}
                       >
-                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-wewin-navy text-xs font-bold text-white">
-                          {initials(c.customerName)}
-                        </span>
+                        <Avatar name={c.customerName} avatarUrl={c.avatarUrl} />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
                             <span className="truncate text-sm font-semibold text-zinc-900">
@@ -542,9 +587,11 @@ export function ZaloApp({ zalo }: Props) {
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-wewin-accent-blue-bg text-xs font-bold text-wewin-navy">
-                    {initials(selected.customerName)}
-                  </span>
+                  <Avatar
+                    name={selected.customerName}
+                    avatarUrl={selected.avatarUrl}
+                    sizeClass="h-9 w-9"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-zinc-900">
                       {selected.customerName}
@@ -759,9 +806,12 @@ function CustomerPanel({
       {selected ? (
         <div className="space-y-4 px-4 py-4">
           <div className="flex items-center gap-3">
-            <span className="grid h-12 w-12 place-items-center rounded-full bg-wewin-accent-blue-bg text-sm font-bold text-wewin-navy">
-              {initials(selected.customerName)}
-            </span>
+            <Avatar
+              name={selected.customerName}
+              avatarUrl={selected.avatarUrl}
+              sizeClass="h-12 w-12"
+              textClass="text-sm"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-bold text-zinc-900">
                 {selected.customerName}
@@ -783,8 +833,8 @@ function CustomerPanel({
           </div>
 
           <div className="rounded-xl border border-dashed border-wewin-border bg-zinc-50/80 px-3 py-3 text-xs text-zinc-500">
-            Tên hiển thị lấy từ webhook (UID). Có thể bổ sung profile OA API
-            sau.
+            Tên và avatar lấy từ OA API user/detail (cần quyền quản lý thông tin
+            người dùng trên Zalo Developers).
           </div>
         </div>
       ) : (

@@ -33,6 +33,7 @@ export type ZaloConversation = {
   /** Zalo user_id (OA-scoped). */
   userId?: string;
   customerName: string;
+  avatarUrl?: string | null;
   preview: string;
   updatedAt: string;
   unread: number;

@@ -6,6 +6,10 @@ import { getValidAccessToken } from "@/lib/zalo/oauth";
 const PREVIEW_MAX = 500;
 const LIST_MESSAGE_TAKE = 80;
 const SEND_URL = "https://openapi.zalo.me/v3.0/oa/message/cs";
+const USER_DETAIL_URL = "https://openapi.zalo.me/v3.0/oa/user/detail";
+/** Keep webhook ack under Zalo's ~2s budget. */
+const PROFILE_FETCH_TIMEOUT_MS = 1_500;
+const PROFILE_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 
 function previewOf(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -18,11 +22,14 @@ function fallbackDisplayName(userId: string): string {
   return `Khách Zalo · ${tail}`;
 }
 
+function isFallbackDisplayName(name: string, userId: string): boolean {
+  return name === fallbackDisplayName(userId) || name.startsWith("Khách Zalo");
+}
+
 function parseEventTime(raw: string | undefined): Date {
   if (!raw) return new Date();
   const n = Number(raw);
   if (Number.isFinite(n) && n > 0) {
-    // Zalo may send seconds or milliseconds
     const ms = n < 1e12 ? n * 1000 : n;
     const d = new Date(ms);
     if (!Number.isNaN(d.getTime())) return d;
@@ -35,6 +42,7 @@ export type ZaloConversationListItem = {
   oaId: string;
   userId: string;
   customerName: string;
+  avatarUrl: string | null;
   preview: string;
   updatedAt: string;
   unread: number;
@@ -57,6 +65,7 @@ function mapListRow(row: {
   oaId: string;
   userId: string;
   displayName: string;
+  avatarUrl: string | null;
   lastMessagePreview: string;
   lastMessageAt: Date;
   unreadCount: number;
@@ -66,10 +75,84 @@ function mapListRow(row: {
     oaId: row.oaId,
     userId: row.userId,
     customerName: row.displayName,
+    avatarUrl: row.avatarUrl,
     preview: row.lastMessagePreview,
     updatedAt: row.lastMessageAt.toISOString(),
     unread: row.unreadCount,
   };
+}
+
+async function fetchZaloUserProfile(userId: string): Promise<{
+  displayName: string | null;
+  avatarUrl: string | null;
+} | null> {
+  const accessToken = await getValidAccessToken();
+  if (!accessToken) return null;
+
+  const url = new URL(USER_DETAIL_URL);
+  url.searchParams.set("data", JSON.stringify({ user_id: userId }));
+
+  const res = await fetch(url.toString(), {
+    method: "GET",
+    headers: { access_token: accessToken },
+    signal: AbortSignal.timeout(PROFILE_FETCH_TIMEOUT_MS),
+    cache: "no-store",
+  });
+  const json = (await res.json().catch(() => null)) as {
+    error?: number;
+    data?: {
+      display_name?: string;
+      avatar?: string;
+      avatars?: { "120"?: string; "240"?: string };
+    };
+  } | null;
+
+  if (!res.ok || !json || json.error !== 0 || !json.data) return null;
+
+  const displayName = (json.data.display_name || "").trim() || null;
+  const avatarUrl =
+    (json.data.avatars?.["120"] || json.data.avatar || "").trim() || null;
+  return { displayName, avatarUrl };
+}
+
+/** Refresh display name + avatar from OA user/detail when missing or stale. */
+export async function enrichConversationProfile(
+  conversationId: string,
+  opts?: { force?: boolean },
+): Promise<void> {
+  const row = await prisma.zaloConversation.findUnique({
+    where: { id: conversationId },
+    select: {
+      id: true,
+      userId: true,
+      displayName: true,
+      avatarUrl: true,
+      profileFetchedAt: true,
+    },
+  });
+  if (!row) return;
+
+  const stale =
+    !row.profileFetchedAt ||
+    Date.now() - row.profileFetchedAt.getTime() > PROFILE_REFRESH_TTL_MS;
+  const needsName = isFallbackDisplayName(row.displayName, row.userId);
+  const needsAvatar = !row.avatarUrl;
+  if (!opts?.force && !stale && !needsName && !needsAvatar) return;
+
+  try {
+    const profile = await fetchZaloUserProfile(row.userId);
+    if (!profile) return;
+    await prisma.zaloConversation.update({
+      where: { id: row.id },
+      data: {
+        ...(profile.displayName ? { displayName: profile.displayName } : {}),
+        ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+        profileFetchedAt: new Date(),
+      },
+    });
+  } catch {
+    /* profile enrich must not break webhook / inbox */
+  }
 }
 
 /** Ingest inbound OA webhook text into conversation + message (idempotent on zaloMsgId). */
@@ -132,7 +215,6 @@ export async function ingestInboundZaloMessage(opts: {
         },
       });
     } catch (err) {
-      // Race on unique zaloMsgId — treat as already ingested.
       if (
         zaloMsgId &&
         err &&
@@ -147,6 +229,9 @@ export async function ingestInboundZaloMessage(opts: {
 
     return { conversationId: conversation.id, created: true };
   });
+
+  // Best-effort profile (name/avatar). Bounded timeout so webhook stays fast.
+  await enrichConversationProfile(result.conversationId);
 
   return result;
 }
@@ -179,6 +264,7 @@ export async function listZaloConversations(opts: {
       oaId: true,
       userId: true,
       displayName: true,
+      avatarUrl: true,
       lastMessagePreview: true,
       lastMessageAt: true,
       unreadCount: true,
@@ -191,6 +277,8 @@ export async function listZaloConversations(opts: {
 export async function getZaloConversationDetail(
   id: string,
 ): Promise<ZaloConversationDetail | null> {
+  await enrichConversationProfile(id);
+
   const row = await prisma.zaloConversation.findUnique({
     where: { id },
     select: {
@@ -198,6 +286,7 @@ export async function getZaloConversationDetail(
       oaId: true,
       userId: true,
       displayName: true,
+      avatarUrl: true,
       lastMessagePreview: true,
       lastMessageAt: true,
       unreadCount: true,
@@ -252,10 +341,7 @@ export async function sendZaloReply(opts: {
   });
   if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
 
-  const cfg = getZaloServerConfig();
-  if (cfg.oaId && conversation.oaId !== cfg.oaId) {
-    // Still allow reply for stored oaId (env may lag); only block if clearly wrong later.
-  }
+  void getZaloServerConfig();
 
   const accessToken = await getValidAccessToken();
   if (!accessToken) throw new Error("ZALO_NOT_AUTHORIZED");

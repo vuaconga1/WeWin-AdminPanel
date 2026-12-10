@@ -500,9 +500,13 @@ model ZaloConversation {
   oaId               String
   userId             String
   displayName        String
+  /// Zalo CDN avatar URL from OA user/detail (nullable until enriched).
+  avatarUrl          String?
   lastMessagePreview String        @db.VarChar(500)
   lastMessageAt      DateTime
   unreadCount        Int           @default(0)
+  /// Last successful profile enrich (name/avatar).
+  profileFetchedAt   DateTime?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
   messages           ZaloMessage[]
