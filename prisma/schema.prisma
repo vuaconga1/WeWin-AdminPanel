@@ -493,3 +493,41 @@ model ZaloWebhookEvent {
   @@index([outcome, receivedAt])
   @@index([eventName, receivedAt])
 }
+
+/// OA inbox thread (one row per OA + Zalo user_id).
+model ZaloConversation {
+  id                 String        @id @default(cuid())
+  oaId               String
+  userId             String
+  displayName        String
+  lastMessagePreview String        @db.VarChar(500)
+  lastMessageAt      DateTime
+  unreadCount        Int           @default(0)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  messages           ZaloMessage[]
+
+  @@unique([oaId, userId])
+  @@index([oaId, lastMessageAt(sort: Desc)])
+  @@index([lastMessageAt(sort: Desc)])
+}
+
+/// Messages in an OA conversation (inbound webhook + outbound agent replies).
+model ZaloMessage {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   ZaloConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// inbound | outbound
+  direction      String
+  text           String           @db.Text
+  /// Zalo message id when known (webhook or send API).
+  zaloMsgId      String?
+  sentAt         DateTime
+  agentUserId    String?
+  agentName      String?
+  createdAt      DateTime         @default(now())
+
+  @@unique([zaloMsgId])
+  @@index([conversationId, sentAt])
+  @@index([sentAt])
+}

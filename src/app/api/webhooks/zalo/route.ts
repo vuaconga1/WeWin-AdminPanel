@@ -12,6 +12,7 @@ import {
   requestClientIp,
 } from "@/lib/simple-rate-limit";
 import { zaloWebhookUrl } from "@/lib/zalo/oauth";
+import { ingestInboundZaloMessage } from "@/lib/zalo/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -169,16 +170,51 @@ export async function POST(request: Request) {
     );
   }
 
+  const eventName = payload.event_name || null;
+  const senderId = payload.sender?.id || null;
+  const oaId = payload.recipient?.id || cfg.oaId || null;
+  const msgId = payload.message?.msg_id || null;
+  const text = (payload.message?.text || "").trim();
+
+  if (
+    eventName === "user_send_text" &&
+    senderId &&
+    oaId &&
+    text
+  ) {
+    try {
+      await ingestInboundZaloMessage({
+        oaId,
+        userId: senderId,
+        text,
+        zaloMsgId: msgId,
+        timestamp: String(payload.timestamp || timestamp || ""),
+        eventName,
+      });
+    } catch {
+      await record({
+        outcome: "INGEST_FAILED",
+        eventName,
+        oaId,
+        senderId,
+        msgId,
+        bodyBytes: rawBody.byteLength,
+        clientIp,
+      });
+      // Still ack 200 so Zalo does not retry-storm; row is in audit.
+      return NextResponse.json({ ok: true }, { headers: NO_STORE });
+    }
+  }
+
   await record({
     outcome: "ACCEPTED",
-    eventName: payload.event_name || null,
-    oaId: payload.recipient?.id || null,
-    senderId: payload.sender?.id || null,
-    msgId: payload.message?.msg_id || null,
+    eventName,
+    oaId,
+    senderId,
+    msgId,
     bodyBytes: rawBody.byteLength,
     clientIp,
   });
 
-  // Ack quickly — inbox hydration can be wired later from ZaloWebhookEvent / message APIs.
   return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

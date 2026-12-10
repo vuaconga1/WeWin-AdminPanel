@@ -29,7 +29,9 @@ export type ZaloMessage = {
 
 export type ZaloConversation = {
   id: string;
-  oaId: ZaloOaId;
+  oaId: ZaloOaId | string;
+  /** Zalo user_id (OA-scoped). */
+  userId?: string;
   customerName: string;
   preview: string;
   updatedAt: string;

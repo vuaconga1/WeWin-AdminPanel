@@ -18,9 +18,9 @@ import { PanelTopbar } from "@/components/panel-topbar";
 import { ZaloConnectDialog } from "@/components/zalo/zalo-connect-dialog";
 import {
   isZaloOaId,
-  ZALO_CONVERSATIONS,
   ZALO_OA_ACCOUNTS,
   type ZaloConversation,
+  type ZaloMessage,
   type ZaloOaAccount,
   type ZaloOaId,
 } from "@/lib/zalo/mock-data";
@@ -31,6 +31,18 @@ type MobilePane = "inbox" | "thread";
 type Props = {
   zalo: ZaloPublicConfig;
 };
+
+type ListRow = {
+  id: string;
+  oaId: string;
+  userId: string;
+  customerName: string;
+  preview: string;
+  updatedAt: string;
+  unread: number;
+};
+
+const POLL_MS = 15_000;
 
 const branchBadgeClass: Record<ZaloOaAccount["branch"], string> = {
   NTL: "bg-sky-50 text-sky-800",
@@ -65,12 +77,6 @@ function initials(name: string): string {
   );
 }
 
-function sortConversations(rows: ZaloConversation[]): ZaloConversation[] {
-  return [...rows].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-  );
-}
-
 function ConnectionChip({ oa }: { oa: ZaloOaAccount }) {
   if (oa.connected) {
     return (
@@ -88,23 +94,36 @@ function ConnectionChip({ oa }: { oa: ZaloOaAccount }) {
   );
 }
 
+function listToConversation(row: ListRow, messages: ZaloMessage[] = []): ZaloConversation {
+  return {
+    id: row.id,
+    oaId: row.oaId,
+    userId: row.userId,
+    customerName: row.customerName,
+    preview: row.preview,
+    updatedAt: row.updatedAt,
+    unread: row.unread,
+    tags: [],
+    messages,
+  };
+}
+
 export function ZaloApp({ zalo }: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const oaParam = searchParams.get("oa");
-
   const accounts = useMemo<ZaloOaAccount[]>(
     () =>
       ZALO_OA_ACCOUNTS.map((oa) => ({
         ...oa,
         externalOaId: zalo.oaId || oa.externalOaId,
-        // Env configured ≠ OA API connected yet (OAuth/webhook still pending).
-        connected: false,
+        connected: zalo.authorized,
         oaName: zalo.oaId
           ? `${oa.oaName} · OA ${zalo.oaId}`
           : oa.oaName,
+        unread: 0,
       })),
-    [zalo.oaId],
+    [zalo.oaId, zalo.authorized],
   );
 
   const [oaId, setOaId] = useState<ZaloOaId>(() =>
@@ -112,9 +131,15 @@ export function ZaloApp({ zalo }: Props) {
   );
   const [query, setQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [list, setList] = useState<ListRow[]>([]);
+  const [listError, setListError] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [threadMessages, setThreadMessages] = useState<ZaloMessage[]>([]);
+  const [threadLoading, setThreadLoading] = useState(false);
   const [draft, setDraft] = useState("");
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("inbox");
   const [customerOpen, setCustomerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -123,8 +148,8 @@ export function ZaloApp({ zalo }: Props) {
     (next: ZaloOaId) => {
       setOaId(next);
       setSelectedId(null);
+      setThreadMessages([]);
       setDraft("");
-      setTagFilter(null);
       setUnreadOnly(false);
       setMobilePane("inbox");
       setCustomerOpen(false);
@@ -138,8 +163,8 @@ export function ZaloApp({ zalo }: Props) {
     if (next !== oaId) {
       setOaId(next);
       setSelectedId(null);
+      setThreadMessages([]);
       setDraft("");
-      setTagFilter(null);
       setMobilePane("inbox");
       setCustomerOpen(false);
     }
@@ -153,37 +178,90 @@ export function ZaloApp({ zalo }: Props) {
     [accounts, oaId],
   );
 
-  const oaConversations = useMemo(
-    () =>
-      sortConversations(
-        ZALO_CONVERSATIONS.filter((c) => c.oaId === oaId),
-      ),
-    [oaId],
-  );
-
-  const tagOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of oaConversations) {
-      for (const tag of c.tags) set.add(tag);
+  const loadList = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setListLoading(true);
+    try {
+      const res = await fetch("/api/zalo/conversations?take=50", {
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        conversations?: ListRow[];
+        code?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !Array.isArray(json.conversations)) {
+        setListError(json?.code || "LOAD_FAILED");
+        return;
+      }
+      setListError(null);
+      setList(json.conversations);
+    } catch {
+      setListError("NETWORK_ERROR");
+    } finally {
+      if (!opts?.silent) setListLoading(false);
     }
-    return [...set].sort((a, b) => a.localeCompare(b, "vi"));
-  }, [oaConversations]);
+  }, []);
+
+  useEffect(() => {
+    void loadList();
+    const t = window.setInterval(() => {
+      void loadList({ silent: true });
+    }, POLL_MS);
+    return () => window.clearInterval(t);
+  }, [loadList]);
+
+  const loadThread = useCallback(async (id: string) => {
+    setThreadLoading(true);
+    try {
+      const res = await fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        conversation?: ListRow & { messages?: ZaloMessage[] };
+      } | null;
+      if (!res.ok || !json?.ok || !json.conversation) {
+        setThreadMessages([]);
+        return;
+      }
+      setThreadMessages(json.conversation.messages || []);
+      void fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "mark_read" }),
+      }).then(() => loadList({ silent: true }));
+    } finally {
+      setThreadLoading(false);
+    }
+  }, [loadList]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setThreadMessages([]);
+      return;
+    }
+    void loadThread(selectedId);
+  }, [selectedId, loadThread]);
+
+  const oaConversations = useMemo(
+    () => list.map((row) => listToConversation(row)),
+    [list],
+  );
 
   const conversations = useMemo(() => {
     const q = query.trim().toLowerCase();
     return oaConversations.filter((c) => {
       if (unreadOnly && c.unread <= 0) return false;
-      if (tagFilter && !c.tags.includes(tagFilter)) return false;
       if (!q) return true;
       return (
         c.customerName.toLowerCase().includes(q) ||
         c.preview.toLowerCase().includes(q) ||
-        c.tags.some((tag) => tag.toLowerCase().includes(q))
+        (c.userId || "").toLowerCase().includes(q)
       );
     });
-  }, [oaConversations, query, unreadOnly, tagFilter]);
+  }, [oaConversations, query, unreadOnly]);
 
-  const filtersActive = unreadOnly || tagFilter !== null || query.trim().length > 0;
+  const filtersActive = unreadOnly || query.trim().length > 0;
 
   useEffect(() => {
     if (selectedId && conversations.some((c) => c.id === selectedId)) return;
@@ -192,24 +270,26 @@ export function ZaloApp({ zalo }: Props) {
       setMobilePane("inbox");
       return;
     }
-    setSelectedId(conversations[0]?.id ?? null);
+    // Keep selection sticky when possible; do not auto-jump on every poll.
   }, [conversations, oaConversations.length, selectedId]);
 
-  const selected: ZaloConversation | null = useMemo(
-    () => conversations.find((c) => c.id === selectedId) ?? null,
-    [conversations, selectedId],
-  );
+  const selected: ZaloConversation | null = useMemo(() => {
+    const row = list.find((c) => c.id === selectedId);
+    if (!row) return null;
+    return listToConversation(row, threadMessages);
+  }, [list, selectedId, threadMessages]);
 
   const tabs = accounts.map((oa) => ({
     id: oa.id,
     label: oa.label,
-    badge: oa.unread,
+    badge: list.reduce((n, c) => n + c.unread, 0),
   }));
 
   const openThread = useCallback((id: string) => {
     setSelectedId(id);
     setMobilePane("thread");
     setCustomerOpen(false);
+    setSendError(null);
   }, []);
 
   const backToInbox = useCallback(() => {
@@ -220,8 +300,44 @@ export function ZaloApp({ zalo }: Props) {
   const clearFilters = useCallback(() => {
     setQuery("");
     setUnreadOnly(false);
-    setTagFilter(null);
   }, []);
+
+  const canReply = zalo.authorized && Boolean(selectedId);
+
+  async function onSend(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedId || !canReply || sending) return;
+    const text = draft.trim();
+    if (!text) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      const res = await fetch(
+        `/api/zalo/conversations/${encodeURIComponent(selectedId)}/reply`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: ZaloMessage;
+        code?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.message) {
+        setSendError(json?.code || "SEND_FAILED");
+        return;
+      }
+      setDraft("");
+      setThreadMessages((prev) => [...prev, json.message!]);
+      void loadList({ silent: true });
+    } catch {
+      setSendError("NETWORK_ERROR");
+    } finally {
+      setSending(false);
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -238,9 +354,7 @@ export function ZaloApp({ zalo }: Props) {
 
         <div
           className={`border-b border-wewin-border px-4 py-3 sm:px-5 ${
-            zalo.configured
-              ? "bg-emerald-50"
-              : "bg-amber-50"
+            zalo.configured ? "bg-emerald-50" : "bg-amber-50"
           }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -252,7 +366,7 @@ export function ZaloApp({ zalo }: Props) {
                   }`}
                 >
                   {zalo.authorized
-                    ? "OA đã ủy quyền · NTL + XVNT dùng chung"
+                    ? "OA đã ủy quyền · đồng bộ tin nhắn webhook"
                     : zalo.configured
                       ? "Đã cấu hình App ID / OA ID — chờ cấp quyền"
                       : "Chưa cấu hình biến môi trường Zalo"}
@@ -287,11 +401,7 @@ export function ZaloApp({ zalo }: Props) {
               <button
                 type="button"
                 onClick={() => setConnectOpen(true)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border bg-white px-3 py-2 text-xs font-semibold shadow-sm transition ${
-                  zalo.configured
-                    ? "border-emerald-300 text-emerald-950 hover:bg-emerald-50/80"
-                    : "border-amber-300 text-amber-950 hover:bg-amber-50/80"
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-wewin-border bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
               >
                 Chi tiết
               </button>
@@ -299,85 +409,52 @@ export function ZaloApp({ zalo }: Props) {
           </div>
         </div>
 
-        <div className="grid min-h-[min(70vh,720px)] lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)_minmax(200px,260px)]">
-          {/* Conversation list */}
+        <div className="grid min-h-[min(70vh,720px)] grid-cols-1 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)_minmax(220px,280px)]">
           <aside
             className={`min-h-0 flex-col border-b border-wewin-border lg:border-b-0 lg:border-r ${
               mobilePane === "thread" ? "hidden lg:flex" : "flex"
             }`}
           >
             <div className="border-b border-wewin-border px-3 py-3">
-              <label className="sr-only" htmlFor="zalo-search">
-                Tìm hội thoại
-              </label>
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-                  aria-hidden
-                />
-                <input
-                  id="zalo-search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tìm tên, nội dung, nhãn…"
-                  className="w-full rounded-xl border border-wewin-border bg-white py-2.5 pl-9 pr-3 text-sm text-zinc-900 outline-none ring-wewin-accent-blue placeholder:text-zinc-400 focus:ring-2"
-                />
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
+                <label className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Tìm tên, nội dung…"
+                    className="w-full rounded-lg border border-wewin-border bg-white py-2 pl-8 pr-3 text-xs outline-none focus:border-wewin-navy"
+                  />
+                </label>
                 <button
                   type="button"
                   aria-pressed={unreadOnly}
                   onClick={() => setUnreadOnly((v) => !v)}
                   className={`${filterToggleBtn} ${
                     unreadOnly
-                      ? "border-wewin-navy bg-wewin-accent-blue-bg text-wewin-navy"
-                      : "border-wewin-border bg-white text-zinc-600 hover:bg-zinc-50"
+                      ? "border-wewin-navy bg-wewin-navy text-white"
+                      : "border-wewin-border bg-white text-zinc-600"
                   }`}
                 >
-                  <Filter className="h-3 w-3" aria-hidden />
+                  <Filter className="h-3.5 w-3.5" aria-hidden />
                   Chưa đọc
                 </button>
-                {filtersActive ? (
-                  <button
-                    type="button"
-                    onClick={clearFilters}
-                    className="text-[11px] font-semibold text-wewin-accent-blue hover:underline"
-                  >
-                    Xóa bộ lọc
-                  </button>
-                ) : null}
               </div>
 
-              {tagOptions.length > 0 ? (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {tagOptions.map((tag) => {
-                    const active = tagFilter === tag;
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          setTagFilter((prev) => (prev === tag ? null : tag))
-                        }
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-                          active
-                            ? "bg-wewin-navy text-white"
-                            : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80"
-                        }`}
-                      >
-                        {tag}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-
               <p className="mt-2 text-[11px] font-medium text-zinc-500">
-                {activeOa.oaName} · {conversations.length}
-                {filtersActive ? ` / ${oaConversations.length}` : ""} hội thoại
+                {activeOa.oaName} · {conversations.length} hội thoại
+                {listLoading ? " · đang tải…" : ""}
+                {listError ? ` · lỗi ${listError}` : ""}
               </p>
+              {filtersActive ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="mt-1 text-[11px] font-semibold text-wewin-accent-blue hover:underline"
+                >
+                  Xóa bộ lọc
+                </button>
+              ) : null}
             </div>
 
             <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -391,27 +468,19 @@ export function ZaloApp({ zalo }: Props) {
                     OA chưa có hội thoại
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Khi follower nhắn tin qua Zalo, danh sách sẽ hiện ở đây.
+                    Khi follower nhắn tin văn bản vào OA, tin sẽ đồng bộ vào đây
+                    qua webhook.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setConnectOpen(true)}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-wewin-navy px-3 py-2 text-xs font-semibold text-white"
-                  >
-                    <Link2 className="h-3.5 w-3.5" aria-hidden />
-                    Kết nối OA
-                  </button>
-                </li>
-              ) : conversations.length === 0 ? (
-                <li className="px-4 py-10 text-center text-sm text-zinc-500">
-                  <p>Không có hội thoại phù hợp bộ lọc.</p>
-                  <button
-                    type="button"
-                    onClick={clearFilters}
-                    className="mt-2 text-xs font-semibold text-wewin-accent-blue hover:underline"
-                  >
-                    Xóa bộ lọc
-                  </button>
+                  {!zalo.authorized ? (
+                    <button
+                      type="button"
+                      onClick={() => setConnectOpen(true)}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-wewin-navy px-3 py-2 text-xs font-semibold text-white"
+                    >
+                      <Link2 className="h-3.5 w-3.5" aria-hidden />
+                      Kết nối OA
+                    </button>
+                  ) : null}
                 </li>
               ) : (
                 conversations.map((c) => {
@@ -448,18 +517,6 @@ export function ZaloApp({ zalo }: Props) {
                           <span className="mt-0.5 line-clamp-2 text-xs text-zinc-500">
                             {c.preview}
                           </span>
-                          {c.tags.length > 0 ? (
-                            <span className="mt-1.5 flex flex-wrap gap-1">
-                              {c.tags.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600"
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                            </span>
-                          ) : null}
                         </span>
                       </button>
                     </li>
@@ -469,7 +526,6 @@ export function ZaloApp({ zalo }: Props) {
             </ul>
           </aside>
 
-          {/* Thread */}
           <section
             className={`min-h-0 min-w-0 flex-col border-b border-wewin-border lg:border-b-0 lg:border-r ${
               mobilePane === "inbox" ? "hidden lg:flex" : "flex"
@@ -495,7 +551,7 @@ export function ZaloApp({ zalo }: Props) {
                     </p>
                     <p className="truncate text-[11px] text-zinc-500">
                       Qua {activeOa.label}
-                      {selected.phone ? ` · ${selected.phone}` : ""}
+                      {selected.userId ? ` · UID ${selected.userId}` : ""}
                     </p>
                   </div>
                   <button
@@ -509,6 +565,11 @@ export function ZaloApp({ zalo }: Props) {
                 </header>
 
                 <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#f7f8fb] px-4 py-4">
+                  {threadLoading && threadMessages.length === 0 ? (
+                    <p className="text-center text-xs text-zinc-400">
+                      Đang tải tin nhắn…
+                    </p>
+                  ) : null}
                   {selected.messages.map((msg) => {
                     if (msg.role === "system") {
                       return (
@@ -555,16 +616,18 @@ export function ZaloApp({ zalo }: Props) {
                 </div>
 
                 <footer className="border-t border-wewin-border bg-white px-3 py-3">
-                  <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900/90">
-                    <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    Soạn tin bị khóa cho đến khi OA được kết nối.
-                  </p>
-                  <form
-                    className="flex items-end gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                    }}
-                  >
+                  {!zalo.authorized ? (
+                    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900/90">
+                      <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      Cần ủy quyền OA để gửi tin trả lời.
+                    </p>
+                  ) : null}
+                  {sendError ? (
+                    <p className="mb-2 text-[11px] font-medium text-rose-700">
+                      Gửi thất bại: {sendError}
+                    </p>
+                  ) : null}
+                  <form className="flex items-end gap-2" onSubmit={onSend} noValidate>
                     <label className="sr-only" htmlFor="zalo-draft">
                       Soạn tin nhắn
                     </label>
@@ -573,15 +636,19 @@ export function ZaloApp({ zalo }: Props) {
                       rows={2}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      placeholder="Soạn tin trả lời… (chờ kết nối OA)"
-                      disabled
-                      className="min-h-[2.75rem] flex-1 resize-none rounded-xl border border-wewin-border bg-zinc-50 px-3 py-2.5 text-sm text-zinc-500 outline-none"
+                      placeholder={
+                        canReply
+                          ? "Soạn tin trả lời…"
+                          : "Soạn tin trả lời… (chờ kết nối OA)"
+                      }
+                      disabled={!canReply || sending}
+                      maxLength={2000}
+                      className="min-h-[2.75rem] flex-1 resize-none rounded-xl border border-wewin-border bg-white px-3 py-2.5 text-sm text-zinc-800 outline-none disabled:bg-zinc-50 disabled:text-zinc-500"
                     />
                     <button
                       type="submit"
-                      disabled
-                      title="Gửi tin sẽ khả dụng sau khi kết nối API"
-                      className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-wewin-navy px-4 text-sm font-semibold text-white opacity-50"
+                      disabled={!canReply || sending || !draft.trim()}
+                      className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-wewin-navy px-4 text-sm font-semibold text-white transition enabled:hover:bg-wewin-navy-hover disabled:opacity-50"
                     >
                       <Send className="h-4 w-4" aria-hidden />
                       Gửi
@@ -619,14 +686,12 @@ export function ZaloApp({ zalo }: Props) {
             )}
           </section>
 
-          {/* Customer card — desktop column */}
           <aside className="hidden min-h-0 flex-col bg-white lg:flex">
             <CustomerPanel selected={selected} activeOa={activeOa} />
           </aside>
         </div>
       </section>
 
-      {/* Mobile customer sheet */}
       {customerOpen && selected ? (
         <div className="fixed inset-0 z-40 lg:hidden" role="presentation">
           <button
@@ -701,8 +766,8 @@ function CustomerPanel({
               <p className="truncate text-sm font-bold text-zinc-900">
                 {selected.customerName}
               </p>
-              <p className="text-xs text-zinc-500">
-                {selected.phone || "Chưa có SĐT"}
+              <p className="break-all text-xs text-zinc-500">
+                {selected.userId || "—"}
               </p>
             </div>
           </div>
@@ -717,27 +782,9 @@ function CustomerPanel({
             </p>
           </div>
 
-          <div>
-            <p className="text-[11px] font-semibold text-zinc-500">Nhãn</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {selected.tags.length > 0 ? (
-                selected.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800"
-                  >
-                    {tag}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-zinc-400">Chưa gắn nhãn</span>
-              )}
-            </div>
-          </div>
-
           <div className="rounded-xl border border-dashed border-wewin-border bg-zinc-50/80 px-3 py-3 text-xs text-zinc-500">
-            Panel chi tiết (lịch sử mua, placement, consultant…) sẽ gắn khi
-            có API OA.
+            Tên hiển thị lấy từ webhook (UID). Có thể bổ sung profile OA API
+            sau.
           </div>
         </div>
       ) : (

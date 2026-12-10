@@ -1,0 +1,328 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+import { getZaloServerConfig } from "@/lib/zalo/config";
+import { getValidAccessToken } from "@/lib/zalo/oauth";
+
+const PREVIEW_MAX = 500;
+const LIST_MESSAGE_TAKE = 80;
+const SEND_URL = "https://openapi.zalo.me/v3.0/oa/message/cs";
+
+function previewOf(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= PREVIEW_MAX) return t;
+  return `${t.slice(0, PREVIEW_MAX - 1)}…`;
+}
+
+function fallbackDisplayName(userId: string): string {
+  const tail = userId.slice(-6) || userId;
+  return `Khách Zalo · ${tail}`;
+}
+
+function parseEventTime(raw: string | undefined): Date {
+  if (!raw) return new Date();
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) {
+    // Zalo may send seconds or milliseconds
+    const ms = n < 1e12 ? n * 1000 : n;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+
+export type ZaloConversationListItem = {
+  id: string;
+  oaId: string;
+  userId: string;
+  customerName: string;
+  preview: string;
+  updatedAt: string;
+  unread: number;
+};
+
+export type ZaloThreadMessage = {
+  id: string;
+  role: "customer" | "agent" | "system";
+  text: string;
+  at: string;
+  agentName?: string;
+};
+
+export type ZaloConversationDetail = ZaloConversationListItem & {
+  messages: ZaloThreadMessage[];
+};
+
+function mapListRow(row: {
+  id: string;
+  oaId: string;
+  userId: string;
+  displayName: string;
+  lastMessagePreview: string;
+  lastMessageAt: Date;
+  unreadCount: number;
+}): ZaloConversationListItem {
+  return {
+    id: row.id,
+    oaId: row.oaId,
+    userId: row.userId,
+    customerName: row.displayName,
+    preview: row.lastMessagePreview,
+    updatedAt: row.lastMessageAt.toISOString(),
+    unread: row.unreadCount,
+  };
+}
+
+/** Ingest inbound OA webhook text into conversation + message (idempotent on zaloMsgId). */
+export async function ingestInboundZaloMessage(opts: {
+  oaId: string;
+  userId: string;
+  text: string;
+  zaloMsgId?: string | null;
+  timestamp?: string;
+  eventName?: string | null;
+}): Promise<{ conversationId: string; created: boolean }> {
+  const oaId = opts.oaId.trim();
+  const userId = opts.userId.trim();
+  const text = opts.text.trim();
+  if (!oaId || !userId || !text) {
+    throw new Error("ZALO_INGEST_INVALID");
+  }
+
+  const zaloMsgId = (opts.zaloMsgId || "").trim() || null;
+  if (zaloMsgId) {
+    const existing = await prisma.zaloMessage.findUnique({
+      where: { zaloMsgId },
+      select: { conversationId: true },
+    });
+    if (existing) {
+      return { conversationId: existing.conversationId, created: false };
+    }
+  }
+
+  const sentAt = parseEventTime(opts.timestamp);
+  const preview = previewOf(text);
+
+  const result = await prisma.$transaction(async (tx) => {
+    const conversation = await tx.zaloConversation.upsert({
+      where: { oaId_userId: { oaId, userId } },
+      create: {
+        oaId,
+        userId,
+        displayName: fallbackDisplayName(userId),
+        lastMessagePreview: preview,
+        lastMessageAt: sentAt,
+        unreadCount: 1,
+      },
+      update: {
+        lastMessagePreview: preview,
+        lastMessageAt: sentAt,
+        unreadCount: { increment: 1 },
+      },
+      select: { id: true },
+    });
+
+    try {
+      await tx.zaloMessage.create({
+        data: {
+          conversationId: conversation.id,
+          direction: "inbound",
+          text,
+          zaloMsgId,
+          sentAt,
+        },
+      });
+    } catch (err) {
+      // Race on unique zaloMsgId — treat as already ingested.
+      if (
+        zaloMsgId &&
+        err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: string }).code === "P2002"
+      ) {
+        return { conversationId: conversation.id, created: false };
+      }
+      throw err;
+    }
+
+    return { conversationId: conversation.id, created: true };
+  });
+
+  return result;
+}
+
+export async function listZaloConversations(opts: {
+  q?: string;
+  unreadOnly?: boolean;
+  take?: number;
+}): Promise<ZaloConversationListItem[]> {
+  const take = opts.take ?? 50;
+  const q = (opts.q || "").trim();
+
+  const rows = await prisma.zaloConversation.findMany({
+    where: {
+      ...(opts.unreadOnly ? { unreadCount: { gt: 0 } } : {}),
+      ...(q
+        ? {
+            OR: [
+              { displayName: { contains: q, mode: "insensitive" } },
+              { lastMessagePreview: { contains: q, mode: "insensitive" } },
+              { userId: { contains: q } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: { lastMessageAt: "desc" },
+    take,
+    select: {
+      id: true,
+      oaId: true,
+      userId: true,
+      displayName: true,
+      lastMessagePreview: true,
+      lastMessageAt: true,
+      unreadCount: true,
+    },
+  });
+
+  return rows.map(mapListRow);
+}
+
+export async function getZaloConversationDetail(
+  id: string,
+): Promise<ZaloConversationDetail | null> {
+  const row = await prisma.zaloConversation.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      oaId: true,
+      userId: true,
+      displayName: true,
+      lastMessagePreview: true,
+      lastMessageAt: true,
+      unreadCount: true,
+      messages: {
+        orderBy: { sentAt: "asc" },
+        take: LIST_MESSAGE_TAKE,
+        select: {
+          id: true,
+          direction: true,
+          text: true,
+          sentAt: true,
+          agentName: true,
+        },
+      },
+    },
+  });
+  if (!row) return null;
+
+  return {
+    ...mapListRow(row),
+    messages: row.messages.map((m) => ({
+      id: m.id,
+      role: m.direction === "outbound" ? ("agent" as const) : ("customer" as const),
+      text: m.text,
+      at: m.sentAt.toISOString(),
+      ...(m.agentName ? { agentName: m.agentName } : {}),
+    })),
+  };
+}
+
+export async function markZaloConversationRead(id: string): Promise<boolean> {
+  const res = await prisma.zaloConversation.updateMany({
+    where: { id },
+    data: { unreadCount: 0 },
+  });
+  return res.count > 0;
+}
+
+export async function sendZaloReply(opts: {
+  conversationId: string;
+  text: string;
+  agentUserId: string;
+  agentName: string;
+}): Promise<ZaloThreadMessage> {
+  const text = opts.text.trim();
+  if (!text) throw new Error("EMPTY_TEXT");
+  if (text.length > 2000) throw new Error("TEXT_TOO_LONG");
+
+  const conversation = await prisma.zaloConversation.findUnique({
+    where: { id: opts.conversationId },
+    select: { id: true, oaId: true, userId: true },
+  });
+  if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
+
+  const cfg = getZaloServerConfig();
+  if (cfg.oaId && conversation.oaId !== cfg.oaId) {
+    // Still allow reply for stored oaId (env may lag); only block if clearly wrong later.
+  }
+
+  const accessToken = await getValidAccessToken();
+  if (!accessToken) throw new Error("ZALO_NOT_AUTHORIZED");
+
+  const res = await fetch(SEND_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      access_token: accessToken,
+    },
+    body: JSON.stringify({
+      recipient: { user_id: conversation.userId },
+      message: { text },
+    }),
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+
+  const json = (await res.json().catch(() => null)) as {
+    error?: number;
+    message?: string;
+    data?: { message_id?: string };
+  } | null;
+
+  if (!res.ok || !json || json.error !== 0) {
+    const code = json?.message || `ZALO_SEND_FAILED_${res.status}`;
+    throw new Error(code);
+  }
+
+  const zaloMsgId = (json.data?.message_id || "").trim() || null;
+  const sentAt = new Date();
+  const preview = previewOf(text);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const msg = await tx.zaloMessage.create({
+      data: {
+        conversationId: conversation.id,
+        direction: "outbound",
+        text,
+        zaloMsgId,
+        sentAt,
+        agentUserId: opts.agentUserId,
+        agentName: opts.agentName,
+      },
+      select: {
+        id: true,
+        text: true,
+        sentAt: true,
+        agentName: true,
+      },
+    });
+    await tx.zaloConversation.update({
+      where: { id: conversation.id },
+      data: {
+        lastMessagePreview: preview,
+        lastMessageAt: sentAt,
+        unreadCount: 0,
+      },
+    });
+    return msg;
+  });
+
+  return {
+    id: created.id,
+    role: "agent",
+    text: created.text,
+    at: created.sentAt.toISOString(),
+    agentName: created.agentName || opts.agentName,
+  };
+}

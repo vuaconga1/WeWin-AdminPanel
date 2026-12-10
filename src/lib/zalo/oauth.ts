@@ -183,3 +183,44 @@ export async function getStoredAccessToken(): Promise<string | null> {
     return null;
   }
 }
+
+const ACCESS_TOKEN_SKEW_MS = 5 * 60 * 1000;
+
+/** Return a usable OA access token, refreshing when near expiry. */
+export async function getValidAccessToken(): Promise<string | null> {
+  const row = await prisma.zaloOaCredential.findUnique({
+    where: { id: "shared" },
+  });
+  if (!row) return null;
+
+  try {
+    if (row.accessTokenExpiresAt.getTime() > Date.now() + ACCESS_TOKEN_SKEW_MS) {
+      return decryptSecret(row.accessTokenEncrypted);
+    }
+
+    const refreshToken = decryptSecret(row.refreshTokenEncrypted);
+    const cfg = getZaloServerConfig();
+    const body = new URLSearchParams({
+      refresh_token: refreshToken,
+      app_id: cfg.appId,
+      grant_type: "refresh_token",
+    });
+    const token = await exchangeForm(body);
+    if (!token.access_token || !token.refresh_token) {
+      return decryptSecret(row.accessTokenEncrypted);
+    }
+
+    const expiresIn = Number(token.expires_in || 25 * 60 * 60);
+    await prisma.zaloOaCredential.update({
+      where: { id: "shared" },
+      data: {
+        accessTokenEncrypted: encryptSecret(token.access_token),
+        refreshTokenEncrypted: encryptSecret(token.refresh_token),
+        accessTokenExpiresAt: new Date(Date.now() + expiresIn * 1000),
+      },
+    });
+    return token.access_token;
+  } catch {
+    return null;
+  }
+}
