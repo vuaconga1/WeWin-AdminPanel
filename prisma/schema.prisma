@@ -3,8 +3,11 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Neon/PgBouncer: migrate must use the direct (non-pooler) URL to avoid
+  // P1002 advisory-lock timeouts during `prisma migrate deploy` on Vercel.
+  directUrl = env("DIRECT_URL")
 }
 
 enum AdminRole {
