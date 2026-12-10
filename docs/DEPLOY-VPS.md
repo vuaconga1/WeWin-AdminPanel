@@ -49,13 +49,12 @@ Replaces Vercel `vercel.json` cron for this host.
 
 ## Zalo inbox Socket.IO (realtime)
 
-App must run via custom server (`tsx server.ts`), not plain `next start`, so Socket.IO shares the Node process with webhook/reply handlers.
+App must run via custom server (`node server.mjs`), not plain `next start`, so Socket.IO shares the Node process with webhook/reply handlers. Do **not** start with `tsx` (breaks Next AsyncLocalStorage).
 
 **PM2** (see root `ecosystem.config.cjs`):
 
 ```js
-script: "node_modules/tsx/dist/cli.mjs",
-args: "server.ts",
+script: "server.mjs",
 env: { NODE_ENV: "production", PORT: "3002", HOSTNAME: "0.0.0.0" },
 ```
 

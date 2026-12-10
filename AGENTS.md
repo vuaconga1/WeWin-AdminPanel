@@ -22,10 +22,10 @@ Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products 
 
 | Task | Command |
 |---|---|
-| Dev server | `npm run dev` (`tsx server.ts` — Next + Zalo Socket.IO, `http://localhost:3000`) |
+| Dev server | `npm run dev` (`node server.mjs` — Next + Zalo Socket.IO, `http://localhost:3000`) |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) |
 | Lint | `npm run lint` (`eslint`) |
-| Production | `npm run build` then `npm start` (`tsx server.ts`, set `PORT`/`NODE_ENV`; VPS uses PM2 `:3002`) |
+| Production | `npm run build` then `npm start` (`node server.mjs`, set `PORT`/`NODE_ENV`; VPS uses PM2 `:3002`) |
 | Migrations | `npm run db:migrate` (dev) · `npm run db:deploy` (prod) |
 | Seed / Studio | `npm run db:seed` · `npm run db:studio` |
 | Session test | `npm run test:session` |

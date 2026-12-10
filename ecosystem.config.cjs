@@ -3,8 +3,7 @@ module.exports = {
     {
       name: "wewin-admin",
       cwd: "/var/www/wewin-admin",
-      script: "node_modules/tsx/dist/cli.mjs",
-      args: "server.ts",
+      script: "server.mjs",
       env: {
         NODE_ENV: "production",
         PORT: "3002",

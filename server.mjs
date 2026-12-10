@@ -1,0 +1,143 @@
+/**
+ * Custom Node server: Next.js + Socket.IO for Zalo OA inbox realtime.
+ * Must run with plain `node` (not tsx) so Next AsyncLocalStorage stays intact.
+ */
+import { createServer } from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { parse } from "node:url";
+import { parse as parseCookie } from "cookie";
+import next from "next";
+import { Server as SocketServer } from "socket.io";
+
+const ZALO_SOCKET_PATH = "/api/zalo/socket.io";
+const ZALO_ROOM_PANEL = "panel:zalo";
+const COOKIE_NAME = "wewin_session";
+
+const PANEL_ROLES = new Set([
+  "ADMIN",
+  "OFFICE",
+  "ACA",
+  "ACCOUNTANT",
+  "LEADER",
+]);
+
+const dev = process.env.NODE_ENV !== "production";
+const hostname = process.env.HOSTNAME || "0.0.0.0";
+const port = Number(process.env.PORT || (dev ? 3000 : 3002));
+
+function sessionSecret() {
+  const s = process.env.SESSION_SECRET;
+  if (s && s.length >= 16) return s;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("SESSION_SECRET must be set in production");
+  }
+  return "wewin-dev-session-secret-change-me";
+}
+
+function decodeSession(token) {
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = createHmac("sha256", sessionSecret())
+    .update(body)
+    .digest("base64url");
+  try {
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  } catch {
+    return null;
+  }
+  try {
+    const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    if (data.exp && Date.now() > data.exp) return null;
+    if (!data.id || !data.username || !data.role) return null;
+    if (!PANEL_ROLES.has(data.role)) return null;
+    return {
+      id: data.id,
+      email: data.email ?? null,
+      username: data.username,
+      fullName: data.fullName ?? null,
+      role: data.role,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function attachZaloRealtime(io) {
+  globalThis.__wewinZaloIo = io;
+
+  io.use((socket, nextAuth) => {
+    try {
+      const raw = socket.request.headers.cookie || "";
+      const cookies = parseCookie(raw);
+      const token = cookies[COOKIE_NAME];
+      if (!token) {
+        nextAuth(new Error("UNAUTHORIZED"));
+        return;
+      }
+      const user = decodeSession(token);
+      if (!user) {
+        nextAuth(new Error("UNAUTHORIZED"));
+        return;
+      }
+      socket.data.user = user;
+      nextAuth();
+    } catch {
+      nextAuth(new Error("UNAUTHORIZED"));
+    }
+  });
+
+  io.on("connection", (socket) => {
+    void socket.join(ZALO_ROOM_PANEL);
+
+    socket.on("conversation:join", (conversationId) => {
+      if (typeof conversationId !== "string" || !conversationId.trim()) return;
+      const id = conversationId.trim().slice(0, 64);
+      void socket.join(`conversation:${id}`);
+    });
+
+    socket.on("conversation:leave", (conversationId) => {
+      if (typeof conversationId !== "string" || !conversationId.trim()) return;
+      const id = conversationId.trim().slice(0, 64);
+      void socket.leave(`conversation:${id}`);
+    });
+  });
+}
+
+const app = next({ dev, hostname, port });
+const handle = app.getRequestHandler();
+
+app
+  .prepare()
+  .then(() => {
+    const server = createServer((req, res) => {
+      try {
+        const parsedUrl = parse(req.url || "/", true);
+        void handle(req, res, parsedUrl);
+      } catch (err) {
+        console.error("[server] request error", err);
+        res.statusCode = 500;
+        res.end("internal server error");
+      }
+    });
+
+    const io = new SocketServer(server, {
+      path: ZALO_SOCKET_PATH,
+      addTrailingSlash: false,
+      cors: { origin: false },
+      transports: ["websocket", "polling"],
+    });
+
+    attachZaloRealtime(io);
+
+    server.listen(port, hostname, () => {
+      console.log(
+        `> Ready on http://${hostname}:${port} (Socket.IO ${ZALO_SOCKET_PATH})`,
+      );
+    });
+  })
+  .catch((err) => {
+    console.error("[server] failed to start", err);
+    process.exit(1);
+  });
