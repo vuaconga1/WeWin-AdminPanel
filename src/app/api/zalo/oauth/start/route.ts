@@ -33,8 +33,32 @@ export async function GET(request: Request) {
     const format = new URL(request.url).searchParams.get("format");
     if (format === "json") {
       return NextResponse.json(
-        { ok: true, url, callback: `${process.env.NEXT_PUBLIC_ADMIN_ORIGIN || "https://admin.wewin.edu.vn"}/api/zalo/oauth/callback` },
+        {
+          ok: true,
+          url,
+          callback: `${process.env.NEXT_PUBLIC_ADMIN_ORIGIN || "https://admin.wewin.edu.vn"}/api/zalo/oauth/callback`,
+        },
         { headers: NO_STORE },
+      );
+    }
+    if (format === "link") {
+      const safe = url
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;");
+      return new NextResponse(
+        `<!doctype html><html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Link cấp quyền Zalo OA</title>
+<style>body{font:15px/1.5 Be Vietnam Pro,Segoe UI,sans-serif;background:#f3f5f8;margin:0}main{max-width:560px;margin:40px auto;padding:24px;background:#fff;border:1px solid #e5e7eb;border-radius:16px}a.btn{display:inline-flex;margin-top:12px;padding:12px 18px;border-radius:10px;background:#0d1b3e;color:#fff;text-decoration:none;font-weight:700}code{word-break:break-all;font-size:12px}</style></head>
+<body><main><h1>Gửi link này cho admin OA</h1>
+<p>Admin Official Account mở link, đăng nhập Zalo và bấm <b>Cho phép</b>.</p>
+<p><a class="btn" href="${safe}">Mở trang cấp quyền Zalo</a></p>
+<p><code>${safe}</code></p>
+<p>Link có hiệu lực ngắn (~10 phút) vì kèm PKCE state.</p>
+</main></body></html>`,
+        {
+          status: 200,
+          headers: { ...NO_STORE, "Content-Type": "text/html; charset=utf-8" },
+        },
       );
     }
     return NextResponse.redirect(url, { headers: NO_STORE });
