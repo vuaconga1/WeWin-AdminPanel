@@ -9,13 +9,19 @@ import {
   Info,
   Link2,
   MessageCircle,
+  Radio,
   Search,
   Send,
   UserRound,
   WifiOff,
 } from "lucide-react";
 import { PanelTopbar } from "@/components/panel-topbar";
+import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
 import { ZaloConnectDialog } from "@/components/zalo/zalo-connect-dialog";
+import {
+  useZaloSocket,
+  type ZaloSocketStatus,
+} from "@/hooks/use-zalo-socket";
 import {
   isZaloOaId,
   ZALO_OA_ACCOUNTS,
@@ -24,6 +30,11 @@ import {
   type ZaloOaAccount,
   type ZaloOaId,
 } from "@/lib/zalo/mock-data";
+import type {
+  ZaloConversationListItemDto,
+  ZaloMessageNewPayload,
+  ZaloProfileUpdatedPayload,
+} from "@/lib/zalo/realtime-events";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
 
 type MobilePane = "inbox" | "thread";
@@ -32,51 +43,10 @@ type Props = {
   zalo: ZaloPublicConfig;
 };
 
-type ListRow = {
-  id: string;
-  oaId: string;
-  userId: string;
-  customerName: string;
-  avatarUrl: string | null;
-  preview: string;
-  updatedAt: string;
-  unread: number;
-};
+type ListRow = ZaloConversationListItemDto;
 
-function Avatar({
-  name,
-  avatarUrl,
-  sizeClass = "h-10 w-10",
-  textClass = "text-xs",
-}: {
-  name: string;
-  avatarUrl?: string | null;
-  sizeClass?: string;
-  textClass?: string;
-}) {
-  if (avatarUrl) {
-    return (
-      // Zalo CDN URLs — plain img avoids next/image remotePatterns churn.
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={avatarUrl}
-        alt=""
-        className={`${sizeClass} shrink-0 rounded-full object-cover`}
-        referrerPolicy="no-referrer"
-      />
-    );
-  }
-  return (
-    <span
-      className={`grid ${sizeClass} shrink-0 place-items-center rounded-full bg-wewin-navy ${textClass} font-bold text-white`}
-    >
-      {initials(name)}
-    </span>
-  );
-}
-
-/** ≥10s origin poll (Fluid Active CPU). Pause when tab hidden. */
-const POLL_MS = 10_000;
+/** Fallback poll only when socket is offline (EPES ≥10s). */
+const FALLBACK_POLL_MS = 30_000;
 
 const branchBadgeClass: Record<ZaloOaAccount["branch"], string> = {
   NTL: "bg-sky-50 text-sky-800",
@@ -100,15 +70,27 @@ function formatVnTime(iso: string): string {
   });
 }
 
-function initials(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(-2)
-      .map((p) => p[0]?.toUpperCase() || "")
-      .join("") || "?"
-  );
+function formatListTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString("vi-VN", {
+      timeZone: "Asia/Bangkok",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  }
+  return d.toLocaleDateString("vi-VN", {
+    timeZone: "Asia/Bangkok",
+    day: "2-digit",
+    month: "2-digit",
+  });
 }
 
 function ConnectionChip({ oa }: { oa: ZaloOaAccount }) {
@@ -128,7 +110,43 @@ function ConnectionChip({ oa }: { oa: ZaloOaAccount }) {
   );
 }
 
-function listToConversation(row: ListRow, messages: ZaloMessage[] = []): ZaloConversation {
+function RealtimeChip({ status }: { status: ZaloSocketStatus }) {
+  if (status === "live") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+        <Radio className="h-3 w-3" aria-hidden />
+        Trực tiếp
+      </span>
+    );
+  }
+  if (status === "connecting") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+        Đang kết nối…
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+      <WifiOff className="h-3 w-3" aria-hidden />
+      Mất kết nối · đồng bộ chậm
+    </span>
+  );
+}
+
+function upsertListRow(prev: ListRow[], row: ListRow): ListRow[] {
+  const without = prev.filter((r) => r.id !== row.id);
+  return [row, ...without].sort(
+    (a, b) =>
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
+}
+
+function listToConversation(
+  row: ListRow,
+  messages: ZaloMessage[] = [],
+): ZaloConversation {
   return {
     id: row.id,
     oaId: row.oaId,
@@ -286,8 +304,63 @@ export function ZaloApp({ zalo }: Props) {
     [],
   );
 
+  const onConversationUpsert = useCallback((row: ZaloConversationListItemDto) => {
+    setList((prev) => upsertListRow(prev, row));
+  }, []);
+
+  const onMessageNew = useCallback(
+    (payload: ZaloMessageNewPayload) => {
+      const open = payload.conversationId === selectedId;
+      setList((prev) =>
+        upsertListRow(prev, {
+          ...payload.conversation,
+          unread: open ? 0 : payload.conversation.unread,
+        }),
+      );
+      if (open) {
+        setThreadMessages((prev) => {
+          if (prev.some((m) => m.id === payload.message.id)) return prev;
+          return [...prev, payload.message as ZaloMessage];
+        });
+        void fetch(
+          `/api/zalo/conversations/${encodeURIComponent(payload.conversationId)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "mark_read" }),
+          },
+        );
+      }
+    },
+    [selectedId],
+  );
+
+  const onProfileUpdated = useCallback((payload: ZaloProfileUpdatedPayload) => {
+    setList((prev) =>
+      prev.map((row) =>
+        row.id === payload.conversationId
+          ? {
+              ...row,
+              customerName: payload.customerName,
+              avatarUrl: payload.avatarUrl,
+            }
+          : row,
+      ),
+    );
+  }, []);
+
+  const socketStatus = useZaloSocket(selectedId, {
+    onConversationUpsert,
+    onMessageNew,
+    onProfileUpdated,
+  });
+
   useEffect(() => {
     void loadList();
+  }, [loadList]);
+
+  useEffect(() => {
+    if (socketStatus === "live") return;
     const tick = () => {
       if (document.visibilityState === "hidden") return;
       void loadList({ silent: true });
@@ -295,7 +368,7 @@ export function ZaloApp({ zalo }: Props) {
         void loadThread(selectedId, { silent: true, markRead: true });
       }
     };
-    const t = window.setInterval(tick, POLL_MS);
+    const t = window.setInterval(tick, FALLBACK_POLL_MS);
     const onVis = () => {
       if (document.visibilityState === "visible") tick();
     };
@@ -304,7 +377,7 @@ export function ZaloApp({ zalo }: Props) {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [loadList, loadThread, selectedId]);
+  }, [loadList, loadThread, selectedId, socketStatus]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -333,16 +406,6 @@ export function ZaloApp({ zalo }: Props) {
   }, [oaConversations, query, unreadOnly]);
 
   const filtersActive = unreadOnly || query.trim().length > 0;
-
-  useEffect(() => {
-    if (selectedId && conversations.some((c) => c.id === selectedId)) return;
-    if (oaConversations.length === 0) {
-      setSelectedId(null);
-      setMobilePane("inbox");
-      return;
-    }
-    // Keep selection sticky when possible; do not auto-jump on every poll.
-  }, [conversations, oaConversations.length, selectedId]);
 
   const selected: ZaloConversation | null = useMemo(() => {
     const row = list.find((c) => c.id === selectedId);
@@ -401,7 +464,10 @@ export function ZaloApp({ zalo }: Props) {
         return;
       }
       setDraft("");
-      setThreadMessages((prev) => [...prev, json.message!]);
+      setThreadMessages((prev) => {
+        if (prev.some((m) => m.id === json.message!.id)) return prev;
+        return [...prev, json.message!];
+      });
       void loadList({ silent: true });
     } catch {
       setSendError("NETWORK_ERROR");
@@ -437,12 +503,13 @@ export function ZaloApp({ zalo }: Props) {
                   }`}
                 >
                   {zalo.authorized
-                    ? "OA đã ủy quyền · đồng bộ tin nhắn webhook"
+                    ? "OA đã ủy quyền · inbox realtime"
                     : zalo.configured
                       ? "Đã cấu hình App ID / OA ID — chờ cấp quyền"
                       : "Chưa cấu hình biến môi trường Zalo"}
                 </p>
                 <ConnectionChip oa={{ ...activeOa, connected: zalo.authorized }} />
+                <RealtimeChip status={socketStatus} />
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${branchBadgeClass[activeOa.branch]}`}
                 >
@@ -480,7 +547,7 @@ export function ZaloApp({ zalo }: Props) {
           </div>
         </div>
 
-        <div className="grid min-h-[min(70vh,720px)] grid-cols-1 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)_minmax(220px,280px)]">
+        <div className="grid min-h-[min(72vh,760px)] grid-cols-1 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)_minmax(220px,280px)]">
           <aside
             className={`min-h-0 flex-col border-b border-wewin-border lg:border-b-0 lg:border-r ${
               mobilePane === "thread" ? "hidden lg:flex" : "flex"
@@ -539,8 +606,7 @@ export function ZaloApp({ zalo }: Props) {
                     OA chưa có hội thoại
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Khi follower nhắn tin văn bản vào OA, tin sẽ đồng bộ vào đây
-                    qua webhook.
+                    Khi follower nhắn tin vào OA, tin sẽ đẩy realtime vào đây.
                   </p>
                   {!zalo.authorized ? (
                     <button
@@ -561,30 +627,47 @@ export function ZaloApp({ zalo }: Props) {
                       <button
                         type="button"
                         onClick={() => openThread(c.id)}
-                        className={`flex w-full items-start gap-3 border-b border-wewin-border/70 px-3 py-3 text-left transition ${
+                        className={`flex w-full items-center gap-3 border-b border-wewin-border/70 px-3 py-3 text-left transition ${
                           active
                             ? "bg-wewin-accent-blue-bg"
                             : "bg-white hover:bg-zinc-50/80"
                         }`}
                       >
-                        <Avatar name={c.customerName} avatarUrl={c.avatarUrl} />
+                        <ZaloAvatar
+                          name={c.customerName}
+                          avatarUrl={c.avatarUrl}
+                          sizeClass="h-11 w-11"
+                        />
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate text-sm font-semibold text-zinc-900">
+                          <span className="flex items-baseline gap-2">
+                            <span
+                              className={`truncate text-sm ${
+                                c.unread > 0
+                                  ? "font-bold text-zinc-950"
+                                  : "font-semibold text-zinc-900"
+                              }`}
+                            >
                               {c.customerName}
                             </span>
-                            {c.unread > 0 ? (
-                              <span className="ml-auto shrink-0 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
-                                {c.unread}
-                              </span>
-                            ) : (
-                              <span className="ml-auto shrink-0 text-[10px] tabular-nums text-zinc-400">
-                                {formatVnTime(c.updatedAt)}
-                              </span>
-                            )}
+                            <span className="ml-auto shrink-0 text-[10px] tabular-nums text-zinc-400">
+                              {formatListTime(c.updatedAt)}
+                            </span>
                           </span>
-                          <span className="mt-0.5 line-clamp-2 text-xs text-zinc-500">
-                            {c.preview}
+                          <span className="mt-0.5 flex items-center gap-2">
+                            <span
+                              className={`line-clamp-1 min-w-0 flex-1 text-xs ${
+                                c.unread > 0
+                                  ? "font-medium text-zinc-700"
+                                  : "text-zinc-500"
+                              }`}
+                            >
+                              {c.preview}
+                            </span>
+                            {c.unread > 0 ? (
+                              <span className="shrink-0 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold leading-5 text-white">
+                                {c.unread > 99 ? "99+" : c.unread}
+                              </span>
+                            ) : null}
                           </span>
                         </span>
                       </button>
@@ -602,7 +685,7 @@ export function ZaloApp({ zalo }: Props) {
           >
             {selected ? (
               <>
-                <header className="flex items-center gap-2 border-b border-wewin-border px-3 py-3 sm:px-4">
+                <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-wewin-border bg-white/95 px-3 py-3 backdrop-blur sm:px-4">
                   <button
                     type="button"
                     onClick={backToInbox}
@@ -611,13 +694,14 @@ export function ZaloApp({ zalo }: Props) {
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
-                  <Avatar
+                  <ZaloAvatar
                     name={selected.customerName}
                     avatarUrl={selected.avatarUrl}
-                    sizeClass="h-9 w-9"
+                    sizeClass="h-10 w-10"
+                    textClass="text-sm"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-zinc-900">
+                    <p className="truncate text-base font-bold text-zinc-900">
                       {selected.customerName}
                     </p>
                     <p className="truncate text-[11px] text-zinc-500">
@@ -635,7 +719,7 @@ export function ZaloApp({ zalo }: Props) {
                   </button>
                 </header>
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#f7f8fb] px-4 py-4">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[linear-gradient(180deg,#f4f6fb_0%,#eef1f7_100%)] px-4 py-4">
                   {threadLoading && threadMessages.length === 0 ? (
                     <p className="text-center text-xs text-zinc-400">
                       Đang tải tin nhắn…
@@ -656,8 +740,18 @@ export function ZaloApp({ zalo }: Props) {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${fromAgent ? "justify-end" : "justify-start"}`}
+                        className={`flex items-end gap-2 ${
+                          fromAgent ? "justify-end" : "justify-start"
+                        }`}
                       >
+                        {!fromAgent ? (
+                          <ZaloAvatar
+                            name={selected.customerName}
+                            avatarUrl={selected.avatarUrl}
+                            sizeClass="h-7 w-7"
+                            textClass="text-[9px]"
+                          />
+                        ) : null}
                         <div
                           className={`max-w-[min(100%,420px)] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
                             fromAgent
@@ -720,7 +814,9 @@ export function ZaloApp({ zalo }: Props) {
                   ) : null}
                   {sendError ? (
                     <p className="mb-2 text-[11px] font-medium text-rose-700">
-                      Gửi thất bại: {sendError}
+                      {sendError === "ZALO_NOT_AUTHORIZED"
+                        ? "Gửi thất bại: OA chưa cấp quyền hoặc token hết hạn — bấm «Cấp quyền OA» rồi thử lại."
+                        : `Gửi thất bại: ${sendError}`}
                     </p>
                   ) : null}
                   <form className="flex items-end gap-2" onSubmit={onSend} noValidate>
@@ -763,7 +859,7 @@ export function ZaloApp({ zalo }: Props) {
                     Chọn một hội thoại
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Danh sách bên trái theo OA đang mở.
+                    Avatar và tên khách hiện bên trái khi webhook/OA API đã enrich.
                   </p>
                   <button
                     type="button"
@@ -855,14 +951,14 @@ function CustomerPanel({
       {selected ? (
         <div className="space-y-4 px-4 py-4">
           <div className="flex items-center gap-3">
-            <Avatar
+            <ZaloAvatar
               name={selected.customerName}
               avatarUrl={selected.avatarUrl}
-              sizeClass="h-12 w-12"
-              textClass="text-sm"
+              sizeClass="h-14 w-14"
+              textClass="text-base"
             />
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-zinc-900">
+              <p className="truncate text-base font-bold text-zinc-900">
                 {selected.customerName}
               </p>
               <p className="break-all text-xs text-zinc-500">
@@ -883,7 +979,7 @@ function CustomerPanel({
 
           <div className="rounded-xl border border-dashed border-wewin-border bg-zinc-50/80 px-3 py-3 text-xs text-zinc-500">
             Tên và avatar lấy từ OA API user/detail (cần quyền quản lý thông tin
-            người dùng trên Zalo Developers).
+            người dùng trên Zalo Developers). Cập nhật realtime khi enrich xong.
           </div>
         </div>
       ) : (

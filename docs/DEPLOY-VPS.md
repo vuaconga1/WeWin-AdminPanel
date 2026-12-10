@@ -47,6 +47,35 @@ System crontab (Asia/Ho_Chi_Minh):
 
 Replaces Vercel `vercel.json` cron for this host.
 
-## Phase 2 (optional)
+## Zalo inbox Socket.IO (realtime)
 
-Long-lived Node on PM2 can host Socket.IO / SSE for Zalo inbox push (replace 10s poll).
+App must run via custom server (`tsx server.ts`), not plain `next start`, so Socket.IO shares the Node process with webhook/reply handlers.
+
+**PM2** (see root `ecosystem.config.cjs`):
+
+```js
+script: "node_modules/tsx/dist/cli.mjs",
+args: "server.ts",
+env: { NODE_ENV: "production", PORT: "3002", HOSTNAME: "0.0.0.0" },
+```
+
+After changing the process entry: `pm2 delete wewin-admin && pm2 start /var/www/wewin-admin/ecosystem.config.cjs && pm2 save`  
+(or run `bash scripts/vps-deploy.sh`).
+
+**Nginx** — upgrade WebSocket for Socket.IO path (inside the `admin.wewin.edu.vn` server block):
+
+```nginx
+location /api/zalo/socket.io/ {
+  proxy_pass http://127.0.0.1:3002;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_read_timeout 86400;
+}
+```
+
+Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound should update list without waiting for poll. Fallback poll is 30s only when socket is offline.

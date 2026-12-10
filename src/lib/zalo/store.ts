@@ -2,9 +2,15 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { getZaloServerConfig } from "@/lib/zalo/config";
 import { getValidAccessToken } from "@/lib/zalo/oauth";
+import {
+  publishConversationUpsert,
+  publishMessageNew,
+  publishProfileUpdated,
+} from "@/lib/zalo/realtime";
 
 const PREVIEW_MAX = 500;
 const LIST_MESSAGE_TAKE = 80;
+const PROFILE_BACKFILL_MAX = 5;
 const SEND_URL = "https://openapi.zalo.me/v3.0/oa/message/cs";
 const USER_DETAIL_URL = "https://openapi.zalo.me/v3.0/oa/user/detail";
 /** Keep webhook ack under Zalo's ~2s budget. */
@@ -84,6 +90,25 @@ function mapListRow(row: {
   };
 }
 
+async function loadConversationListItem(
+  conversationId: string,
+): Promise<ZaloConversationListItem | null> {
+  const row = await prisma.zaloConversation.findUnique({
+    where: { id: conversationId },
+    select: {
+      id: true,
+      oaId: true,
+      userId: true,
+      displayName: true,
+      avatarUrl: true,
+      lastMessagePreview: true,
+      lastMessageAt: true,
+      unreadCount: true,
+    },
+  });
+  return row ? mapListRow(row) : null;
+}
+
 async function fetchZaloUserProfile(userId: string): Promise<{
   displayName: string | null;
   avatarUrl: string | null;
@@ -121,7 +146,7 @@ async function fetchZaloUserProfile(userId: string): Promise<{
 export async function enrichConversationProfile(
   conversationId: string,
   opts?: { force?: boolean },
-): Promise<void> {
+): Promise<ZaloConversationListItem | null> {
   const row = await prisma.zaloConversation.findUnique({
     where: { id: conversationId },
     select: {
@@ -132,28 +157,71 @@ export async function enrichConversationProfile(
       profileFetchedAt: true,
     },
   });
-  if (!row) return;
+  if (!row) return null;
 
   const stale =
     !row.profileFetchedAt ||
     Date.now() - row.profileFetchedAt.getTime() > PROFILE_REFRESH_TTL_MS;
   const needsName = isFallbackDisplayName(row.displayName, row.userId);
   const needsAvatar = !row.avatarUrl;
-  if (!opts?.force && !stale && !needsName && !needsAvatar) return;
+  if (!opts?.force && !stale && !needsName && !needsAvatar) {
+    return loadConversationListItem(conversationId);
+  }
 
   try {
     const profile = await fetchZaloUserProfile(row.userId);
-    if (!profile) return;
-    await prisma.zaloConversation.update({
+    if (!profile) return loadConversationListItem(conversationId);
+
+    const updated = await prisma.zaloConversation.update({
       where: { id: row.id },
       data: {
         ...(profile.displayName ? { displayName: profile.displayName } : {}),
         ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
         profileFetchedAt: new Date(),
       },
+      select: {
+        id: true,
+        oaId: true,
+        userId: true,
+        displayName: true,
+        avatarUrl: true,
+        lastMessagePreview: true,
+        lastMessageAt: true,
+        unreadCount: true,
+      },
     });
+
+    const item = mapListRow(updated);
+    const nameChanged = item.customerName !== row.displayName;
+    const avatarChanged = item.avatarUrl !== row.avatarUrl;
+    if (nameChanged || avatarChanged) {
+      publishProfileUpdated({
+        conversationId: item.id,
+        customerName: item.customerName,
+        avatarUrl: item.avatarUrl,
+      });
+      publishConversationUpsert(item);
+    }
+    return item;
   } catch {
     /* profile enrich must not break webhook / inbox */
+    return loadConversationListItem(conversationId);
+  }
+}
+
+/** Fire-and-forget enrich for list rows still on fallback / missing avatar. */
+export function scheduleConversationProfileBackfill(
+  rows: ZaloConversationListItem[],
+): void {
+  const candidates = rows
+    .filter(
+      (row) =>
+        isFallbackDisplayName(row.customerName, row.userId) || !row.avatarUrl,
+    )
+    .slice(0, PROFILE_BACKFILL_MAX);
+
+  for (const row of candidates) {
+    void enrichConversationProfile(row.id);
   }
 }
 
@@ -216,7 +284,7 @@ export async function ingestInboundZaloMessage(opts: {
     });
 
     try {
-      await tx.zaloMessage.create({
+      const msg = await tx.zaloMessage.create({
         data: {
           conversationId: conversation.id,
           direction,
@@ -228,7 +296,21 @@ export async function ingestInboundZaloMessage(opts: {
           agentName:
             direction === "outbound" ? opts.agentName || "OA" : null,
         },
+        select: {
+          id: true,
+          direction: true,
+          text: true,
+          mediaType: true,
+          mediaUrl: true,
+          sentAt: true,
+          agentName: true,
+        },
       });
+      return {
+        conversationId: conversation.id,
+        created: true as const,
+        message: msg,
+      };
     } catch (err) {
       if (
         zaloMsgId &&
@@ -237,18 +319,48 @@ export async function ingestInboundZaloMessage(opts: {
         "code" in err &&
         (err as { code?: string }).code === "P2002"
       ) {
-        return { conversationId: conversation.id, created: false };
+        return {
+          conversationId: conversation.id,
+          created: false as const,
+          message: null,
+        };
       }
       throw err;
     }
-
-    return { conversationId: conversation.id, created: true };
   });
 
   // Best-effort profile (name/avatar). Bounded timeout so webhook stays fast.
-  await enrichConversationProfile(result.conversationId);
+  const conversation =
+    (await enrichConversationProfile(result.conversationId)) ||
+    (await loadConversationListItem(result.conversationId));
 
-  return result;
+  if (result.created && result.message && conversation) {
+    const threadMessage: ZaloThreadMessage = {
+      id: result.message.id,
+      role:
+        result.message.direction === "outbound"
+          ? "agent"
+          : "customer",
+      text: result.message.text,
+      at: result.message.sentAt.toISOString(),
+      mediaType: result.message.mediaType,
+      mediaUrl: result.message.mediaUrl,
+      ...(result.message.agentName
+        ? { agentName: result.message.agentName }
+        : {}),
+    };
+    publishMessageNew({
+      conversationId: result.conversationId,
+      message: threadMessage,
+      conversation,
+    });
+    publishConversationUpsert(conversation);
+  }
+
+  return {
+    conversationId: result.conversationId,
+    created: result.created,
+  };
 }
 
 export async function listZaloConversations(opts: {
@@ -341,6 +453,10 @@ export async function markZaloConversationRead(id: string): Promise<boolean> {
     where: { id },
     data: { unreadCount: 0 },
   });
+  if (res.count > 0) {
+    const item = await loadConversationListItem(id);
+    if (item) publishConversationUpsert(item);
+  }
   return res.count > 0;
 }
 
@@ -423,11 +539,23 @@ export async function sendZaloReply(opts: {
     return msg;
   });
 
-  return {
+  const message: ZaloThreadMessage = {
     id: created.id,
     role: "agent",
     text: created.text,
     at: created.sentAt.toISOString(),
     agentName: created.agentName || opts.agentName,
   };
+
+  const listItem = await loadConversationListItem(conversation.id);
+  if (listItem) {
+    publishMessageNew({
+      conversationId: conversation.id,
+      message,
+      conversation: listItem,
+    });
+    publishConversationUpsert(listItem);
+  }
+
+  return message;
 }

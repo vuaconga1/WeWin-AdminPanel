@@ -167,9 +167,16 @@ export async function completeOAuth(params: {
 export async function hasStoredOAuthTokens(): Promise<boolean> {
   const row = await prisma.zaloOaCredential.findUnique({
     where: { id: "shared" },
-    select: { id: true },
+    select: { accessTokenEncrypted: true },
   });
-  return Boolean(row);
+  if (!row) return false;
+  try {
+    decryptSecret(row.accessTokenEncrypted);
+    return true;
+  } catch {
+    // SESSION_SECRET mismatch / corrupt ciphertext — treat as unauthorized.
+    return false;
+  }
 }
 
 export async function getStoredAccessToken(): Promise<string | null> {

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { requirePanelApi } from "@/lib/api-auth";
 import { zaloConversationsQuerySchema } from "@/lib/zalo/schemas";
-import { listZaloConversations } from "@/lib/zalo/store";
+import {
+  listZaloConversations,
+  scheduleConversationProfileBackfill,
+} from "@/lib/zalo/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,5 +34,6 @@ export async function GET(request: Request) {
   }
 
   const conversations = await listZaloConversations(parsed.data);
+  scheduleConversationProfileBackfill(conversations);
   return NextResponse.json({ ok: true, conversations }, { headers: NO_STORE });
 }
