@@ -17,6 +17,10 @@ export const metadata: Metadata = {
     icon: [{ url: "/wewin-logo.png", type: "image/png" }],
     shortcut: "/favicon.ico",
   },
+  other: {
+    "zalo-platform-site-verification":
+      "Gl-WSC7GC70Lrg57t_LsI2VB-HBBlInAC34r",
+  },
 };
 
 export default function RootLayout({
