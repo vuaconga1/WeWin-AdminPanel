@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getZaloServerConfig } from "@/lib/zalo/config";
 import {
-  getZaloWebhookSecret,
+  getZaloOaSecretKey,
+  getZaloWebhookSecrets,
   verifyZaloWebhookSignature,
 } from "@/lib/zalo/webhook-auth";
 import {
@@ -51,14 +52,17 @@ async function record(opts: {
 /** Health / readiness for Zalo console URL checks. */
 export async function GET() {
   const cfg = getZaloServerConfig();
-  const ready = Boolean(cfg.appId && getZaloWebhookSecret());
+  const hasOaSecret = Boolean(getZaloOaSecretKey());
+  const ready = Boolean(cfg.appId && hasOaSecret);
   return NextResponse.json(
     {
       ok: true,
       ready,
       message: ready
         ? "Zalo webhook is ready. Configure this URL on Zalo Developers."
-        : "Missing ZALO_APP_ID or webhook secret env.",
+        : !cfg.appId
+          ? "Missing ZALO_APP_ID."
+          : "Missing ZALO_OA_SECRET_KEY (OA Secret Key from Zalo Developers — not App Secret). Zalo Kiểm tra signs with OA Secret Key; without it POST returns 401.",
       url: zaloWebhookUrl(),
     },
     { headers: NO_STORE },
@@ -68,9 +72,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const clientIp = requestClientIp(request);
   const cfg = getZaloServerConfig();
-  const secret = getZaloWebhookSecret();
+  const secrets = getZaloWebhookSecrets();
 
-  if (!cfg.appId || !secret) {
+  if (!cfg.appId || secrets.length === 0) {
     await record({ outcome: "NOT_CONFIGURED", clientIp });
     return NextResponse.json(
       { code: "WEBHOOK_NOT_CONFIGURED" },
