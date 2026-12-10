@@ -75,7 +75,8 @@ function Avatar({
   );
 }
 
-const POLL_MS = 15_000;
+/** ≥10s origin poll (Fluid Active CPU). Pause when tab hidden. */
+const POLL_MS = 10_000;
 
 const branchBadgeClass: Record<ZaloOaAccount["branch"], string> = {
   NTL: "bg-sky-50 text-sky-800",
@@ -236,51 +237,74 @@ export function ZaloApp({ zalo }: Props) {
     }
   }, []);
 
+  const loadThread = useCallback(
+    async (id: string, opts?: { silent?: boolean; markRead?: boolean }) => {
+      if (!opts?.silent) setThreadLoading(true);
+      try {
+        const res = await fetch(
+          `/api/zalo/conversations/${encodeURIComponent(id)}`,
+          { cache: "no-store" },
+        );
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          conversation?: ListRow & {
+            messages?: ZaloMessage[];
+            updatedAt?: string;
+          };
+        } | null;
+        if (!res.ok || !json?.ok || !json.conversation) {
+          if (!opts?.silent) setThreadMessages([]);
+          return;
+        }
+        const conv = json.conversation;
+        setThreadMessages(conv.messages || []);
+        setList((prev) =>
+          prev.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  customerName: conv.customerName || row.customerName,
+                  avatarUrl: conv.avatarUrl ?? row.avatarUrl,
+                  preview: conv.preview || row.preview,
+                  updatedAt: conv.updatedAt || row.updatedAt,
+                  unread: opts?.markRead === false ? row.unread : 0,
+                }
+              : row,
+          ),
+        );
+        if (opts?.markRead !== false) {
+          void fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "mark_read" }),
+          });
+        }
+      } finally {
+        if (!opts?.silent) setThreadLoading(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     void loadList();
-    const t = window.setInterval(() => {
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
       void loadList({ silent: true });
-    }, POLL_MS);
-    return () => window.clearInterval(t);
-  }, [loadList]);
-
-  const loadThread = useCallback(async (id: string) => {
-    setThreadLoading(true);
-    try {
-      const res = await fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
-        cache: "no-store",
-      });
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        conversation?: ListRow & { messages?: ZaloMessage[] };
-      } | null;
-      if (!res.ok || !json?.ok || !json.conversation) {
-        setThreadMessages([]);
-        return;
+      if (selectedId) {
+        void loadThread(selectedId, { silent: true, markRead: true });
       }
-      const conv = json.conversation;
-      setThreadMessages(conv.messages || []);
-      setList((prev) =>
-        prev.map((row) =>
-          row.id === id
-            ? {
-                ...row,
-                customerName: conv.customerName || row.customerName,
-                avatarUrl: conv.avatarUrl ?? row.avatarUrl,
-                unread: 0,
-              }
-            : row,
-        ),
-      );
-      void fetch(`/api/zalo/conversations/${encodeURIComponent(id)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "mark_read" }),
-      });
-    } finally {
-      setThreadLoading(false);
-    }
-  }, [loadList]);
+    };
+    const t = window.setInterval(tick, POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [loadList, loadThread, selectedId]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -646,9 +670,34 @@ export function ZaloApp({ zalo }: Props) {
                               {msg.agentName}
                             </p>
                           ) : null}
-                          <p className="whitespace-pre-wrap leading-relaxed">
-                            {msg.text}
-                          </p>
+                          {msg.mediaUrl &&
+                          (msg.mediaType === "sticker" ||
+                            msg.mediaType === "image") ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={msg.mediaUrl}
+                              alt={msg.text || msg.mediaType || "media"}
+                              className={`mt-0.5 rounded-lg object-contain ${
+                                msg.mediaType === "sticker"
+                                  ? "max-h-32 max-w-[8rem]"
+                                  : "max-h-56 max-w-full"
+                              }`}
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <p className="whitespace-pre-wrap leading-relaxed">
+                              {msg.text}
+                            </p>
+                          )}
+                          {msg.mediaUrl && msg.text ? (
+                            <p
+                              className={`mt-1 text-[10px] ${
+                                fromAgent ? "text-white/70" : "text-zinc-500"
+                              }`}
+                            >
+                              {msg.text}
+                            </p>
+                          ) : null}
                           <p
                             className={`mt-1 text-[10px] tabular-nums ${
                               fromAgent ? "text-white/60" : "text-zinc-400"

@@ -524,6 +524,9 @@ model ZaloMessage {
   /// inbound | outbound
   direction      String
   text           String           @db.Text
+  /// sticker | image | null
+  mediaType      String?
+  mediaUrl       String?
   /// Zalo message id when known (webhook or send API).
   zaloMsgId      String?
   sentAt         DateTime

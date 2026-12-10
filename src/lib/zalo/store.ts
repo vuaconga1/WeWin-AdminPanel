@@ -54,6 +54,8 @@ export type ZaloThreadMessage = {
   text: string;
   at: string;
   agentName?: string;
+  mediaType?: string | null;
+  mediaUrl?: string | null;
 };
 
 export type ZaloConversationDetail = ZaloConversationListItem & {
@@ -155,7 +157,7 @@ export async function enrichConversationProfile(
   }
 }
 
-/** Ingest inbound OA webhook text into conversation + message (idempotent on zaloMsgId). */
+/** Ingest OA webhook message into conversation (idempotent on zaloMsgId). */
 export async function ingestInboundZaloMessage(opts: {
   oaId: string;
   userId: string;
@@ -163,10 +165,17 @@ export async function ingestInboundZaloMessage(opts: {
   zaloMsgId?: string | null;
   timestamp?: string;
   eventName?: string | null;
+  direction?: "inbound" | "outbound";
+  mediaType?: string | null;
+  mediaUrl?: string | null;
+  agentName?: string | null;
 }): Promise<{ conversationId: string; created: boolean }> {
   const oaId = opts.oaId.trim();
   const userId = opts.userId.trim();
   const text = opts.text.trim();
+  const direction = opts.direction === "outbound" ? "outbound" : "inbound";
+  const mediaType = (opts.mediaType || "").trim() || null;
+  const mediaUrl = (opts.mediaUrl || "").trim() || null;
   if (!oaId || !userId || !text) {
     throw new Error("ZALO_INGEST_INVALID");
   }
@@ -194,12 +203,14 @@ export async function ingestInboundZaloMessage(opts: {
         displayName: fallbackDisplayName(userId),
         lastMessagePreview: preview,
         lastMessageAt: sentAt,
-        unreadCount: 1,
+        unreadCount: direction === "inbound" ? 1 : 0,
       },
       update: {
         lastMessagePreview: preview,
         lastMessageAt: sentAt,
-        unreadCount: { increment: 1 },
+        ...(direction === "inbound"
+          ? { unreadCount: { increment: 1 } }
+          : { unreadCount: 0 }),
       },
       select: { id: true },
     });
@@ -208,10 +219,14 @@ export async function ingestInboundZaloMessage(opts: {
       await tx.zaloMessage.create({
         data: {
           conversationId: conversation.id,
-          direction: "inbound",
+          direction,
           text,
+          mediaType,
+          mediaUrl,
           zaloMsgId,
           sentAt,
+          agentName:
+            direction === "outbound" ? opts.agentName || "OA" : null,
         },
       });
     } catch (err) {
@@ -297,6 +312,8 @@ export async function getZaloConversationDetail(
           id: true,
           direction: true,
           text: true,
+          mediaType: true,
+          mediaUrl: true,
           sentAt: true,
           agentName: true,
         },
@@ -312,6 +329,8 @@ export async function getZaloConversationDetail(
       role: m.direction === "outbound" ? ("agent" as const) : ("customer" as const),
       text: m.text,
       at: m.sentAt.toISOString(),
+      mediaType: m.mediaType,
+      mediaUrl: m.mediaUrl,
       ...(m.agentName ? { agentName: m.agentName } : {}),
     })),
   };

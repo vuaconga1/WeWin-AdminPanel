@@ -20,6 +20,24 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 const MAX_BODY = 256_000;
 
+type Attachment = {
+  type?: string;
+  payload?: { url?: string; id?: string };
+};
+
+type ZaloWebhookPayload = {
+  app_id?: string;
+  event_name?: string;
+  timestamp?: string;
+  sender?: { id?: string };
+  recipient?: { id?: string };
+  message?: {
+    msg_id?: string;
+    text?: string;
+    attachments?: Attachment[];
+  };
+};
+
 function ipHash(ip: string): string {
   return createHash("sha256").update(ip).digest("hex").slice(0, 16);
 }
@@ -48,6 +66,105 @@ async function record(opts: {
   } catch {
     /* audit must not break webhook ack */
   }
+}
+
+function firstAttachment(
+  attachments: Attachment[] | undefined,
+  type: string,
+): Attachment | null {
+  if (!Array.isArray(attachments)) return null;
+  return attachments.find((a) => (a.type || "").toLowerCase() === type) || null;
+}
+
+function resolveIngest(payload: ZaloWebhookPayload, cfgOaId: string): {
+  oaId: string;
+  userId: string;
+  text: string;
+  direction: "inbound" | "outbound";
+  mediaType: string | null;
+  mediaUrl: string | null;
+} | null {
+  const eventName = (payload.event_name || "").trim();
+  const msg = payload.message;
+  if (!msg) return null;
+
+  const sticker = firstAttachment(msg.attachments, "sticker");
+  const image = firstAttachment(msg.attachments, "image");
+  const stickerUrl = (sticker?.payload?.url || "").trim();
+  const imageUrl = (image?.payload?.url || "").trim();
+
+  if (eventName === "user_send_text" || eventName === "oa_send_text") {
+    const text = (msg.text || "").trim();
+    if (!text) return null;
+    if (eventName === "user_send_text") {
+      const userId = (payload.sender?.id || "").trim();
+      const oaId = (payload.recipient?.id || cfgOaId || "").trim();
+      if (!userId || !oaId) return null;
+      return {
+        oaId,
+        userId,
+        text,
+        direction: "inbound",
+        mediaType: null,
+        mediaUrl: null,
+      };
+    }
+    const userId = (payload.recipient?.id || "").trim();
+    const oaId = (payload.sender?.id || cfgOaId || "").trim();
+    if (!userId || !oaId) return null;
+    return {
+      oaId,
+      userId,
+      text,
+      direction: "outbound",
+      mediaType: null,
+      mediaUrl: null,
+    };
+  }
+
+  if (eventName === "user_send_sticker" || eventName === "oa_send_sticker") {
+    const inbound = eventName === "user_send_sticker";
+    const userId = (
+      (inbound ? payload.sender?.id : payload.recipient?.id) || ""
+    ).trim();
+    const oaId = (
+      (inbound ? payload.recipient?.id : payload.sender?.id) ||
+      cfgOaId ||
+      ""
+    ).trim();
+    if (!userId || !oaId) return null;
+    return {
+      oaId,
+      userId,
+      text: "đã gửi sticker",
+      direction: inbound ? "inbound" : "outbound",
+      mediaType: "sticker",
+      mediaUrl: stickerUrl || null,
+    };
+  }
+
+  if (eventName === "user_send_image" || eventName === "oa_send_image") {
+    const inbound = eventName === "user_send_image";
+    const userId = (
+      (inbound ? payload.sender?.id : payload.recipient?.id) || ""
+    ).trim();
+    const oaId = (
+      (inbound ? payload.recipient?.id : payload.sender?.id) ||
+      cfgOaId ||
+      ""
+    ).trim();
+    if (!userId || !oaId) return null;
+    return {
+      oaId,
+      userId,
+      text: "đã gửi ảnh",
+      direction: inbound ? "inbound" : "outbound",
+      mediaType: "image",
+      mediaUrl: imageUrl || null,
+    };
+  }
+
+  return null;
 }
 
 /** Health / readiness for Zalo console URL checks. */
@@ -110,16 +227,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let payload: {
-    app_id?: string;
-    event_name?: string;
-    timestamp?: string;
-    sender?: { id?: string };
-    recipient?: { id?: string };
-    message?: { msg_id?: string; text?: string };
-  };
+  let payload: ZaloWebhookPayload;
   try {
-    payload = JSON.parse(rawBody.toString("utf8")) as typeof payload;
+    payload = JSON.parse(rawBody.toString("utf8")) as ZaloWebhookPayload;
   } catch {
     await record({
       outcome: "INVALID_JSON",
@@ -171,37 +281,33 @@ export async function POST(request: Request) {
   }
 
   const eventName = payload.event_name || null;
-  const senderId = payload.sender?.id || null;
-  const oaId = payload.recipient?.id || cfg.oaId || null;
   const msgId = payload.message?.msg_id || null;
-  const text = (payload.message?.text || "").trim();
+  const ingest = resolveIngest(payload, cfg.oaId);
 
-  if (
-    eventName === "user_send_text" &&
-    senderId &&
-    oaId &&
-    text
-  ) {
+  if (ingest) {
     try {
       await ingestInboundZaloMessage({
-        oaId,
-        userId: senderId,
-        text,
+        oaId: ingest.oaId,
+        userId: ingest.userId,
+        text: ingest.text,
         zaloMsgId: msgId,
         timestamp: String(payload.timestamp || timestamp || ""),
         eventName,
+        direction: ingest.direction,
+        mediaType: ingest.mediaType,
+        mediaUrl: ingest.mediaUrl,
+        agentName: ingest.direction === "outbound" ? "OA" : null,
       });
     } catch {
       await record({
         outcome: "INGEST_FAILED",
         eventName,
-        oaId,
-        senderId,
+        oaId: ingest.oaId,
+        senderId: ingest.userId,
         msgId,
         bodyBytes: rawBody.byteLength,
         clientIp,
       });
-      // Still ack 200 so Zalo does not retry-storm; row is in audit.
       return NextResponse.json({ ok: true }, { headers: NO_STORE });
     }
   }
@@ -209,8 +315,8 @@ export async function POST(request: Request) {
   await record({
     outcome: "ACCEPTED",
     eventName,
-    oaId,
-    senderId,
+    oaId: ingest?.oaId || payload.recipient?.id || null,
+    senderId: ingest?.userId || payload.sender?.id || null,
     msgId,
     bodyBytes: rawBody.byteLength,
     clientIp,

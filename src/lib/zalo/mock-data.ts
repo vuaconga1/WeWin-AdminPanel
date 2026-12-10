@@ -25,6 +25,8 @@ export type ZaloMessage = {
   text: string;
   at: string;
   agentName?: string;
+  mediaType?: string | null;
+  mediaUrl?: string | null;
 };
 
 export type ZaloConversation = {
