@@ -5,13 +5,14 @@
 import { createServer } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "node:url";
+import { createRequire } from "node:module";
 import { parse as parseCookie } from "cookie";
-import { loadEnvConfig } from "@next/env";
 import next from "next";
 import { Server as SocketServer } from "socket.io";
 
-// Ensure SESSION_SECRET / Zalo env are on process.env before handshake auth.
-loadEnvConfig(process.cwd());
+// @next/env is CJS — load before Next/Socket handshake auth reads SESSION_SECRET.
+const require = createRequire(import.meta.url);
+require("@next/env").loadEnvConfig(process.cwd());
 
 const ZALO_SOCKET_PATH = "/api/zalo/socket.io";
 const ZALO_ROOM_PANEL = "panel:zalo";
