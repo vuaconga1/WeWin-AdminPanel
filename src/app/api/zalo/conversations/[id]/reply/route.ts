@@ -53,14 +53,17 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 
   try {
-    const message = await sendZaloReply({
+    const result = await sendZaloReply({
       conversationId: idParsed.data,
       text: parsed.data.text,
       agentUserId: auth.user.id,
       agentName:
         auth.user.fullName || auth.user.username || auth.user.email || "Admin",
     });
-    return NextResponse.json({ ok: true, message }, { headers: NO_STORE });
+    return NextResponse.json(
+      { ok: true, message: result.message, conversation: result.conversation },
+      { headers: NO_STORE },
+    );
   } catch (err) {
     const code = err instanceof Error ? err.message : "SEND_FAILED";
     const status =

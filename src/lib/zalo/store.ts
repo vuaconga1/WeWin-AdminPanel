@@ -404,7 +404,9 @@ export async function listZaloConversations(opts: {
 export async function getZaloConversationDetail(
   id: string,
 ): Promise<ZaloConversationDetail | null> {
-  await enrichConversationProfile(id);
+  // Do not await OA user/detail here — it added 1–4s to every thread open.
+  // Soft backfill pushes profile:updated over Socket.IO when ready.
+  void enrichConversationProfile(id);
 
   const row = await prisma.zaloConversation.findUnique({
     where: { id },
@@ -465,20 +467,28 @@ export async function sendZaloReply(opts: {
   text: string;
   agentUserId: string;
   agentName: string;
-}): Promise<ZaloThreadMessage> {
+}): Promise<{ message: ZaloThreadMessage; conversation: ZaloConversationListItem }> {
   const text = opts.text.trim();
   if (!text) throw new Error("EMPTY_TEXT");
   if (text.length > 2000) throw new Error("TEXT_TOO_LONG");
 
-  const conversation = await prisma.zaloConversation.findUnique({
-    where: { id: opts.conversationId },
-    select: { id: true, oaId: true, userId: true },
-  });
-  if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
-
   void getZaloServerConfig();
 
-  const accessToken = await getValidAccessToken();
+  // Parallel Neon lookups — sequential round-trips were a major reply delay.
+  const [conversation, accessToken] = await Promise.all([
+    prisma.zaloConversation.findUnique({
+      where: { id: opts.conversationId },
+      select: {
+        id: true,
+        oaId: true,
+        userId: true,
+        displayName: true,
+        avatarUrl: true,
+      },
+    }),
+    getValidAccessToken(),
+  ]);
+  if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
   if (!accessToken) throw new Error("ZALO_NOT_AUTHORIZED");
 
   const res = await fetch(SEND_URL, {
@@ -547,15 +557,23 @@ export async function sendZaloReply(opts: {
     agentName: created.agentName || opts.agentName,
   };
 
-  const listItem = await loadConversationListItem(conversation.id);
-  if (listItem) {
-    publishMessageNew({
-      conversationId: conversation.id,
-      message,
-      conversation: listItem,
-    });
-    publishConversationUpsert(listItem);
-  }
+  const listItem: ZaloConversationListItem = {
+    id: conversation.id,
+    oaId: conversation.oaId,
+    userId: conversation.userId,
+    customerName: conversation.displayName,
+    avatarUrl: conversation.avatarUrl,
+    preview,
+    updatedAt: sentAt.toISOString(),
+    unread: 0,
+  };
 
-  return message;
+  publishMessageNew({
+    conversationId: conversation.id,
+    message,
+    conversation: listItem,
+  });
+  publishConversationUpsert(listItem);
+
+  return { message, conversation: listItem };
 }

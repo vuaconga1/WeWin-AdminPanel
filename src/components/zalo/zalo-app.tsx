@@ -448,11 +448,36 @@ export function ZaloApp({ zalo }: Props) {
     if (!selectedId || !canReply || sending) return;
     const text = draft.trim();
     if (!text) return;
-    setSending(true);
+
+    const conversationId = selectedId;
+    const optimisticId = `local_${Date.now()}`;
+    const optimisticAt = new Date().toISOString();
+    const optimisticMsg: ZaloMessage = {
+      id: optimisticId,
+      role: "agent",
+      text,
+      at: optimisticAt,
+    };
+
+    // Optimistic: show bubble immediately; Zalo openapi + Neon still run in background.
+    setDraft("");
     setSendError(null);
+    setSending(true);
+    setThreadMessages((prev) => [...prev, optimisticMsg]);
+    setList((prev) => {
+      const current = prev.find((r) => r.id === conversationId);
+      if (!current) return prev;
+      return upsertListRow(prev, {
+        ...current,
+        preview: text.slice(0, 500),
+        updatedAt: optimisticAt,
+        unread: 0,
+      });
+    });
+
     try {
       const res = await fetch(
-        `/api/zalo/conversations/${encodeURIComponent(selectedId)}/reply`,
+        `/api/zalo/conversations/${encodeURIComponent(conversationId)}/reply`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -462,19 +487,28 @@ export function ZaloApp({ zalo }: Props) {
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         message?: ZaloMessage;
+        conversation?: ListRow;
         code?: string;
       } | null;
       if (!res.ok || !json?.ok || !json.message) {
+        setThreadMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        setDraft(text);
         setSendError(json?.code || "SEND_FAILED");
         return;
       }
-      setDraft("");
       setThreadMessages((prev) => {
-        if (prev.some((m) => m.id === json.message!.id)) return prev;
-        return [...prev, json.message!];
+        const withoutOptimistic = prev.filter((m) => m.id !== optimisticId);
+        if (withoutOptimistic.some((m) => m.id === json.message!.id)) {
+          return withoutOptimistic;
+        }
+        return [...withoutOptimistic, json.message!];
       });
-      void loadList({ silent: true });
+      if (json.conversation) {
+        setList((prev) => upsertListRow(prev, json.conversation!));
+      }
     } catch {
+      setThreadMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      setDraft(text);
       setSendError("NETWORK_ERROR");
     } finally {
       setSending(false);

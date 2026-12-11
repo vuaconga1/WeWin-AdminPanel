@@ -11,6 +11,5 @@ export const prisma =
       process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+// Always reuse across Next route chunks (prod custom server + Neon pool).
+globalForPrisma.prisma = prisma;
