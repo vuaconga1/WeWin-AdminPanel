@@ -4,7 +4,7 @@ Production host: `admin.wewin.edu.vn`
 VPS: `27.0.15.229` (Ubuntu 24.04, Nginx + PM2 + Node 22)  
 App path: `/var/www/wewin-admin`  
 Process: `pm2` app `wewin-admin` on port **3002**  
-Database: Neon (unchanged)
+Database: **PostgreSQL 18 on the same VPS** (`127.0.0.1:5432`, DB/role `wewin_admin`). Neon dump kept as temporary backup only (`/root/wewin-admin-neon.dump`, `/root/wewin-admin-neon.env.bak`) — do not delete until cutover is confirmed.
 
 ## First-time / cutover checklist
 
@@ -36,6 +36,19 @@ pm2 restart wewin-admin
 ```
 
 Or: `bash /var/www/wewin-admin/scripts/vps-deploy.sh` (if present on server).
+
+## Database (VPS Postgres)
+
+- Cluster: PostgreSQL **18**, listen `127.0.0.1:5432` only (sibling DBs: `wewin_ielts`, `wewin_cambridge`, `wewin_dailytalk`).
+- AdminPanel: database + role **`wewin_admin`**.
+- App `.env` on VPS:
+
+```text
+DATABASE_URL=postgresql://wewin_admin:***@127.0.0.1:5432/wewin_admin?schema=public
+DIRECT_URL=postgresql://wewin_admin:***@127.0.0.1:5432/wewin_admin?schema=public
+```
+
+- Rollback to Neon (temporary): restore URLs from `/root/wewin-admin-neon.env.bak` into `/var/www/wewin-admin/.env`, then `pm2 restart wewin-admin`.
 
 ## Cron
 
