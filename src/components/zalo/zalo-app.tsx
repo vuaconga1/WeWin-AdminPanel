@@ -47,11 +47,10 @@ type ListRow = ZaloConversationListItemDto;
 
 /**
  * Backup poll (EPES ≥10s).
- * Still runs while socket is live: Zalo webhooks hit ADMIN_ORIGIN (often
- * production), so localhost / another PM2 process would otherwise miss pushes
- * until a full page reload.
+ * Still runs while socket is live so a missed Socket.IO push (WS upgrade
+ * failure, tab slept through reconnect) cannot leave the inbox stale.
  */
-const BACKUP_POLL_MS = 30_000;
+const BACKUP_POLL_MS = 10_000;
 
 const branchBadgeClass: Record<ZaloOaAccount["branch"], string> = {
   NTL: "bg-sky-50 text-sky-800",

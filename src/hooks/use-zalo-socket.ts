@@ -31,13 +31,16 @@ export function useZaloSocket(
   const joinedRef = useRef<string | null>(null);
 
   useEffect(() => {
+    // Prefer polling first: nginx/WS upgrade has been flaky on admin.wewin.edu.vn
+    // (console: "WebSocket connection failed"). Polling still delivers message:new.
     const socket = io({
       path: ZALO_SOCKET_PATH,
       withCredentials: true,
-      transports: ["websocket", "polling"],
+      transports: ["polling", "websocket"],
+      upgrade: true,
       reconnection: true,
-      reconnectionDelay: 2_000,
-      reconnectionDelayMax: 15_000,
+      reconnectionDelay: 1_000,
+      reconnectionDelayMax: 10_000,
     });
     socketRef.current = socket;
     setStatus("connecting");
@@ -51,7 +54,10 @@ export function useZaloSocket(
       }
     });
     socket.on("disconnect", () => setStatus("offline"));
-    socket.on("connect_error", () => setStatus("offline"));
+    // Do not flip to offline on transient upgrade errors — reconnect handles it.
+    socket.on("connect_error", () => {
+      if (!socket.connected) setStatus("offline");
+    });
 
     socket.on(
       ZALO_SOCKET_EVENTS.conversationUpsert,
