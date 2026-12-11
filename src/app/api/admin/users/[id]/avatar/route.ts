@@ -45,7 +45,7 @@ export async function HEAD(_request: Request, ctx: RouteCtx) {
 
   const meta = await getUserAvatarMeta(idParsed.data);
   if (!meta) {
-    return new NextResponse(null, { status: 404, headers: NO_STORE });
+    return new NextResponse(null, { status: 204, headers: NO_STORE });
   }
   return new NextResponse(null, {
     status: 200,
@@ -72,10 +72,7 @@ export async function GET(_request: Request, ctx: RouteCtx) {
 
   const avatar = await getUserAvatar(idParsed.data);
   if (!avatar) {
-    return NextResponse.json(
-      { code: "NOT_FOUND", message: "Chưa có ảnh đại diện." },
-      { status: 404, headers: NO_STORE },
-    );
+    return new NextResponse(null, { status: 204, headers: NO_STORE });
   }
 
   return new NextResponse(new Uint8Array(avatar.data), {

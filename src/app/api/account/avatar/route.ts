@@ -21,7 +21,10 @@ function avatarHeaders(meta: { mimeType: string; updatedAt: string }) {
   };
 }
 
-/** Existence check without loading image bytes. */
+/**
+ * Existence check without loading image bytes.
+ * Missing avatar → 204 (not 404) so DevTools does not spam "Failed to load resource".
+ */
 export async function HEAD() {
   const auth = await requirePanelApi();
   if (!auth.ok) {
@@ -33,7 +36,7 @@ export async function HEAD() {
 
   const meta = await getOwnAvatarMeta(auth.user);
   if (!meta) {
-    return new NextResponse(null, { status: 404, headers: NO_STORE });
+    return new NextResponse(null, { status: 204, headers: NO_STORE });
   }
   return new NextResponse(null, {
     status: 200,
@@ -41,7 +44,7 @@ export async function HEAD() {
   });
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
@@ -50,12 +53,19 @@ export async function GET() {
     );
   }
 
+  const url = new URL(request.url);
+  // Quiet probe for the sidebar — always 200 JSON, never 404 when unset.
+  if (url.searchParams.get("meta") === "1") {
+    const meta = await getOwnAvatarMeta(auth.user);
+    return NextResponse.json(
+      { avatarUpdatedAt: meta?.updatedAt ?? null },
+      { headers: NO_STORE },
+    );
+  }
+
   const avatar = await getOwnAvatar(auth.user);
   if (!avatar) {
-    return NextResponse.json(
-      { code: "NOT_FOUND", message: "Chưa có ảnh đại diện." },
-      { status: 404, headers: NO_STORE },
-    );
+    return new NextResponse(null, { status: 204, headers: NO_STORE });
   }
 
   return new NextResponse(new Uint8Array(avatar.data), {

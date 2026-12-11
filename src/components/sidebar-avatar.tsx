@@ -35,12 +35,18 @@ export function SidebarAvatar({ initials, changeLabel, compact }: Props) {
 
     async function loadExisting() {
       try {
-        const res = await fetch("/api/account/avatar", {
-          method: "HEAD",
+        const res = await fetch("/api/account/avatar?meta=1", {
           cache: "no-store",
         });
         if (cancelled || !res.ok) return;
-        const v = res.headers.get("x-avatar-updated") || String(Date.now());
+        const body = (await res.json().catch(() => null)) as {
+          avatarUpdatedAt?: string | null;
+        } | null;
+        const v = body?.avatarUpdatedAt;
+        if (!v) {
+          setSrc(null);
+          return;
+        }
         setSrc(`/api/account/avatar?v=${encodeURIComponent(v)}`);
       } catch {
         /* keep initials */
