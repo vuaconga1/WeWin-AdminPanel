@@ -77,19 +77,22 @@ After changing the process entry: `pm2 delete wewin-admin && pm2 start /var/www/
 **Nginx** — upgrade WebSocket for Socket.IO path (inside the `admin.wewin.edu.vn` server block):
 
 ```nginx
-location /api/zalo/socket.io/ {
+location ^~ /api/zalo/realtime {
   proxy_pass http://127.0.0.1:3002;
   proxy_http_version 1.1;
   proxy_set_header Upgrade $http_upgrade;
-  proxy_set_header Connection "upgrade";
+  proxy_set_header Connection $connection_upgrade;
   proxy_set_header Host $host;
   proxy_set_header X-Real-IP $remote_addr;
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto $scheme;
   proxy_read_timeout 86400;
+  proxy_buffering off;
 }
 ```
 
-Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound on **this** host should update list instantly. UI also keeps a 30s backup poll (pause when tab hidden) so localhost / missed emits still catch up without a full reload.
+Use `map $http_upgrade $connection_upgrade` (default `upgrade`, empty → `close`). Path is `/api/zalo/realtime` (not `socket.io`) so browser ad blockers do not fake-404 the stream.
+
+Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound on **this** host should update list instantly. UI also keeps a ≥10s backup poll (pause when tab hidden).
 
 **Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached` + `panelRoomClients`.

@@ -1,6 +1,7 @@
 /** Shared Socket.IO event names + lean DTOs (safe for client). */
 
-export const ZALO_SOCKET_PATH = "/api/zalo/socket.io";
+/** Avoid path segment `socket.io` — many ad blockers 404 it in the browser. */
+export const ZALO_SOCKET_PATH = "/api/zalo/realtime";
 
 export const ZALO_ROOM_PANEL = "panel:zalo";
 

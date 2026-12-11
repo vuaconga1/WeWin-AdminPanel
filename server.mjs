@@ -14,7 +14,7 @@ import { Server as SocketServer } from "socket.io";
 const require = createRequire(import.meta.url);
 require("@next/env").loadEnvConfig(process.cwd());
 
-const ZALO_SOCKET_PATH = "/api/zalo/socket.io";
+const ZALO_SOCKET_PATH = "/api/zalo/realtime";
 const ZALO_ROOM_PANEL = "panel:zalo";
 const COOKIE_NAME = "wewin_session";
 
@@ -116,11 +116,27 @@ const handle = app.getRequestHandler();
 app
   .prepare()
   .then(() => {
-    const server = createServer((req, res) => {
+    // Bare server first so Socket.IO can register its request listener before Next.
+    const server = createServer();
+
+    const io = new SocketServer(server, {
+      path: ZALO_SOCKET_PATH,
+      addTrailingSlash: false,
+      cors: { origin: false },
+      transports: ["polling", "websocket"],
+    });
+
+    attachZaloRealtime(io);
+
+    server.on("request", (req, res) => {
       try {
-        // Let Engine.IO own its path; do not let Next answer polling with 404.
         const url = req.url || "/";
-        if (url === ZALO_SOCKET_PATH || url.startsWith(`${ZALO_SOCKET_PATH}?`) || url.startsWith(`${ZALO_SOCKET_PATH}/`)) {
+        // Engine.IO already claimed this path — do not let Next 404 it.
+        if (
+          url === ZALO_SOCKET_PATH ||
+          url.startsWith(`${ZALO_SOCKET_PATH}?`) ||
+          url.startsWith(`${ZALO_SOCKET_PATH}/`)
+        ) {
           return;
         }
         const parsedUrl = parse(url, true);
@@ -131,15 +147,6 @@ app
         res.end("internal server error");
       }
     });
-
-    const io = new SocketServer(server, {
-      path: ZALO_SOCKET_PATH,
-      addTrailingSlash: false,
-      cors: { origin: false },
-      transports: ["websocket", "polling"],
-    });
-
-    attachZaloRealtime(io);
 
     server.listen(port, hostname, () => {
       console.log(

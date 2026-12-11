@@ -129,7 +129,7 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trên V
 ## 8. Zalo OA inbox + Socket.IO
 
 - REST: `GET/POST /api/zalo/conversations*`, webhook `POST /api/webhooks/zalo` — lean DTO (`customerName`, `avatarUrl`, preview, unread); không trả token OA.
-- Realtime: Socket.IO path `/api/zalo/socket.io` (custom `server.ts`). Auth = cookie `wewin_session` + `isPanelRole` on handshake (không tin role từ client).
+- Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + panel role on handshake (không tin role từ client).
 - Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
 - UI: Socket.IO push khi live; luôn có backup poll ≥30s (pause khi tab ẩn) vì webhook có thể land process/host khác (vd. local vs `admin.wewin.edu.vn`). List GET soft-backfill tối đa 5 profile thiếu tên/avatar (fire-and-forget). `GET /api/zalo/realtime-health` kiểm tra `ioAttached`.
 

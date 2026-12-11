@@ -240,20 +240,25 @@ export function ZaloApp({ zalo }: Props) {
     try {
       const res = await fetch("/api/zalo/conversations?take=50", {
         cache: "no-store",
+        credentials: "same-origin",
       });
+      if (res.status === 401) {
+        window.location.href = "/login?reason=session";
+        return;
+      }
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         conversations?: ListRow[];
         code?: string;
       } | null;
       if (!res.ok || !json?.ok || !Array.isArray(json.conversations)) {
-        setListError(json?.code || "LOAD_FAILED");
+        if (!opts?.silent) setListError(json?.code || "LOAD_FAILED");
         return;
       }
       setListError(null);
       setList(json.conversations);
     } catch {
-      setListError("NETWORK_ERROR");
+      if (!opts?.silent) setListError("NETWORK_ERROR");
     } finally {
       if (!opts?.silent) setListLoading(false);
     }
@@ -265,8 +270,12 @@ export function ZaloApp({ zalo }: Props) {
       try {
         const res = await fetch(
           `/api/zalo/conversations/${encodeURIComponent(id)}`,
-          { cache: "no-store" },
+          { cache: "no-store", credentials: "same-origin" },
         );
+        if (res.status === 401) {
+          window.location.href = "/login?reason=session";
+          return;
+        }
         const json = (await res.json().catch(() => null)) as {
           ok?: boolean;
           conversation?: ListRow & {
@@ -548,6 +557,21 @@ export function ZaloApp({ zalo }: Props) {
                 </p>
                 <ConnectionChip oa={{ ...activeOa, connected: zalo.authorized }} />
                 <RealtimeChip status={socketStatus} />
+                <button
+                  type="button"
+                  className="inline-flex items-center rounded-full border border-wewin-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-wewin-navy hover:bg-wewin-bg"
+                  onClick={() => {
+                    void loadList({ silent: true });
+                    if (selectedId) {
+                      void loadThread(selectedId, {
+                        silent: true,
+                        markRead: false,
+                      });
+                    }
+                  }}
+                >
+                  Làm mới
+                </button>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${branchBadgeClass[activeOa.branch]}`}
                 >
