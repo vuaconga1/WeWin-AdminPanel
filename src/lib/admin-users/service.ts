@@ -1,12 +1,15 @@
 import { compare, hashSync } from "bcryptjs";
 import { Prisma, type AdminRole } from "@prisma/client";
-import { isHrDirectoryRole, type SessionUser } from "@/lib/session";
-import { prisma } from "@/lib/db";
-import type {
-  CreateAdminUserInput,
-  ListAdminUsersQuery,
-  UpdateAdminUserInput,
+import {
+  AVATAR_MIME_TYPES,
+  MAX_AVATAR_BYTES,
+  type CreateAdminUserInput,
+  type ListAdminUsersQuery,
+  type UpdateAdminUserInput,
 } from "@/lib/admin-users/schemas";
+import { prisma } from "@/lib/db";
+import { sniffImageMime } from "@/lib/image-mime";
+import { isHrDirectoryRole, type SessionUser } from "@/lib/session";
 import {
   deactivateHrStaffByEmail,
   ensureActiveHrStaff,
@@ -19,6 +22,7 @@ const leanUserSelect = {
   username: true,
   fullName: true,
   role: true,
+  avatarUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -29,6 +33,8 @@ export type LeanAdminUser = {
   username: string;
   fullName: string | null;
   role: AdminRole;
+  /** ISO timestamp when an avatar exists; null = initials fallback. */
+  avatarUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -49,6 +55,7 @@ function toLean(row: {
   username: string;
   fullName: string | null;
   role: AdminRole;
+  avatarUpdatedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): LeanAdminUser {
@@ -58,6 +65,9 @@ function toLean(row: {
     username: row.username,
     fullName: row.fullName,
     role: row.role,
+    avatarUpdatedAt: row.avatarUpdatedAt
+      ? row.avatarUpdatedAt.toISOString()
+      : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -227,6 +237,181 @@ export async function updateAdminUser(
     }
     mapUniqueConflict(err);
   }
+}
+
+export type OwnAvatarMeta = {
+  mimeType: string;
+  updatedAt: string;
+};
+
+export type OwnAvatarPayload = OwnAvatarMeta & {
+  data: Buffer;
+};
+
+async function readValidatedAvatarFile(file: File): Promise<{
+  data: Buffer;
+  mimeType: string;
+}> {
+  if (!(file instanceof File) || file.size <= 0) {
+    throw new AdminUsersError("AVATAR_REQUIRED", "Vui lòng chọn ảnh đại diện.");
+  }
+  if (file.size > MAX_AVATAR_BYTES) {
+    throw new AdminUsersError(
+      "AVATAR_TOO_LARGE",
+      "Ảnh đại diện tối đa 1MB.",
+    );
+  }
+
+  const data = Buffer.from(await file.arrayBuffer());
+  if (data.length <= 0) {
+    throw new AdminUsersError("AVATAR_REQUIRED", "Vui lòng chọn ảnh đại diện.");
+  }
+  if (data.length > MAX_AVATAR_BYTES) {
+    throw new AdminUsersError(
+      "AVATAR_TOO_LARGE",
+      "Ảnh đại diện tối đa 1MB.",
+    );
+  }
+
+  const mimeType = sniffImageMime(data);
+  if (
+    !mimeType ||
+    !(AVATAR_MIME_TYPES as readonly string[]).includes(mimeType)
+  ) {
+    throw new AdminUsersError(
+      "AVATAR_TYPE_INVALID",
+      "Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.",
+    );
+  }
+  return { data, mimeType };
+}
+
+async function persistAvatarByUserId(
+  userId: string,
+  file: File,
+): Promise<OwnAvatarMeta> {
+  const { data, mimeType } = await readValidatedAvatarFile(file);
+  const updatedAt = new Date();
+  try {
+    await prisma.adminUser.update({
+      where: { id: userId },
+      data: {
+        avatarData: new Uint8Array(data),
+        avatarMimeType: mimeType,
+        avatarUpdatedAt: updatedAt,
+      },
+      select: { id: true },
+    });
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      throw new AdminUsersError("NOT_FOUND", "Không tìm thấy tài khoản.");
+    }
+    throw err;
+  }
+  return { mimeType, updatedAt: updatedAt.toISOString() };
+}
+
+async function clearAvatarByUserId(userId: string): Promise<void> {
+  try {
+    await prisma.adminUser.update({
+      where: { id: userId },
+      data: {
+        avatarData: null,
+        avatarMimeType: null,
+        avatarUpdatedAt: null,
+      },
+      select: { id: true },
+    });
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      throw new AdminUsersError("NOT_FOUND", "Không tìm thấy tài khoản.");
+    }
+    throw err;
+  }
+}
+
+/** Lean meta only — never select avatarData on list/auth paths. */
+export async function getUserAvatarMeta(
+  userId: string,
+): Promise<OwnAvatarMeta | null> {
+  const row = await prisma.adminUser.findUnique({
+    where: { id: userId },
+    select: { avatarMimeType: true, avatarUpdatedAt: true },
+  });
+  if (!row?.avatarMimeType || !row.avatarUpdatedAt) {
+    return null;
+  }
+  return {
+    mimeType: row.avatarMimeType,
+    updatedAt: row.avatarUpdatedAt.toISOString(),
+  };
+}
+
+export async function getUserAvatar(
+  userId: string,
+): Promise<OwnAvatarPayload | null> {
+  const row = await prisma.adminUser.findUnique({
+    where: { id: userId },
+    select: {
+      avatarData: true,
+      avatarMimeType: true,
+      avatarUpdatedAt: true,
+    },
+  });
+  if (!row?.avatarData || !row.avatarMimeType || !row.avatarUpdatedAt) {
+    return null;
+  }
+  return {
+    data: Buffer.from(row.avatarData),
+    mimeType: row.avatarMimeType,
+    updatedAt: row.avatarUpdatedAt.toISOString(),
+  };
+}
+
+export async function getOwnAvatarMeta(
+  actor: SessionUser,
+): Promise<OwnAvatarMeta | null> {
+  return getUserAvatarMeta(actor.id);
+}
+
+export async function getOwnAvatar(
+  actor: SessionUser,
+): Promise<OwnAvatarPayload | null> {
+  return getUserAvatar(actor.id);
+}
+
+/** Validate + persist own profile avatar (magic-byte sniff, bounded size). */
+export async function setOwnAvatar(
+  actor: SessionUser,
+  file: File,
+): Promise<OwnAvatarMeta> {
+  return persistAvatarByUserId(actor.id, file);
+}
+
+export async function clearOwnAvatar(actor: SessionUser): Promise<void> {
+  return clearAvatarByUserId(actor.id);
+}
+
+/** Admin: set another panel user's avatar. */
+export async function setUserAvatar(
+  _actor: SessionUser,
+  userId: string,
+  file: File,
+): Promise<OwnAvatarMeta> {
+  return persistAvatarByUserId(userId, file);
+}
+
+export async function clearUserAvatar(
+  _actor: SessionUser,
+  userId: string,
+): Promise<void> {
+  return clearAvatarByUserId(userId);
 }
 
 /** Self-service password change for the signed-in panel user. */

@@ -11,6 +11,9 @@ import type {
   DailyTalkSection,
   DailyTalkStaff,
 } from "@/lib/dailytalk-admin";
+import { cachedFetch, peekCache } from "@/lib/client-cache";
+
+const PANEL_TTL_MS = 30_000;
 
 type Props = {
   title?: string;
@@ -79,34 +82,50 @@ export function DailyTalkPanel({
   const [openActivity, setOpenActivity] = useState<Set<string>>(() => new Set());
 
   const load = useCallback(async (force = false) => {
+    const params = new URLSearchParams({ section: tab });
+    if (tab === "learners") {
+      if (q.trim()) params.set("q", q.trim());
+      if (filter !== "all") params.set("filter", filter);
+    }
+    if (tab === "activity") {
+      if (q.trim()) params.set("q", q.trim());
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+    }
+    const cacheKey = `/api/dailytalk-admin?${params.toString()}`;
+
+    if (!force) {
+      const cached = peekCache<DailyTalkAdminResult>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ section: tab });
-      if (tab === "learners") {
-        if (q.trim()) params.set("q", q.trim());
-        if (filter !== "all") params.set("filter", filter);
-      }
-      if (tab === "activity") {
-        if (q.trim()) params.set("q", q.trim());
-        if (from) params.set("from", from);
-        if (to) params.set("to", to);
-      }
-      const res = await fetch(`/api/dailytalk-admin?${params.toString()}`, {
-        cache: force ? "no-store" : "default",
-      });
-      const body = (await res.json()) as DailyTalkAdminResult & {
-        code?: string;
-      };
-      if (!res.ok) {
-        setError(body.code || "SERVER_ERROR");
-        setData(null);
-        return;
-      }
+      const body = await cachedFetch<DailyTalkAdminResult>(
+        cacheKey,
+        async () => {
+          const res = await fetch(cacheKey, { cache: "no-store" });
+          const json = (await res.json()) as DailyTalkAdminResult & {
+            code?: string;
+          };
+          if (!res.ok) {
+            throw new Error(json.code || "SERVER_ERROR");
+          }
+          return json;
+        },
+        PANEL_TTL_MS,
+        { force },
+      );
       setData(body);
       if (!body.source?.ok) setError(body.source?.error || "DAILYTALK_HUB_FAILED");
-    } catch {
-      setError("FETCH_FAILED");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "FETCH_FAILED");
       setData(null);
     } finally {
       setLoading(false);

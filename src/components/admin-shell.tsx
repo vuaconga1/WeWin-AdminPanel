@@ -32,6 +32,7 @@ import {
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
 import { ChangePasswordDialog } from "@/components/change-password-dialog";
+import { SidebarAvatar } from "@/components/sidebar-avatar";
 import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
@@ -82,10 +83,22 @@ function noticeTotal(slice?: NoticeSlice) {
   return (slice?.work ?? 0) + (slice?.news ?? 0);
 }
 
-function noticeHint(slice?: NoticeSlice) {
+function noticeHint(
+  slice?: NoticeSlice,
+  kind?: "workspace" | "tickets" | "zalo" | "product",
+) {
   if (!slice) return "";
+  if (kind === "zalo" && slice.news > 0) {
+    return `${slice.news} tin nhắn chưa đọc`;
+  }
   const parts: string[] = [];
-  if (slice.work > 0) parts.push(`${slice.work} việc chưa xong`);
+  if (slice.work > 0) {
+    parts.push(
+      kind === "tickets"
+        ? `${slice.work} ticket mới`
+        : `${slice.work} việc chưa xong`,
+    );
+  }
   if (slice.news > 0) parts.push(`${slice.news} thông báo mới`);
   return parts.join(" · ");
 }
@@ -94,21 +107,37 @@ function NoticeBadge({
   count,
   active,
   compact,
+  /** Messaging-style: red count only (Zalo). Default keeps bell + pill. */
+  variant = "bell",
 }: {
   count: number;
   active: boolean;
   compact: boolean;
+  variant?: "bell" | "count";
 }) {
   if (count <= 0) return null;
   const label = count > 99 ? "99+" : String(count);
   const pill = (
-    <span className="grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">
+    <span
+      className={`grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 font-bold text-white ${
+        variant === "count"
+          ? "px-1.5 text-[10px] leading-5"
+          : "px-1 text-[10px] leading-4"
+      }`}
+    >
       {label}
     </span>
   );
   if (compact) {
     return (
       <span className="absolute -right-1 -top-1" aria-hidden>
+        {pill}
+      </span>
+    );
+  }
+  if (variant === "count") {
+    return (
+      <span className="ml-auto inline-flex shrink-0" aria-hidden>
         {pill}
       </span>
     );
@@ -248,11 +277,16 @@ export function AdminShell({
       title: string;
       icon: ReactNode;
       notice?: NoticeSlice;
+      noticeKind?: "workspace" | "tickets" | "zalo" | "product";
       key?: string;
     }) {
-      const hint = noticeHint(opts.notice);
+      const hint = noticeHint(opts.notice, opts.noticeKind);
       const count = noticeTotal(opts.notice);
       const title = hint ? `${opts.title} · ${hint}` : opts.title;
+      const badgeVariant =
+        opts.noticeKind === "zalo" || opts.noticeKind === "tickets"
+          ? "count"
+          : "bell";
       return (
         <Link
           key={opts.key}
@@ -266,14 +300,24 @@ export function AdminShell({
           <span className="relative shrink-0">
             {opts.icon}
             {compact ? (
-              <NoticeBadge count={count} active={opts.itemActive} compact />
+              <NoticeBadge
+                count={count}
+                active={opts.itemActive}
+                compact
+                variant={badgeVariant}
+              />
             ) : null}
           </span>
           {!compact ? (
             <span className="min-w-0 flex-1 truncate">{opts.title}</span>
           ) : null}
           {!compact ? (
-            <NoticeBadge count={count} active={opts.itemActive} compact={false} />
+            <NoticeBadge
+              count={count}
+              active={opts.itemActive}
+              compact={false}
+              variant={badgeVariant}
+            />
           ) : null}
         </Link>
       );
@@ -285,9 +329,11 @@ export function AdminShell({
           <div
             className={`flex items-center gap-3 ${compact ? "justify-center" : ""}`}
           >
-            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-wewin-navy text-sm font-bold text-white">
-              {initials}
-            </div>
+            <SidebarAvatar
+              initials={initials}
+              changeLabel={t(m, "changeAvatar")}
+              compact={compact}
+            />
             {!compact ? (
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-wewin-navy">
@@ -346,6 +392,7 @@ export function AdminShell({
                 title: t(m, "navWorkspace"),
                 icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
                 notice: notices?.workspace,
+                noticeKind: "workspace",
               })
             : null}
           {!isAccountant && (isAdmin || isAca || isLeader)
@@ -371,6 +418,7 @@ export function AdminShell({
                 title: t(m, "navTickets"),
                 icon: <Ticket className="h-4 w-4 shrink-0" aria-hidden />,
                 notice: notices?.tickets,
+                noticeKind: "tickets",
               })
             : null}
           {!isAccountant
@@ -381,6 +429,8 @@ export function AdminShell({
                 icon: (
                   <MessageCircle className="h-4 w-4 shrink-0" aria-hidden />
                 ),
+                notice: notices?.zalo,
+                noticeKind: "zalo",
               })
             : null}
 
@@ -420,6 +470,7 @@ export function AdminShell({
               title: label,
               icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
               notice: notices?.products[p.id],
+              noticeKind: "product",
             });
           })}
         </nav>

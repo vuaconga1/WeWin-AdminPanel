@@ -1,0 +1,28 @@
+---
+description: EPES WeWIN Core — Priority order, version discipline, soft-nav & review checklist
+alwaysApply: true
+---
+
+# EPES WeWIN Core (WeWin-AdminPanel)
+
+Tham chiếu đầy đủ: `docs/EPES-WeWIN-Standard.md` và `AGENTS.md`.
+
+## 1. Thứ tự ưu tiên bắt buộc
+1. **Correctness & Data Integrity**
+2. **Security & Role/Tenant Isolation**
+3. **Reliability & Recoverability**
+4. **User-Perceived Performance**
+5. **Scalability & Cost Efficiency (CPU / DB I/O / connection pool)**
+6. **Maintainability**
+
+Không đánh đổi mức ưu tiên cao hơn để lấy tối ưu nhỏ ở mức thấp hơn.
+
+## 2. Kỷ luật trước & trong khi code
+- **Version discipline:** Luôn bám đúng version trong `package.json` (`next 15.5.24`, `react 19.1.0`, `tailwindcss v4`, `prisma 6.19.0`, `zod 4`). Không áp dụng API của Next.js/Prisma phiên bản khác khi chưa kiểm chứng.
+- **Thin Root Layout:** Không thêm DB query, `cookies()`/`auth` nặng vào `src/app/layout.tsx` làm chậm mọi lần chuyển trang.
+- **Đo trước khi tối ưu:** Không rải `React.memo`, `useMemo`, `useCallback` máy móc; không thêm Redis/queue/abstraction thừa khi chưa có nút thắt thực tế.
+- **Cấm bịa kết quả:** Chỉ báo cáo lệnh kiểm tra, số đo, hoặc cải thiện hiệu năng đã thực sự chạy và quan sát được.
+
+## 3. Checklist trước khi hoàn tất
+- Chạy `npm run typecheck` và `npm run lint` (và `npm run test:session` / `npm run build` nếu sửa auth, Prisma schema, hoặc build config).
+- Tự rà nhanh: Có thêm client JS không cần thiết? Có N+1 hoặc query thiếu `@@index`? Có thiếu auth guard / Zod / `NO_STORE`? Có call mạng bên ngoài thiếu timeout?

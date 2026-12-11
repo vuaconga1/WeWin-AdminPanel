@@ -12,6 +12,8 @@ import { isPanelRole } from "@/lib/session";
 
 export const runtime = "nodejs";
 
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
 /**
  * Panel login against AdminPanel PostgreSQL (ADMIN / OFFICE / ACA / ACCOUNTANT / LEADER).
  * Issues wewin_session (same secret/Domain as sibling WeWIN apps).
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return NextResponse.json(
       { code: firstZodCode(parsed.error) },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
 
@@ -63,7 +65,10 @@ export async function POST(request: Request) {
       userAgent,
       detail: "USER_NOT_FOUND",
     });
-    return NextResponse.json({ code: "INVALID_CREDENTIALS" }, { status: 401 });
+    return NextResponse.json(
+      { code: "INVALID_CREDENTIALS" },
+      { status: 401, headers: NO_STORE },
+    );
   }
 
   const ok = await compare(parsed.data.password, user.passwordHash);
@@ -77,7 +82,10 @@ export async function POST(request: Request) {
       userAgent,
       detail: "BAD_PASSWORD",
     });
-    return NextResponse.json({ code: "INVALID_CREDENTIALS" }, { status: 401 });
+    return NextResponse.json(
+      { code: "INVALID_CREDENTIALS" },
+      { status: 401, headers: NO_STORE },
+    );
   }
 
   if (!isPanelRole(user.role)) {
@@ -90,7 +98,10 @@ export async function POST(request: Request) {
       userAgent,
       detail: "FORBIDDEN_ROLE",
     });
-    return NextResponse.json({ code: "FORBIDDEN_ROLE" }, { status: 403 });
+    return NextResponse.json(
+      { code: "FORBIDDEN_ROLE" },
+      { status: 403, headers: NO_STORE },
+    );
   }
 
   await issueLocalSession({
@@ -110,13 +121,16 @@ export async function POST(request: Request) {
     userAgent,
   });
 
-  return NextResponse.json({
-    ok: true,
-    user: {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      role: user.role,
+  return NextResponse.json(
+    {
+      ok: true,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+      },
     },
-  });
+    { headers: NO_STORE },
+  );
 }

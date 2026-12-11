@@ -6,6 +6,11 @@ const FOLDER_ID =
   process.env.TICKET_DRIVE_FOLDER_ID?.trim() ||
   "1Ddb3I0U2Lqmiyq-q5JaGypSkxdmtzXXB";
 
+/** Per-request gaxios timeout — do not let a hung Drive call hold the function. */
+const DRIVE_TIMEOUT_MS = 8_000;
+const CRON_DELETE_CONCURRENCY = 5;
+const CRON_DEADLINE_MS = 50_000;
+
 type ServiceAccountJson = {
   client_email: string;
   private_key: string;
@@ -93,22 +98,25 @@ export async function uploadTicketPhoto(opts: {
 }): Promise<{ fileId: string }> {
   const drive = driveClient();
   const name = `${opts.ticketCode}-${String(opts.position + 1).padStart(2, "0")}.${extForMime(opts.mimeType)}`;
-  const res = await drive.files.create({
-    requestBody: {
-      name,
-      parents: [FOLDER_ID],
-      appProperties: {
-        wewinTicketCode: opts.ticketCode,
-        wewinPosition: String(opts.position),
+  const res = await drive.files.create(
+    {
+      requestBody: {
+        name,
+        parents: [FOLDER_ID],
+        appProperties: {
+          wewinTicketCode: opts.ticketCode,
+          wewinPosition: String(opts.position),
+        },
       },
+      media: {
+        mimeType: opts.mimeType,
+        body: Readable.from(opts.data),
+      },
+      fields: "id",
+      supportsAllDrives: true,
     },
-    media: {
-      mimeType: opts.mimeType,
-      body: Readable.from(opts.data),
-    },
-    fields: "id",
-    supportsAllDrives: true,
-  });
+    { timeout: DRIVE_TIMEOUT_MS },
+  );
   const fileId = res.data.id;
   if (!fileId) throw new Error("Drive upload returned no file id");
   return { fileId };
@@ -119,18 +127,21 @@ export async function downloadTicketPhoto(
   fileId: string,
 ): Promise<{ data: Buffer; mimeType: string }> {
   const drive = driveClient();
-  const meta = await drive.files.get({
-    fileId,
-    fields: "mimeType",
-    supportsAllDrives: true,
-  });
+  const meta = await drive.files.get(
+    {
+      fileId,
+      fields: "mimeType",
+      supportsAllDrives: true,
+    },
+    { timeout: DRIVE_TIMEOUT_MS },
+  );
   const res = await drive.files.get(
     {
       fileId,
       alt: "media",
       supportsAllDrives: true,
     },
-    { responseType: "arraybuffer" },
+    { responseType: "arraybuffer", timeout: DRIVE_TIMEOUT_MS },
   );
   const data = Buffer.from(res.data as ArrayBuffer);
   return {
@@ -143,10 +154,13 @@ export async function downloadTicketPhoto(
 export async function deleteTicketPhoto(fileId: string): Promise<void> {
   if (!fileId || !isTicketDriveConfigured()) return;
   const drive = driveClient();
-  await drive.files.delete({
-    fileId,
-    supportsAllDrives: true,
-  });
+  await drive.files.delete(
+    {
+      fileId,
+      supportsAllDrives: true,
+    },
+    { timeout: DRIVE_TIMEOUT_MS },
+  );
 }
 
 /**
@@ -164,33 +178,49 @@ export async function deleteTicketPhotosCreatedBefore(
   const deletedIds: string[] = [];
   let pageToken: string | undefined;
   let scanned = 0;
+  const startedAt = Date.now();
 
   do {
-    const list = await drive.files.list({
-      q: `'${FOLDER_ID}' in parents and trashed = false and createdTime < '${cutoff}'`,
-      fields: "nextPageToken, files(id, name, createdTime)",
-      pageSize: 100,
-      pageToken,
-      supportsAllDrives: true,
-      includeItemsFromAllDrives: true,
-      spaces: "drive",
-    });
+    if (Date.now() - startedAt > CRON_DEADLINE_MS) break;
+
+    const list = await drive.files.list(
+      {
+        q: `'${FOLDER_ID}' in parents and trashed = false and createdTime < '${cutoff}'`,
+        fields: "nextPageToken, files(id, name, createdTime)",
+        pageSize: 100,
+        pageToken,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+        spaces: "drive",
+      },
+      { timeout: DRIVE_TIMEOUT_MS },
+    );
     const files = list.data.files ?? [];
     scanned += files.length;
-    for (const file of files) {
-      if (!file.id) continue;
-      try {
-        await drive.files.delete({
-          fileId: file.id,
-          supportsAllDrives: true,
-        });
-        deletedIds.push(file.id);
-      } catch (err) {
-        console.error("[ticket-drive] delete failed", file.id, err);
+
+    for (let i = 0; i < files.length; i += CRON_DELETE_CONCURRENCY) {
+      if (Date.now() - startedAt > CRON_DEADLINE_MS) break;
+      const batch = files.slice(i, i + CRON_DELETE_CONCURRENCY);
+      const results = await Promise.allSettled(
+        batch.map(async (file) => {
+          if (!file.id) return null;
+          await drive.files.delete(
+            { fileId: file.id, supportsAllDrives: true },
+            { timeout: DRIVE_TIMEOUT_MS },
+          );
+          return file.id;
+        }),
+      );
+      for (const result of results) {
+        if (result.status === "fulfilled" && result.value) {
+          deletedIds.push(result.value);
+        } else if (result.status === "rejected") {
+          console.error("[ticket-drive] delete failed", result.reason);
+        }
       }
     }
     pageToken = list.data.nextPageToken ?? undefined;
-  } while (pageToken);
+  } while (pageToken && Date.now() - startedAt <= CRON_DEADLINE_MS);
 
   return { deletedIds, scanned };
 }

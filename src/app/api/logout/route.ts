@@ -25,5 +25,7 @@ export async function POST(request: Request) {
   const origin =
     process.env.NEXT_PUBLIC_ADMIN_ORIGIN?.trim() ||
     new URL(request.url).origin;
-  return NextResponse.redirect(new URL("/login", origin), 303);
+  const res = NextResponse.redirect(new URL("/login", origin), 303);
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }

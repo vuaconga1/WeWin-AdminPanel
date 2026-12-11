@@ -1,0 +1,28 @@
+---
+description: API Route Handlers, Auth guards, Zod validation, Timeouts & Resilience
+globs: src/app/api/**/*.ts,src/lib/**/*.ts,src/server/**/*.ts
+alwaysApply: false
+---
+
+# API, Security & Resilience (WeWin-AdminPanel)
+
+## Phân lớp & Auth Guards
+- Route Handler (`src/app/api/**/route.ts`) phải **mỏng**: auth guard → Zod parse → gọi service (`src/lib/` hoặc `src/server/`) → JSON response.
+- Module server chạm DB/secret phải có `import "server-only";` (như `src/lib/tickets/http.ts`).
+- Luôn dùng guard chuẩn từ `src/lib/api-auth.ts`:
+  - `requirePanelApi()` cho operator panel chung.
+  - `requireAdminApi()` cho tài khoản / audit logs (`ADMIN`).
+  - `requireSalePipelineApi()` cho Sale Pipeline (chặn `ACA`).
+- Không bao giờ tin `userId`, `role`, hay `actor` do client gửi.
+- Khai báo `export const runtime = "nodejs";` cho các route dùng Prisma, `node:crypto`, `bcryptjs`, hoặc `googleapis`.
+
+## Validation, DTO & Headers
+- Validate toàn bộ body và searchParams ở server bằng **Zod**; trả lỗi chuẩn `{ code, message?, fields? }` kèm status đúng (`400/401/403/404/409/429/500`). Không leak stack trace hay lỗi SQL ra client.
+- Luôn gắn `Cache-Control: private, no-store` (`NO_STORE`) cho endpoint ghi dữ liệu, auth, admin, tickets, SSO. Read aggregate như `src/app/api/dashboard/route.ts` có thể dùng `private, max-age=...` khi đã kiểm tra auth đầy đủ.
+- Cron (`/api/cron/**`), webhook (`/api/webhooks/**`), và internal sync (`/api/internal/**`) phải xác thực secret bằng `timingSafeEqual` (tham chiếu `src/app/api/cron/cleanup-ticket-photos/route.ts`).
+
+## Timeouts, Retries & Idempotency
+- Mọi outbound call (BFF sang IELTS/Cambridge/TOEIC/VSTEP/DailyTalk/Chinese, Google Drive, FastBots, mail) phải có **timeout tường minh** (`AbortSignal.timeout(...)` hoặc request timeout) và xử lý fallback mềm (`Promise.allSettled`) để một product hub chậm không làm sập cả dashboard.
+- Chỉ retry lỗi tạm thời (`5xx`/timeout) trên thao tác **idempotent** với backoff + jitter và số lần giới hạn; không retry `400/401/403/404`.
+- Webhook, sync jobs và cron cleanup phải thiết kế **idempotent** để chạy lại không nhân đôi bản ghi hoặc mất trạng thái.
+- Không log password, `SESSION_SECRET`, `WEWIN_HUB_API_KEY`, cookie `wewin_session`, hoặc OAuth/Drive token.

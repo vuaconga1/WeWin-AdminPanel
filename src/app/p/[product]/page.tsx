@@ -1,16 +1,8 @@
+import nextDynamic from "next/dynamic";
 import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
-import { DailyTalkPanel } from "@/components/dailytalk-panel";
-import { ExamPanel } from "@/components/exam-panel";
-import {
-  IeltsPlacementTabs,
-  parseIeltsPlacementTab,
-  type IeltsPlacementTab,
-} from "@/components/ielts-placement-tabs";
-import { PlacementPanel } from "@/components/placement-panel";
+import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { ProductWorkspace } from "@/components/product-workspace";
-import { ToeicPanel } from "@/components/toeic-panel";
-import { VstepPanel } from "@/components/vstep-panel";
 import {
   CAMBRIDGE_PLACEMENT_ADMIN_HREF,
   getProduct,
@@ -20,6 +12,52 @@ import {
 import { requirePanelPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
+
+type IeltsPlacementTab = "ielts" | "cambridge";
+
+function parseIeltsPlacementTab(
+  value: string | string[] | undefined,
+): IeltsPlacementTab {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw === "cambridge" ? "cambridge" : "ielts";
+}
+
+const DailyTalkPanel = nextDynamic(
+  () =>
+    import("@/components/dailytalk-panel").then((m) => ({
+      default: m.DailyTalkPanel,
+    })),
+  { loading: () => <PanelLoadingFallback /> },
+);
+const ExamPanel = nextDynamic(
+  () =>
+    import("@/components/exam-panel").then((m) => ({ default: m.ExamPanel })),
+  { loading: () => <PanelLoadingFallback /> },
+);
+const ToeicPanel = nextDynamic(
+  () =>
+    import("@/components/toeic-panel").then((m) => ({ default: m.ToeicPanel })),
+  { loading: () => <PanelLoadingFallback /> },
+);
+const VstepPanel = nextDynamic(
+  () =>
+    import("@/components/vstep-panel").then((m) => ({ default: m.VstepPanel })),
+  { loading: () => <PanelLoadingFallback /> },
+);
+const PlacementPanel = nextDynamic(
+  () =>
+    import("@/components/placement-panel").then((m) => ({
+      default: m.PlacementPanel,
+    })),
+  { loading: () => <PanelLoadingFallback /> },
+);
+const IeltsPlacementTabs = nextDynamic(
+  () =>
+    import("@/components/ielts-placement-tabs").then((m) => ({
+      default: m.IeltsPlacementTabs,
+    })),
+  { loading: () => <PanelLoadingFallback /> },
+);
 
 type Props = {
   params: Promise<{ product: string }>;

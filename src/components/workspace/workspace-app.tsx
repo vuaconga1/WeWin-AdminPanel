@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
+import { cachedFetch, peekCache, setCache } from "@/lib/client-cache";
 import {
   HR_POSITION_OPTIONS,
   HR_TEAM_OPTIONS,
@@ -12,6 +13,9 @@ import {
   type HrTeamOption,
 } from "@/lib/workspace/constants";
 import "./workspace.css";
+
+const BOARD_CACHE_KEY = "/api/workspace/board";
+const BOARD_TTL_MS = 30_000;
 
 type Status = "todo" | "doing" | "blocked" | "done";
 type Priority = "normal" | "high" | "urgent";
@@ -221,13 +225,76 @@ export function WorkspaceApp() {
     });
   }, []);
 
-  const load = useCallback(async () => {
+  /** Board omits Text descriptions; hydrate before editor/detail so save cannot wipe them. */
+  const hydrateDescription = useCallback(
+    async <T extends { id?: string; description?: string }>(
+      kind: "tasks" | "projects",
+      item: T,
+    ): Promise<T> => {
+      if (!item.id) return item;
+      try {
+        const res = await fetch(
+          `/api/workspace/descriptions?kind=${kind}&id=${encodeURIComponent(item.id)}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok) return item;
+        const body = (await res.json()) as { description?: string };
+        return { ...item, description: body.description ?? "" };
+      } catch {
+        return item;
+      }
+    },
+    [],
+  );
+
+  const openEditor = useCallback(
+    async (
+      kind: Kind,
+      item: Partial<Team & Project & Task>,
+      presets?: { projectId?: string; teamId?: string },
+    ) => {
+      if (kind === "tasks" || kind === "projects") {
+        const hydrated = await hydrateDescription(kind, item);
+        setEditor({ kind, item: hydrated, presets });
+        return;
+      }
+      setEditor({ kind, item, presets });
+    },
+    [hydrateDescription],
+  );
+
+  const openDetail = useCallback(
+    async (task: Task) => {
+      const hydrated = await hydrateDescription("tasks", task);
+      setDetailTask(hydrated);
+    },
+    [hydrateDescription],
+  );
+
+  const load = useCallback(async (force = false) => {
+    if (!force) {
+      const cached = peekCache<Board>(BOARD_CACHE_KEY);
+      if (cached) {
+        setBoard(cached);
+        syncProfileForm(cached);
+        setLoadError(null);
+        setBusy(false);
+        return;
+      }
+    }
     setBusy(true);
     setLoadError(null);
     try {
-      const res = await fetch("/api/workspace/board", { cache: "no-store" });
-      if (!res.ok) throw new Error(await readError(res));
-      const next = (await res.json()) as Board;
+      const next = await cachedFetch<Board>(
+        BOARD_CACHE_KEY,
+        async () => {
+          const res = await fetch(BOARD_CACHE_KEY, { cache: "no-store" });
+          if (!res.ok) throw new Error(await readError(res));
+          return (await res.json()) as Board;
+        },
+        BOARD_TTL_MS,
+        { force },
+      );
       setBoard(next);
       syncProfileForm(next);
     } catch (err) {
@@ -343,8 +410,38 @@ export function WorkspaceApp() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const next = (await res.json()) as Board;
-      setBoard(next);
-      syncProfileForm(next);
+      // Board API omits Text descriptions; keep the value just saved so cards/detail stay correct.
+      const description =
+        typeof record.description === "string" ? record.description : "";
+      const recordId =
+        typeof record.id === "string" && record.id ? record.id : "";
+      let patched = next;
+      if (kind === "projects" && description) {
+        const name = String(record.name || "");
+        const teamId = String(record.teamId || "");
+        patched = {
+          ...next,
+          projects: next.projects.map((p) =>
+            (recordId && p.id === recordId) ||
+            (!recordId && p.name === name && p.teamId === teamId)
+              ? { ...p, description }
+              : p,
+          ),
+        };
+      } else if (kind === "tasks" && description) {
+        const name = String(record.name || "");
+        patched = {
+          ...next,
+          tasks: next.tasks.map((t) =>
+            (recordId && t.id === recordId) || (!recordId && t.name === name)
+              ? { ...t, description }
+              : t,
+          ),
+        };
+      }
+      setCache(BOARD_CACHE_KEY, patched, BOARD_TTL_MS);
+      setBoard(patched);
+      syncProfileForm(patched);
       setEditor(null);
       if (kind === "tasks") refreshSidebarNotices();
       showToast(`Đã lưu ${kind === "teams" ? "team" : kind === "projects" ? "dự án" : "công việc"}.`);
@@ -365,6 +462,7 @@ export function WorkspaceApp() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const next = (await res.json()) as Board;
+      setCache(BOARD_CACHE_KEY, next, BOARD_TTL_MS);
       setBoard(next);
       syncProfileForm(next);
       refreshSidebarNotices();
@@ -397,6 +495,7 @@ export function WorkspaceApp() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const next = (await res.json()) as Board;
+      setCache(BOARD_CACHE_KEY, next, BOARD_TTL_MS);
       setBoard(next);
       syncProfileForm(next);
       setStaffForm(EMPTY_STAFF_FORM);
@@ -456,6 +555,7 @@ export function WorkspaceApp() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const next = (await res.json()) as Board;
+      setCache(BOARD_CACHE_KEY, next, BOARD_TTL_MS);
       setBoard(next);
       syncProfileForm(next);
       if (staffForm.id === person.id) setStaffForm(EMPTY_STAFF_FORM);
@@ -479,6 +579,7 @@ export function WorkspaceApp() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const next = (await res.json()) as Board;
+      setCache(BOARD_CACHE_KEY, next, BOARD_TTL_MS);
       setBoard(next);
       syncProfileForm(next);
       showToast("Đã cập nhật thông tin cá nhân.");
@@ -493,7 +594,7 @@ export function WorkspaceApp() {
     return (
       <div className="workspace-root p-6">
         <p className="alert">{loadError}</p>
-        <button type="button" className="secondary mt-3" onClick={() => void load()}>
+        <button type="button" className="secondary mt-3" onClick={() => void load(true)}>
           Tải lại
         </button>
       </div>
@@ -538,7 +639,7 @@ export function WorkspaceApp() {
               className="icon-button"
               title="Tải lại"
               disabled={busy}
-              onClick={() => void load()}
+              onClick={() => void load(true)}
             >
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -554,9 +655,9 @@ export function WorkspaceApp() {
                 canViewAllTasks={isAdmin}
                 overdue={overdue}
                 peopleNames={peopleNames}
-                onNewTask={() => setEditor({ kind: "tasks", item: {} })}
-                onNewProject={() => setEditor({ kind: "projects", item: {} })}
-                onOpenTask={(task) => setEditor({ kind: "tasks", item: task })}
+                onNewTask={() => void openEditor("tasks", {})}
+                onNewProject={() => void openEditor("projects", {})}
+                onOpenTask={(task) => void openEditor("tasks", task)}
                 onGo={(p) => goToPage(p)}
                 onStatus={updateStatus}
               />
@@ -568,18 +669,18 @@ export function WorkspaceApp() {
                 canViewAllTasks={isAdmin}
                 teamName={teamName}
                 peopleNames={peopleNames}
-                onNew={() => setEditor({ kind: "projects", item: {} })}
-                onEdit={(p) => setEditor({ kind: "projects", item: p })}
+                onNew={() => void openEditor("projects", {})}
+                onEdit={(p) => void openEditor("projects", p)}
                 onViewTasks={(projectId) => {
                   setFilters({ query: "", status: "", team: "", project: projectId });
                   if (isAdmin) goToPage("tasks");
                 }}
                 onAssign={(project) =>
-                  setEditor({
-                    kind: "tasks",
-                    item: {},
-                    presets: { projectId: project.id, teamId: project.teamId },
-                  })
+                  void openEditor(
+                    "tasks",
+                    {},
+                    { projectId: project.id, teamId: project.teamId },
+                  )
                 }
               />
             ) : null}
@@ -595,9 +696,9 @@ export function WorkspaceApp() {
                 peopleNames={peopleNames}
                 overdue={overdue}
                 busy={busy}
-                onNew={() => setEditor({ kind: "tasks", item: {} })}
-                onEdit={(t) => setEditor({ kind: "tasks", item: t })}
-                onDetail={setDetailTask}
+                onNew={() => void openEditor("tasks", {})}
+                onEdit={(t) => void openEditor("tasks", t)}
+                onDetail={(t) => void openDetail(t)}
                 onStatus={updateStatus}
               />
             ) : null}
@@ -610,7 +711,7 @@ export function WorkspaceApp() {
                 projectName={projectName}
                 overdue={overdue}
                 busy={busy}
-                onDetail={setDetailTask}
+                onDetail={(t) => void openDetail(t)}
                 onStatus={updateStatus}
                 onGoAll={() => goToPage("tasks")}
               />
@@ -626,8 +727,8 @@ export function WorkspaceApp() {
               <TeamsPage
                 board={board}
                 peopleNames={peopleNames}
-                onNewTeam={() => setEditor({ kind: "teams", item: {} })}
-                onEditTeam={(t) => setEditor({ kind: "teams", item: t })}
+                onNewTeam={() => void openEditor("teams", {})}
+                onEditTeam={(t) => void openEditor("teams", t)}
                 staffForm={staffForm}
                 setStaffForm={setStaffForm}
                 staffFormRef={staffFormRef}
@@ -667,6 +768,7 @@ export function WorkspaceApp() {
         ) : null}
         {editor ? (
           <RecordEditor
+            key={`${editor.kind}-${editor.item.id || "new"}`}
             board={board}
             kind={editor.kind}
             item={editor.item}

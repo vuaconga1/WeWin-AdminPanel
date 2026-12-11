@@ -2,7 +2,8 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
-const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
+// Cap pool: this module shares DATABASE_URL with Prisma + working-schedule on Vercel.
+const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:1});
 const branches=['NTL','XVNT'];
 const metrics=['revenue','registered','renewed','totalLead','current','mkt','missingDate','dated'];
 const summaryKeys=['branch',...metrics,'readAt','today','weeks'];

@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { after } from "next/server";
 import type { z } from "zod";
 import { prisma } from "@/lib/db";
+import { sniffImageMime } from "@/lib/image-mime";
 import type { SessionUser } from "@/lib/session";
 import {
   BUG_PAGE_SIZE,
@@ -14,6 +15,7 @@ import {
   type TicketStatusValue,
 } from "@/lib/tickets/constants";
 import {
+  notifyNewTicket,
   notifyTicketReview,
   notifyUrgentTicket,
 } from "@/lib/tickets/notify";
@@ -281,27 +283,6 @@ export async function getBugDetail(id: string) {
   };
 }
 
-function sniffImageMime(buf: Buffer): string | null {
-  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return "image/png";
-  }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return "image/jpeg";
-  }
-  if (buf.length >= 6) {
-    const head = buf.subarray(0, 6).toString("ascii");
-    if (head === "GIF87a" || head === "GIF89a") return "image/gif";
-  }
-  if (
-    buf.length >= 12 &&
-    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-    buf.subarray(8, 12).toString("ascii") === "WEBP"
-  ) {
-    return "image/webp";
-  }
-  return null;
-}
-
 /** Validate an uploaded screenshot by size and magic bytes (never trust file.type). */
 export async function readPhoto(
   file: File,
@@ -452,9 +433,20 @@ export async function createBug(
         select: bugListSelect,
       });
 
-      if (input.priority === "urgent") {
-        after(() =>
-          notifyUrgentTicket({
+      // Every new ticket → Ops Gmail; urgent also alerts admin@.
+      after(() => {
+        void notifyNewTicket({
+          code: row.code,
+          title: row.title,
+          system: row.system,
+          team: row.team,
+          branch: row.branch,
+          reporterName: row.reporterName,
+          priority: row.priority,
+          description: input.description,
+        });
+        if (input.priority === "urgent") {
+          void notifyUrgentTicket({
             code: row.code,
             title: row.title,
             system: row.system,
@@ -462,9 +454,9 @@ export async function createBug(
             branch: row.branch,
             reporterName: row.reporterName,
             description: input.description,
-          }),
-        );
-      }
+          });
+        }
+      });
 
       return serializeBugRow(row);
     } catch (err) {
@@ -530,7 +522,7 @@ export async function updateBug(
   }
   const detail = await getBugDetail(id);
 
-  // Moving a ticket into "review" emails admin@wewin.edu.vn (once per transition).
+  // Moving a ticket into "review" emails Ops (once per transition).
   if (input.status === "review" && previous.status !== "review") {
     after(() =>
       notifyTicketReview({

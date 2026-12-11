@@ -3,6 +3,7 @@ import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
+import { isAdminRole } from "@/lib/session";
 import { getZaloEnvConfig } from "@/lib/zalo/config";
 import {
   hasStoredOAuthTokens,
@@ -36,7 +37,7 @@ export default async function ZaloPage() {
 
   return (
     <AdminShell user={user} products={products} active="zalo">
-      <ZaloApp zalo={zalo} />
+      <ZaloApp zalo={zalo} isAdmin={isAdminRole(user.role)} />
     </AdminShell>
   );
 }

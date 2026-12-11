@@ -1,0 +1,29 @@
+---
+description: Next.js 15, React 19 & Tailwind CSS v4 performance and UI rules
+globs: src/app/**/*.ts,src/app/**/*.tsx,src/components/**/*.ts,src/components/**/*.tsx,src/hooks/**/*.ts
+alwaysApply: false
+---
+
+# Next.js 15, React 19 & Tailwind CSS v4 (WeWin-AdminPanel)
+
+Đọc kèm `docs/FRONTEND_DESIGN.md` khi làm UI.
+
+## Server vs Client Components
+- Mặc định dùng **Server Component** cho pages/layouts. Chỉ đặt `"use client"` ở component lá thực sự cần state/events/browser API.
+- **Không** tự `fetch()` vòng qua API nội bộ từ Server Component nếu có thể gọi trực tiếp service trong `src/lib/`.
+- Không import `@/lib/db`, secret env, hay module `import "server-only"` vào file `"use client"`.
+- Fetch nhiều nguồn độc lập bằng `Promise.all` (hoặc `Promise.allSettled` khi một nhánh phụ được phép fail mềm); dùng `<Suspense>` cho phần tải chậm độc lập.
+
+## Soft Navigation, Cache & Lists
+- Tận dụng `cachedFetch` / `invalidateCache` trong `src/lib/client-cache.ts` cho các màn hình điều hướng SPA giữa các tab để chống lặp request và in-flight duplicate.
+- Không poll API ở chu kỳ dày (`<= 2s`). Giữ khoảng cách `>= 10s–30s` và tạm dừng khi tab ẩn.
+- Dùng `key` ổn định theo ID nghiệp vụ (không dùng array `index` cho list thay đổi thứ tự/thêm xóa).
+- Bảng dữ liệu lớn dùng server-side pagination; không tải hàng nghìn row về lọc/sort bằng JS trên browser.
+- Dùng `next/dynamic` để lazy-load component nặng (editor, biểu đồ, panel ít mở ở màn hình đầu).
+
+## Tailwind v4 & WeWIN Design Tokens
+- Dùng token trong `src/app/globals.css` (`wewin-navy`, `wewin-navy-hover`, `wewin-gold`, `wewin-gold-soft`, `wewin-bg`, `wewin-white`, `wewin-border`, `wewin-accent-blue`, `wewin-accent-blue-bg`).
+- **Light-only:** Cấm dùng prefix `dark:`.
+- **Static class detection:** Cấm ghép chuỗi class động (vd `` `bg-${color}-500` ``); luôn map sang chuỗi class hoàn chỉnh trong object lookup.
+- Ảnh dùng `next/image` có `width`/`height` hoặc `aspect-ratio` rõ ràng (không lazy-load ảnh LCP đầu trang); font dùng `next/font` như `Be_Vietnam_Pro` trong `src/app/layout.tsx`.
+- Animation ưu tiên `transform`/`opacity` và tôn trọng `prefers-reduced-motion`.

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  Camera,
   KeyRound,
   Pencil,
   Plus,
@@ -11,6 +12,15 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
+import { AvatarCropDialog } from "@/components/avatar-crop-dialog";
+import {
+  cachedFetch,
+  invalidateCachePrefix,
+  peekCache,
+} from "@/lib/client-cache";
+
+const USERS_CACHE_PREFIX = "/api/admin/users";
+const USERS_TTL_MS = 30_000;
 
 type AdminRole = "ADMIN" | "OFFICE" | "ACA" | "ACCOUNTANT" | "LEADER";
 
@@ -20,6 +30,7 @@ type AccountRow = {
   username: string;
   fullName: string | null;
   role: AdminRole;
+  avatarUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -76,7 +87,26 @@ const FIELD_ERROR: Record<string, string> = {
   LAST_ADMIN: "Không thể hạ/xoá admin cuối cùng.",
   CANNOT_DELETE_SELF: "Không thể xoá tài khoản đang đăng nhập.",
   EMPTY_UPDATE: "Không có thay đổi để lưu.",
+  AVATAR_REQUIRED: "Vui lòng chọn ảnh đại diện.",
+  AVATAR_TOO_LARGE: "Ảnh đại diện tối đa 1MB.",
+  AVATAR_TYPE_INVALID: "Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.",
 };
+
+function rowInitials(row: AccountRow) {
+  const name = row.fullName || row.username;
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(-2)
+      .map((p) => p[0]?.toUpperCase() || "")
+      .join("") || "?"
+  );
+}
+
+function avatarSrc(userId: string, updatedAt: string) {
+  return `/api/admin/users/${userId}/avatar?v=${encodeURIComponent(updatedAt)}`;
+}
 
 function formatWhen(iso: string) {
   return new Date(iso).toLocaleString("vi-VN", {
@@ -111,7 +141,12 @@ export function AdminAccounts({ currentUserId }: Props) {
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [avatarTarget, setAvatarTarget] = useState<AccountRow | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [cropUrl, setCropUrl] = useState<string | null>(null);
+  const [cropError, setCropError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function showToast(text: string, isError = false) {
@@ -120,28 +155,48 @@ export function AdminAccounts({ currentUserId }: Props) {
     toastTimer.current = setTimeout(() => setToast(null), 4200);
   }
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: "30",
+      role,
+    });
+    if (q.trim()) params.set("q", q.trim());
+    const cacheKey = `${USERS_CACHE_PREFIX}?${params}`;
+
+    if (!force) {
+      const cached = peekCache<ListResponse>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: "30",
-        role,
-      });
-      if (q.trim()) params.set("q", q.trim());
-      const res = await fetch(`/api/admin/users?${params}`, {
-        cache: "no-store",
-      });
-      const body = (await res.json().catch(() => null)) as ListResponse | null;
-      if (!res.ok) {
-        setError(messageFromBody(body));
-        setData(null);
-        return;
-      }
+      const body = await cachedFetch<ListResponse>(
+        cacheKey,
+        async () => {
+          const res = await fetch(cacheKey, { cache: "no-store" });
+          const json = (await res.json().catch(() => null)) as ListResponse | null;
+          if (!res.ok) {
+            throw new Error(messageFromBody(json));
+          }
+          return json as ListResponse;
+        },
+        USERS_TTL_MS,
+        { force },
+      );
       setData(body);
-    } catch {
-      setError("Không tải được danh sách tài khoản.");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Không tải được danh sách tài khoản.",
+      );
       setData(null);
     } finally {
       setLoading(false);
@@ -152,11 +207,22 @@ export function AdminAccounts({ currentUserId }: Props) {
     void load();
   }, [load]);
 
+  function bustUsersCacheAndReload() {
+    invalidateCachePrefix(USERS_CACHE_PREFIX);
+    void load(true);
+  }
+
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (cropUrl) URL.revokeObjectURL(cropUrl);
+    };
+  }, [cropUrl]);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -208,6 +274,93 @@ export function AdminAccounts({ currentUserId }: Props) {
     setFieldError(null);
   }
 
+  function openAvatarPicker(row: AccountRow) {
+    if (busy) return;
+    setAvatarTarget(row);
+    setCropError(null);
+    avatarInputRef.current?.click();
+  }
+
+  function onAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !avatarTarget) return;
+    if (cropUrl) URL.revokeObjectURL(cropUrl);
+    setCropUrl(URL.createObjectURL(file));
+    setCropError(null);
+    setCropOpen(true);
+  }
+
+  function closeCrop() {
+    if (busy) return;
+    setCropOpen(false);
+    setCropError(null);
+    setAvatarTarget(null);
+    if (cropUrl) {
+      URL.revokeObjectURL(cropUrl);
+      setCropUrl(null);
+    }
+  }
+
+  async function saveCroppedAvatar(file: File) {
+    if (!avatarTarget) return;
+    setBusy(true);
+    setCropError(null);
+    try {
+      const body = new FormData();
+      body.append("avatar", file);
+      const res = await fetch(`/api/admin/users/${avatarTarget.id}/avatar`, {
+        method: "POST",
+        body,
+      });
+      const json = (await res.json().catch(() => null)) as {
+        code?: string;
+        message?: string;
+        avatarUpdatedAt?: string;
+      } | null;
+      if (!res.ok) {
+        setCropError(messageFromBody(json));
+        return;
+      }
+      const updatedAt = json?.avatarUpdatedAt || new Date().toISOString();
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((row) =>
+                row.id === avatarTarget.id
+                  ? { ...row, avatarUpdatedAt: updatedAt }
+                  : row,
+              ),
+            }
+          : prev,
+      );
+      invalidateCachePrefix(USERS_CACHE_PREFIX);
+      if (avatarTarget.id === currentUserId) {
+        window.dispatchEvent(
+          new CustomEvent("wewin-avatar-updated", {
+            detail: { avatarUpdatedAt: updatedAt },
+          }),
+        );
+      }
+      showToast(
+        avatarTarget.id === currentUserId
+          ? "Đã cập nhật ảnh đại diện."
+          : `Đã cập nhật ảnh đại diện cho ${avatarTarget.username}.`,
+      );
+      setCropOpen(false);
+      setAvatarTarget(null);
+      if (cropUrl) {
+        URL.revokeObjectURL(cropUrl);
+        setCropUrl(null);
+      }
+    } catch {
+      setCropError("Không kết nối được máy chủ.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitForm(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !mode) return;
@@ -237,8 +390,9 @@ export function AdminAccounts({ currentUserId }: Props) {
         }
         showToast("Đã tạo tài khoản.");
         setMode(null);
+        invalidateCachePrefix(USERS_CACHE_PREFIX);
         if (page !== 1) setPage(1);
-        else await load();
+        else void load(true);
         return;
       }
 
@@ -283,7 +437,7 @@ export function AdminAccounts({ currentUserId }: Props) {
       }
       showToast("Đã cập nhật tài khoản.");
       setMode(null);
-      await load();
+      bustUsersCacheAndReload();
     } catch {
       setFieldError("Không kết nối được máy chủ.");
     } finally {
@@ -316,7 +470,7 @@ export function AdminAccounts({ currentUserId }: Props) {
         return;
       }
       showToast("Đã xoá tài khoản.");
-      await load();
+      bustUsersCacheAndReload();
     } catch {
       showToast("Không kết nối được máy chủ.", true);
     } finally {
@@ -411,7 +565,7 @@ export function AdminAccounts({ currentUserId }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => void load()}
+              onClick={() => void load(true)}
               className="inline-flex items-center gap-2 rounded-lg border border-wewin-border bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
             >
               <RefreshCw className="h-4 w-4" aria-hidden />
@@ -446,6 +600,7 @@ export function AdminAccounts({ currentUserId }: Props) {
             <table className="min-w-full text-left text-sm">
               <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
                 <tr>
+                  <th className="px-4 py-3 font-semibold">Avatar</th>
                   <th className="px-4 py-3 font-semibold">Tài khoản</th>
                   <th className="px-4 py-3 font-semibold">Role</th>
                   <th className="px-4 py-3 font-semibold">Tạo lúc</th>
@@ -455,11 +610,43 @@ export function AdminAccounts({ currentUserId }: Props) {
               <tbody>
                 {data.items.map((row) => {
                   const isSelf = row.id === currentUserId;
+                  const initials = rowInitials(row);
                   return (
                     <tr
                       key={row.id}
-                      className="border-t border-wewin-border/80 align-top"
+                      className="border-t border-wewin-border/80 align-middle"
                     >
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openAvatarPicker(row)}
+                          className="group relative grid h-11 w-11 place-items-center overflow-hidden rounded-full bg-wewin-navy text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wewin-gold disabled:opacity-40"
+                          title="Đổi ảnh đại diện"
+                          aria-label={`Đổi ảnh đại diện ${row.username}`}
+                        >
+                          {row.avatarUpdatedAt ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- authenticated admin avatar API
+                            <img
+                              src={avatarSrc(row.id, row.avatarUpdatedAt)}
+                              alt=""
+                              className="h-full w-full object-cover"
+                              draggable={false}
+                            />
+                          ) : (
+                            <span aria-hidden>{initials}</span>
+                          )}
+                          <span className="absolute inset-0 grid place-items-center bg-black/0 transition group-hover:bg-black/40">
+                            <Camera
+                              className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100"
+                              aria-hidden
+                            />
+                          </span>
+                          <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full border-2 border-white bg-wewin-navy text-white shadow-sm">
+                            <Camera className="h-2.5 w-2.5" aria-hidden />
+                          </span>
+                        </button>
+                      </td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-zinc-900">
                           {row.fullName || row.username}
@@ -677,6 +864,30 @@ export function AdminAccounts({ currentUserId }: Props) {
           </div>
         </form>
       </dialog>
+
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        className="sr-only"
+        tabIndex={-1}
+        onChange={onAvatarFileChange}
+      />
+
+      <AvatarCropDialog
+        open={cropOpen}
+        imageUrl={cropUrl}
+        busy={busy}
+        error={cropError}
+        title="Chọn ảnh đại diện"
+        hint={
+          avatarTarget
+            ? `Ảnh đại diện của ${avatarTarget.fullName || avatarTarget.username} hiển thị trong panel WeWIN.`
+            : "Ảnh đại diện hiển thị trong panel WeWIN."
+        }
+        onClose={closeCrop}
+        onSave={saveCroppedAvatar}
+      />
 
       {toast ? (
         <div

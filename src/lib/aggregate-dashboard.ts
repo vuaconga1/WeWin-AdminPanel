@@ -178,7 +178,8 @@ async function listLocalChineseAttempts(): Promise<{
 }> {
   try {
     const where = { source: "chinese" } as const;
-    const [count, rows, nameGroups] = await Promise.all([
+    // DISTINCT in SQL — avoid unbounded groupBy pulling every name into Node.
+    const [count, rows, uniqueRows] = await Promise.all([
       prisma.placementAttempt.count({ where }),
       prisma.placementAttempt.findMany({
         where,
@@ -186,12 +187,13 @@ async function listLocalChineseAttempts(): Promise<{
         orderBy: { finishedAt: "desc" },
         take: TAKE,
       }),
-      prisma.placementAttempt.groupBy({
-        by: ["studentName"],
-        where,
-        _count: true,
-      }),
+      prisma.$queryRaw<Array<{ count: bigint }>>`
+        SELECT COUNT(DISTINCT "studentName")::bigint AS count
+        FROM "PlacementAttempt"
+        WHERE source = ${"chinese"}
+      `,
     ]);
+    const uniqueUsers = Number(uniqueRows[0]?.count ?? 0);
     const items = rows.map((row) => {
       const scorePercent =
         row.scorePercent ??
@@ -219,7 +221,7 @@ async function listLocalChineseAttempts(): Promise<{
     return {
       items,
       count,
-      uniqueUsers: nameGroups.length,
+      uniqueUsers,
       ok: true,
     };
   } catch {

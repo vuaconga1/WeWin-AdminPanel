@@ -9,7 +9,7 @@ Adoption checklist (current repo status): [`docs/EPES-CHECKLIST.md`](docs/EPES-C
 Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products (IELTS, Cambridge, TOEIC, VSTEP, DailyTalk, Chinese) plus internal modules:
 - **SSO & Hub BFF:** Issues `wewin_session` and mints short-lived embed SSO tokens (`/api/sso/embed`, `/api/cambridge-sso`, `/api/sso/attempt`) — see [`docs/SSO.md`](docs/SSO.md).
 - **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Academic / Sale Pipeline / Working Schedule sync & views.
-- **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: system crontab → `/api/cron/cleanup-ticket-photos` (not Vercel). Legacy [`vercel.json`](vercel.json) cron is unused after cutover.
+- **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: system crontab → `/api/cron/cleanup-ticket-photos`.
 
 ## Stack
 

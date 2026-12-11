@@ -1,9 +1,18 @@
-import { AdminAuthLogs } from "@/components/admin-auth-logs";
+import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
+import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requireAdminPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
+
+const AdminAuthLogs = nextDynamic(
+  () =>
+    import("@/components/admin-auth-logs").then((m) => ({
+      default: m.AdminAuthLogs,
+    })),
+  { loading: () => <PanelLoadingFallback label="Đang tải nhật ký…" /> },
+);
 
 export default async function AdminLogsPage() {
   const user = await requireAdminPage("/admin");

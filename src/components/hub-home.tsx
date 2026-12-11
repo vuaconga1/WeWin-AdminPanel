@@ -292,8 +292,6 @@ export function HubHome({
   const [platformCategory, setPlatformCategory] = useState<
     "all" | PlatformCategory
   >("all");
-  const [detailId, setDetailId] = useState<string | null>(null);
-
   const changeSection = useCallback(
     (next: HubSection) => {
       setSection(next);
@@ -417,7 +415,6 @@ export function HubHome({
   const bands = data?.stats.scoreBands ?? { high: 0, mid: 0, low: 0, na: 0 };
   const failedSources =
     data?.byProduct.filter((p) => !p.ok).map((p) => p.label) ?? [];
-  const detail = platformRows.find((p) => p.id === detailId) ?? null;
 
   const tabs = salePipelineOnly
     ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
@@ -651,49 +648,76 @@ export function HubHome({
 
                 {filteredPlatforms.length ? (
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                    {filteredPlatforms.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setDetailId(p.id)}
-                        className={`flex min-h-[145px] flex-col gap-1.5 rounded-xl border bg-white p-3.5 text-left shadow-sm transition hover:border-wewin-accent-blue hover:shadow-md ${
-                          p.category === "games"
-                            ? "border-sky-300 bg-sky-50/40"
-                            : "border-wewin-border"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`grid h-9 w-9 place-items-center rounded-lg bg-wewin-accent-blue-bg text-sm font-bold ${p.tone}`}
-                          >
-                            {p.symbol}
-                          </span>
-                          {p.category === "games" ? (
-                            <span className="rounded-full bg-wewin-accent-blue-bg px-2 py-0.5 text-[10px] font-bold text-wewin-navy">
-                              Games
+                    {filteredPlatforms.map((p) => {
+                      const className = `flex min-h-[145px] flex-col gap-1.5 rounded-xl border bg-white p-3.5 text-left shadow-sm transition hover:border-wewin-accent-blue hover:shadow-md ${
+                        p.category === "games"
+                          ? "border-sky-300 bg-sky-50/40"
+                          : "border-wewin-border"
+                      }`;
+                      const body = (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`grid h-9 w-9 place-items-center rounded-lg bg-wewin-accent-blue-bg text-sm font-bold ${p.tone}`}
+                            >
+                              {p.symbol}
                             </span>
-                          ) : null}
+                            {p.category === "games" ? (
+                              <span className="rounded-full bg-wewin-accent-blue-bg px-2 py-0.5 text-[10px] font-bold text-wewin-navy">
+                                Games
+                              </span>
+                            ) : null}
+                          </div>
+                          <strong className="text-sm text-zinc-900">
+                            {p.title}
+                          </strong>
+                          <span className="line-clamp-2 text-[11px] text-zinc-500">
+                            {p.desc}
+                          </span>
+                          <span
+                            className={`mt-auto text-2xl font-bold tabular-nums ${p.tone}`}
+                          >
+                            {displayCount(p.count)}
+                          </span>
+                          <span className="text-[11px] text-zinc-500">
+                            {p.count == null
+                              ? "Chưa có dữ liệu"
+                              : !p.ok
+                                ? "Lỗi nguồn"
+                                : p.unit}
+                          </span>
+                        </>
+                      );
+                      if (p.adminHref) {
+                        return (
+                          <Link
+                            key={p.id}
+                            href={p.adminHref}
+                            className={className}
+                          >
+                            {body}
+                          </Link>
+                        );
+                      }
+                      if (p.href) {
+                        return (
+                          <a
+                            key={p.id}
+                            href={p.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={className}
+                          >
+                            {body}
+                          </a>
+                        );
+                      }
+                      return (
+                        <div key={p.id} className={className}>
+                          {body}
                         </div>
-                        <strong className="text-sm text-zinc-900">
-                          {p.title}
-                        </strong>
-                        <span className="line-clamp-2 text-[11px] text-zinc-500">
-                          {p.desc}
-                        </span>
-                        <span
-                          className={`mt-auto text-2xl font-bold tabular-nums ${p.tone}`}
-                        >
-                          {displayCount(p.count)}
-                        </span>
-                        <span className="text-[11px] text-zinc-500">
-                          {p.count == null
-                            ? "Chưa có dữ liệu"
-                            : !p.ok
-                              ? "Lỗi nguồn"
-                              : p.unit}
-                        </span>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="py-10 text-center text-sm text-zinc-500">
@@ -954,7 +978,6 @@ export function HubHome({
                       </th>
                       <th className="px-4 py-3 font-bold">Lượt hoạt động</th>
                       <th className="px-4 py-3 font-bold">Điểm TB</th>
-                      <th className="px-4 py-3 font-bold">Chi tiết</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -964,13 +987,27 @@ export function HubHome({
                         className="border-t border-zinc-100 hover:bg-zinc-50/80"
                       >
                         <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => setDetailId(p.id)}
-                            className="font-semibold text-wewin-navy hover:underline"
-                          >
-                            {p.title}
-                          </button>
+                          {p.adminHref ? (
+                            <Link
+                              href={p.adminHref}
+                              className="font-semibold text-wewin-navy hover:underline"
+                            >
+                              {p.title}
+                            </Link>
+                          ) : p.href ? (
+                            <a
+                              href={p.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-wewin-navy hover:underline"
+                            >
+                              {p.title}
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-zinc-800">
+                              {p.title}
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-zinc-600">{p.desc}</td>
                         <td className="px-4 py-3 tabular-nums text-zinc-800">
@@ -979,15 +1016,6 @@ export function HubHome({
                         </td>
                         <td className="px-4 py-3 text-zinc-500">—</td>
                         <td className="px-4 py-3 text-zinc-500">—</td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => setDetailId(p.id)}
-                            className="rounded-lg border border-wewin-border bg-white px-2.5 py-1.5 text-xs font-semibold text-wewin-navy hover:bg-zinc-50"
-                          >
-                            Xem chi tiết
-                          </button>
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -999,84 +1027,6 @@ export function HubHome({
               Dấu — nghĩa là chưa có dữ liệu, không phải 0. Các tài khoản khác
               nền tảng có thể trùng nhau; không cộng thành số người duy nhất.
             </p>
-
-            {detail ? (
-              <div
-                className="fixed inset-0 z-50 grid place-items-center bg-wewin-navy/50 p-4"
-                role="presentation"
-                onClick={() => setDetailId(null)}
-              >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="platform-detail-title"
-                  className="w-full max-w-lg rounded-2xl border border-wewin-border bg-white p-5 shadow-xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3
-                        id="platform-detail-title"
-                        className="text-xl font-bold text-wewin-navy"
-                      >
-                        {detail.title}
-                      </h3>
-                      <p className="mt-1 text-sm text-zinc-500">
-                        {detail.desc}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetailId(null)}
-                      className="rounded-lg border border-wewin-border px-2.5 py-1 text-sm font-semibold text-zinc-600 hover:bg-zinc-50"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="mt-4 space-y-2 text-sm">
-                    <div className="flex justify-between gap-3">
-                      <b>{detail.unit}</b>
-                      <strong className="tabular-nums">
-                        {displayCount(detail.count)}
-                      </strong>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <b>Lượt hoạt động / lượt chơi</b>
-                      <strong>—</strong>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <b>Điểm trung bình</b>
-                      <strong>—</strong>
-                    </div>
-                  </div>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {detail.href ? (
-                      <a
-                        href={detail.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-wewin-navy px-3 py-2 text-xs font-semibold text-white hover:bg-wewin-navy-hover"
-                      >
-                        Mở nền tảng
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                      </a>
-                    ) : null}
-                    {detail.adminHref ? (
-                      <Link
-                        href={detail.adminHref}
-                        className="inline-flex items-center gap-1 rounded-lg border border-wewin-border bg-white px-3 py-2 text-xs font-semibold text-wewin-navy hover:bg-zinc-50"
-                      >
-                        Mở trang admin
-                      </Link>
-                    ) : null}
-                  </div>
-                  <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    Chi tiết lịch sử truy cập, lượt chơi và điểm số theo nền
-                    tảng cần kết nối API thực tế khi có.
-                  </p>
-                </div>
-              </div>
-            ) : null}
           </>
         ) : null}
       </div>

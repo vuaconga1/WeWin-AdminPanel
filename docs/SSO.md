@@ -99,15 +99,9 @@ Deployment status (verified against production):
 
 | Product | Consume in production | `next` support |
 |---------|-----------------------|----------------|
-| IELTS | Deployed — consume live since `435b4c3`; `next` support pushed `7b9e496`, Vercel production build Ready | Live |
+| IELTS | Deployed — consume live since `435b4c3`; `next` support pushed `7b9e496`, production build Ready | Live |
 | Exam | Deployed — consume ported into `WeWIN-Education/Wewin-Education` (`demo-luyen-thi/…`), pushed `913d0ff3` (rebased onto `5817a416`, GA4 header kept); production probe returns 302 to `/?screen=login` without token | Live |
 | TOEIC | Deployed — consume pushed `d2c3c21` in `wewin-toeic`; production probe returns 302 to `/login` without token | Live |
-
-> Hobby-team gotcha: Educa projects (`wewin-educations-projects`) block
-> deployments whose commit author is not a team member. Pushes to those
-> repos must use the team identity (`WeWIN-Education <wewineduca@gmail.com>`)
-> as author/committer, otherwise Vercel marks the deployment Blocked.
-> IELTS (`le-648f` team) has no such restriction.
 | VSTEP | No consume endpoint yet | Pending — VSTEP ships `/api/hub/embed-sso-consume` with the `next` behavior above |
 
 Until Exam/TOEIC are redeployed, their «Xem bài» bridge clicks land on

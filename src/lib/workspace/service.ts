@@ -72,7 +72,7 @@ async function loadSnapshot() {
         id: true,
         teamId: true,
         name: true,
-        description: true,
+        // description loaded on demand — see getWorkspaceDescription
         startDate: true,
         dueDate: true,
         versionToken: true,
@@ -87,7 +87,7 @@ async function loadSnapshot() {
         projectId: true,
         parentId: true,
         name: true,
-        description: true,
+        // description loaded on demand — see getWorkspaceDescription
         status: true,
         priority: true,
         startDate: true,
@@ -304,7 +304,7 @@ function buildBoard(
     projects: projects.map((project) => ({
       id: project.id,
       name: project.name,
-      description: project.description,
+      description: "",
       teamId: project.teamId,
       people: project.members.map((m) => normalizeEmail(m.email)),
       start: isoDateOnly(project.startDate),
@@ -315,7 +315,7 @@ function buildBoard(
     tasks: visibleTasks.map((task) => ({
       id: task.id,
       name: task.name,
-      description: task.description,
+      description: "",
       teamId: task.teamId,
       projectId: task.projectId || "",
       parentId: task.parentId || "",
@@ -354,6 +354,94 @@ export async function getWorkspaceBoard(
 
   const snap = await loadSnapshot();
   return buildBoard(user, snap);
+}
+
+/**
+ * Load a single project/task description for editor or detail dialog.
+ * Board snapshots omit Text description to keep soft-nav payloads lean.
+ */
+export async function getWorkspaceDescription(
+  user: SessionUser,
+  kind: "tasks" | "projects",
+  id: string,
+): Promise<{ id: string; description: string }> {
+  const settings = await ensureSetting();
+  const userEmail = normalizeEmail(user.email || "");
+  if (!userEmail) {
+    throw new WorkspaceError(
+      "EMAIL_REQUIRED",
+      "Tài khoản cần có email để dùng Workspace.",
+    );
+  }
+  const admin = isWorkspaceAdmin(user, settings);
+  const teams = await prisma.workspaceTeam.findMany({
+    select: {
+      id: true,
+      name: true,
+      leaderEmail: true,
+      versionToken: true,
+      updatedAt: true,
+    },
+  });
+
+  if (kind === "tasks") {
+    const task = await prisma.workspaceTask.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        description: true,
+        teamId: true,
+        assignees: { select: { email: true } },
+      },
+    });
+    if (!task) {
+      throw new WorkspaceError("NOT_FOUND", "Không tìm thấy công việc.");
+    }
+    const allowed =
+      manages(admin, teams, userEmail, task.teamId) ||
+      task.assignees.some((a) => normalizeEmail(a.email) === userEmail);
+    if (!allowed) {
+      throw new WorkspaceError("FORBIDDEN", "Không có quyền xem công việc này.");
+    }
+    return { id: task.id, description: task.description || "" };
+  }
+
+  const project = await prisma.workspaceProject.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      description: true,
+      teamId: true,
+      members: { select: { email: true } },
+    },
+  });
+  if (!project) {
+    throw new WorkspaceError("NOT_FOUND", "Không tìm thấy dự án.");
+  }
+  const allowed =
+    manages(admin, teams, userEmail, project.teamId) ||
+    project.members.some((m) => normalizeEmail(m.email) === userEmail);
+  if (!allowed) {
+    // Same visibility as board: also allow if user has a task on this project.
+    const relatedTask = await prisma.workspaceTask.findFirst({
+      where: {
+        projectId: project.id,
+        OR: [
+          { assignees: { some: { email: userEmail } } },
+          {
+            team: {
+              leaderEmail: userEmail,
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!relatedTask && !admin) {
+      throw new WorkspaceError("FORBIDDEN", "Không có quyền xem dự án này.");
+    }
+  }
+  return { id: project.id, description: project.description || "" };
 }
 
 async function assertFresh(

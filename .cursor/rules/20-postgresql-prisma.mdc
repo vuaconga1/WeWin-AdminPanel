@@ -1,0 +1,26 @@
+---
+description: PostgreSQL & Prisma 6 query, index, transaction and migration standards
+globs: prisma/**,src/lib/**/*.ts,src/server/**/*.ts,scripts/**/*.ts
+alwaysApply: false
+---
+
+# PostgreSQL & Prisma 6 (WeWin-AdminPanel)
+
+Schema: `prisma/schema.prisma` · Singleton client: `import { prisma } from "@/lib/db";` (tuyệt đối không `new PrismaClient()` theo request).
+
+## Query & Payload Discipline
+- **Lean `select`:** Luôn chỉ định rõ `select` cho list/lookup/auth queries (theo mẫu `leanUserSelect` trong `src/lib/admin-users/service.ts`). Không bao giờ trả `passwordHash`, token, hoặc `payload` JSON lớn khi UI chỉ cần tóm tắt.
+- **Không N+1:** Dùng nested `select`/`include`, `where: { id: { in } }`, hoặc `createMany` thay vì loop query từng phần tử.
+- **Bound & Pagination:** Luôn đặt `take` tối đa và `orderBy` xác định cho list endpoints; ưu tiên keyset pagination cho dữ liệu lớn/biến động liên tục.
+- **Raw SQL:** Chỉ dùng `prisma.$queryRaw` (tagged template tham số hóa); cấm `$queryRawUnsafe` với input người dùng.
+
+## Index & EXPLAIN
+- Khi thêm model mới hoặc query mới có `where`/`orderBy` trên bảng tăng trưởng theo thời gian (`AdminAuthEvent`, tickets, workspace tasks/records, `WeWinAcademicSnapshot`, v.v.), **bắt buộc rà và thêm `@@index` trong cùng PR**.
+- Thứ tự cột composite index: **equality → range/null → sort** (vd `[branch, section, observedAt]`).
+- Kiểm tra query chậm bằng `EXPLAIN (ANALYZE, BUFFERS)` (lưu ý `EXPLAIN ANALYZE` chạy thật; bọc transaction + `ROLLBACK` nếu test lệnh ghi). Không tạo index thừa trên cột ít lọc vì làm chậm ghi.
+
+## Transactions & Safe Migrations
+- Giữ `$transaction` thật ngắn: **cấm** gọi HTTP ngoài (product hubs, Google Drive, email, webhooks) bên trong transaction mở.
+- Tạo migration bằng `npm run db:migrate -- --name <verb_noun>`, triển khai bằng `npm run db:deploy`.
+- **Không** sửa file migration đã áp dụng ở production. Thay đổi phá vỡ (rename/drop cột, thêm `NOT NULL` trên bảng có dữ liệu) phải tách bước **Expand → Backfill batch (`scripts/`) → Contract**.
+- Lưu ý connection budget trên VPS Postgres: tránh giữ transaction mở và tính đủ headroom cho web + cron `/api/cron/cleanup-ticket-photos`.

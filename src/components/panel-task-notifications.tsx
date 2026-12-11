@@ -95,13 +95,20 @@ export function PanelTaskNotifications() {
       }
     })();
 
+    // Respect client TTL; only force when tab becomes visible again.
     const timer = window.setInterval(() => {
-      void load(true);
+      if (document.visibilityState === "visible") void load(false);
     }, POLL_MS);
+
+    function onVisible() {
+      if (document.visibilityState === "visible") void load(false);
+    }
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
 

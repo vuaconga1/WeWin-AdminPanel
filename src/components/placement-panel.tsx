@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { getMessages, t } from "@/i18n/get-messages";
 import type { AggregatedPlacement } from "@/lib/aggregate-placement";
+import { cachedFetch, peekCache } from "@/lib/client-cache";
+
+const PANEL_TTL_MS = 45_000;
 
 type Props = {
   locale?: "vi" | "en";
@@ -62,38 +65,54 @@ export function PlacementPanel({
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async (force = false) => {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set("q", q.trim());
+    if (branch) params.set("branch", branch);
+    if (source === "ielts" || source === "cambridge") {
+      params.set("source", source);
+    } else if (source) {
+      params.set("source", "ielts");
+    }
+    params.set("take", "50");
+    const cacheKey = `/api/placement?${params.toString()}`;
+
+    if (!force) {
+      const cached = peekCache<AggregatedPlacement>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (q.trim()) params.set("q", q.trim());
-      if (branch) params.set("branch", branch);
-      if (source === "ielts" || source === "cambridge") {
-        params.set("source", source);
-      } else if (source) {
-        params.set("source", "ielts");
-      }
-      params.set("take", "50");
-      const res = await fetch(`/api/placement?${params.toString()}`, {
-        cache: force ? "no-store" : "default",
-      });
-      const body = (await res.json()) as AggregatedPlacement & {
-        code?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(body.code || body.error || "SERVER_ERROR");
-        setData(null);
-        return;
-      }
+      const body = await cachedFetch<AggregatedPlacement>(
+        cacheKey,
+        async () => {
+          const res = await fetch(cacheKey, { cache: "no-store" });
+          const json = (await res.json()) as AggregatedPlacement & {
+            code?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            throw new Error(json.code || json.error || "SERVER_ERROR");
+          }
+          return json;
+        },
+        PANEL_TTL_MS,
+        { force },
+      );
       setData(body);
       if (source === "cambridge" && body.sources?.cambridge && !body.sources.cambridge.ok) {
         setError(body.sources.cambridge.error || "CAMBRIDGE_HUB_FAILED");
       } else if (source === "ielts" && body.sources?.ielts && !body.sources.ielts.ok) {
         setError(body.sources.ielts.error || "IELTS_HUB_FAILED");
       }
-    } catch {
-      setError("FETCH_FAILED");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "FETCH_FAILED");
       setData(null);
     } finally {
       setLoading(false);

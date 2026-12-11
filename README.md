@@ -26,9 +26,10 @@ Default seed (override via env): `admin@wewin.local` / `Admin123!`
 
 Local Postgres used in this workspace (optional): `postgresql://wewin@127.0.0.1:5433/wewin_admin`
 
-## Production checklist
+## Production
 
-1. Provision a dedicated Postgres database (Neon/Supabase/etc.) — not the IELTS DB.
-2. Set `DATABASE_URL`, `SESSION_SECRET`, seed or create an admin user.
-3. `prisma migrate deploy` on release.
-4. Deploy this app to `admin.wewin.edu.vn`.
+Production runs on Superdata VPS (`admin.wewin.edu.vn`) with PostgreSQL 18 on the same host — not the IELTS DB. See [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
+
+1. Set `DATABASE_URL` / `DIRECT_URL`, `SESSION_SECRET`, and other secrets in `/var/www/wewin-admin/.env`.
+2. Push `main`, then on the VPS run `bash /var/www/wewin-admin/scripts/vps-deploy.sh` (migrate + build + PM2).
+3. Smoke `https://admin.wewin.edu.vn/login`.

@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Shield, Users } from "lucide-react";
+import { cachedFetch, peekCache } from "@/lib/client-cache";
+
+const AUTH_EVENTS_TTL_MS = 30_000;
 
 type AuthEventRow = {
   id: string;
@@ -54,32 +57,48 @@ export function AdminAuthLogs() {
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<EventsResponse | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: "30",
+      event,
+    });
+    if (q.trim()) params.set("q", q.trim());
+    const cacheKey = `/api/admin/auth-events?${params}`;
+
+    if (!force) {
+      const cached = peekCache<EventsResponse>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: "30",
-        event,
-      });
-      if (q.trim()) params.set("q", q.trim());
-      const res = await fetch(`/api/admin/auth-events?${params}`, {
-        cache: "no-store",
-      });
-      const body = (await res.json().catch(() => null)) as EventsResponse | null;
-      if (!res.ok) {
-        setError(
-          (body as { message?: string } | null)?.message ||
-            body?.code ||
-            "LOAD_FAILED",
-        );
-        setData(null);
-        return;
-      }
+      const body = await cachedFetch<EventsResponse>(
+        cacheKey,
+        async () => {
+          const res = await fetch(cacheKey, { cache: "no-store" });
+          const json = (await res.json().catch(() => null)) as EventsResponse | null;
+          if (!res.ok) {
+            throw new Error(
+              json?.message || json?.code || "LOAD_FAILED",
+            );
+          }
+          return json as EventsResponse;
+        },
+        AUTH_EVENTS_TTL_MS,
+        { force },
+      );
       setData(body);
-    } catch {
-      setError("FETCH_FAILED");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message ? err.message : "FETCH_FAILED",
+      );
       setData(null);
     } finally {
       setLoading(false);
@@ -167,7 +186,7 @@ export function AdminAuthLogs() {
             </button>
             <button
               type="button"
-              onClick={() => void load()}
+              onClick={() => void load(true)}
               className="inline-flex items-center gap-2 rounded-lg border border-wewin-border bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
             >
               <RefreshCw className="h-4 w-4" aria-hidden />

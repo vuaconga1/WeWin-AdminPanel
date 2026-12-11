@@ -48,15 +48,19 @@ model WeWinAcademicSnapshot {
 }
 
 model AdminUser {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  username     String    @unique
-  passwordHash String
-  fullName     String?
-  role         AdminRole @default(ADMIN)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  authEvents   AdminAuthEvent[]
+  id              String    @id @default(cuid())
+  email           String    @unique
+  username        String    @unique
+  passwordHash    String
+  fullName        String?
+  role            AdminRole @default(ADMIN)
+  /// Profile photo bytes (JPEG/PNG/WebP); never selected on list/auth paths.
+  avatarData      Bytes?
+  avatarMimeType  String?
+  avatarUpdatedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  authEvents      AdminAuthEvent[]
 
   @@index([email])
   @@index([username])
@@ -537,4 +541,16 @@ model ZaloMessage {
   @@unique([zaloMsgId])
   @@index([conversationId, sentAt])
   @@index([sentAt])
+}
+
+/// Per-user watermark for sidebar unseen badges (visit channel page → seen).
+/// channel: "tickets" (new BugTicket rows after seenAt).
+model SidebarNoticeCursor {
+  userId    String
+  channel   String
+  seenAt    DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, channel])
+  @@index([channel, seenAt])
 }

@@ -114,6 +114,9 @@ export const featureReadSchema = z.object({ read: z.boolean() });
 /** Read-all must carry no payload; unknown keys are rejected. */
 export const featureReadAllSchema = z.strictObject({});
 
+/** Visiting /tickets marks bug sidebar badges seen — empty body only. */
+export const bugsSeenSchema = z.strictObject({});
+
 const emptyToUndefined = (v: unknown) =>
   typeof v === "string" && v.trim() === "" ? undefined : v;
 

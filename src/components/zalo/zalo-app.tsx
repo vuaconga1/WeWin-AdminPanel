@@ -36,11 +36,14 @@ import type {
   ZaloProfileUpdatedPayload,
 } from "@/lib/zalo/realtime-events";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
+import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 
 type MobilePane = "inbox" | "thread";
 
 type Props = {
   zalo: ZaloPublicConfig;
+  /** OA config / OAuth banner — ADMIN only. */
+  isAdmin?: boolean;
 };
 
 type ListRow = ZaloConversationListItemDto;
@@ -165,7 +168,7 @@ function listToConversation(
   };
 }
 
-export function ZaloApp({ zalo }: Props) {
+export function ZaloApp({ zalo, isAdmin = false }: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const oaParam = searchParams.get("oa");
@@ -426,11 +429,21 @@ export function ZaloApp({ zalo }: Props) {
     return listToConversation(row, threadMessages);
   }, [list, selectedId, threadMessages]);
 
+  const unreadTotal = useMemo(
+    () => list.reduce((n, c) => n + c.unread, 0),
+    [list],
+  );
+
   const tabs = accounts.map((oa) => ({
     id: oa.id,
     label: oa.label,
-    badge: list.reduce((n, c) => n + c.unread, 0),
+    badge: unreadTotal,
   }));
+
+  // Keep sidebar Zalo badge in sync when inbox unread changes (read / realtime).
+  useEffect(() => {
+    refreshSidebarNotices();
+  }, [unreadTotal]);
 
   const openThread = useCallback((id: string) => {
     setSelectedId(id);
@@ -536,78 +549,105 @@ export function ZaloApp({ zalo }: Props) {
           }}
         />
 
-        <div
-          className={`border-b border-wewin-border px-4 py-3 sm:px-5 ${
-            zalo.configured ? "bg-emerald-50" : "bg-amber-50"
-          }`}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+        {isAdmin ? (
+          <div
+            className={`border-b border-wewin-border px-4 py-3 sm:px-5 ${
+              zalo.configured ? "bg-emerald-50" : "bg-amber-50"
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p
+                    className={`text-sm font-semibold ${
+                      zalo.configured ? "text-emerald-950" : "text-amber-950"
+                    }`}
+                  >
+                    {zalo.authorized
+                      ? "OA đã ủy quyền · inbox realtime"
+                      : zalo.configured
+                        ? "Đã cấu hình App ID / OA ID — chờ cấp quyền"
+                        : "Chưa cấu hình biến môi trường Zalo"}
+                  </p>
+                  <ConnectionChip
+                    oa={{ ...activeOa, connected: zalo.authorized }}
+                  />
+                  <RealtimeChip status={socketStatus} />
+                  <button
+                    type="button"
+                    className="inline-flex items-center rounded-full border border-wewin-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-wewin-navy hover:bg-wewin-bg"
+                    onClick={() => {
+                      void loadList({ silent: true });
+                      if (selectedId) {
+                        void loadThread(selectedId, {
+                          silent: true,
+                          markRead: false,
+                        });
+                      }
+                    }}
+                  >
+                    Làm mới
+                  </button>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${branchBadgeClass[activeOa.branch]}`}
+                  >
+                    NTL + XVNT
+                  </span>
+                </div>
                 <p
-                  className={`text-sm font-semibold ${
-                    zalo.configured ? "text-emerald-950" : "text-amber-950"
+                  className={`mt-1 text-xs ${
+                    zalo.configured
+                      ? "text-emerald-900/80"
+                      : "text-amber-900/80"
                   }`}
                 >
-                  {zalo.authorized
-                    ? "OA đã ủy quyền · inbox realtime"
-                    : zalo.configured
-                      ? "Đã cấu hình App ID / OA ID — chờ cấp quyền"
-                      : "Chưa cấu hình biến môi trường Zalo"}
+                  {zalo.configured
+                    ? `App ID ${zalo.appId} · OA ${zalo.oaId}. Callback ${zalo.oauthCallbackUrl}`
+                    : "Thiếu ZALO_APP_ID / ZALO_APP_SECRET / ZALO_OA_ID trong env. Secret chỉ lưu trên server."}
                 </p>
-                <ConnectionChip oa={{ ...activeOa, connected: zalo.authorized }} />
-                <RealtimeChip status={socketStatus} />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {zalo.configured ? (
+                  <a
+                    href={zalo.oauthStartPath}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-wewin-navy px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-wewin-navy-hover"
+                  >
+                    <Link2 className="h-3.5 w-3.5" aria-hidden />
+                    {zalo.authorized
+                      ? "Cấp lại quyền OA"
+                      : "Kết nối / Cấp quyền OA"}
+                  </a>
+                ) : null}
                 <button
                   type="button"
-                  className="inline-flex items-center rounded-full border border-wewin-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-wewin-navy hover:bg-wewin-bg"
-                  onClick={() => {
-                    void loadList({ silent: true });
-                    if (selectedId) {
-                      void loadThread(selectedId, {
-                        silent: true,
-                        markRead: false,
-                      });
-                    }
-                  }}
+                  onClick={() => setConnectOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-wewin-border bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
                 >
-                  Làm mới
+                  Chi tiết
                 </button>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${branchBadgeClass[activeOa.branch]}`}
-                >
-                  NTL + XVNT
-                </span>
               </div>
-              <p
-                className={`mt-1 text-xs ${
-                  zalo.configured ? "text-emerald-900/80" : "text-amber-900/80"
-                }`}
-              >
-                {zalo.configured
-                  ? `App ID ${zalo.appId} · OA ${zalo.oaId}. Callback ${zalo.oauthCallbackUrl}`
-                  : "Thiếu ZALO_APP_ID / ZALO_APP_SECRET / ZALO_OA_ID trong env. Secret chỉ lưu trên server."}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {zalo.configured ? (
-                <a
-                  href={zalo.oauthStartPath}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-wewin-navy px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-wewin-navy-hover"
-                >
-                  <Link2 className="h-3.5 w-3.5" aria-hidden />
-                  {zalo.authorized ? "Cấp lại quyền OA" : "Kết nối / Cấp quyền OA"}
-                </a>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => setConnectOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-wewin-border bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-              >
-                Chi tiết
-              </button>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 border-b border-wewin-border bg-white px-4 py-2.5 sm:px-5">
+            <RealtimeChip status={socketStatus} />
+            <button
+              type="button"
+              className="inline-flex items-center rounded-full border border-wewin-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-wewin-navy hover:bg-wewin-bg"
+              onClick={() => {
+                void loadList({ silent: true });
+                if (selectedId) {
+                  void loadThread(selectedId, {
+                    silent: true,
+                    markRead: false,
+                  });
+                }
+              }}
+            >
+              Làm mới
+            </button>
+          </div>
+        )}
 
         <div className="grid min-h-[min(72vh,760px)] grid-cols-1 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)_minmax(220px,280px)]">
           <aside
@@ -670,7 +710,7 @@ export function ZaloApp({ zalo }: Props) {
                   <p className="mt-1 text-xs text-zinc-500">
                     Khi follower nhắn tin vào OA, tin sẽ đẩy realtime vào đây.
                   </p>
-                  {!zalo.authorized ? (
+                  {isAdmin && !zalo.authorized ? (
                     <button
                       type="button"
                       onClick={() => setConnectOpen(true)}
@@ -981,7 +1021,7 @@ export function ZaloApp({ zalo }: Props) {
         </div>
       ) : null}
 
-      {connectOpen ? (
+      {isAdmin && connectOpen ? (
         <ZaloConnectDialog
           oa={activeOa}
           zalo={zalo}

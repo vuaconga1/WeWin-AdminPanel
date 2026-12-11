@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 
-const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
+// Cap pool: this module shares DATABASE_URL with Prisma + sale-pipeline on Vercel.
+const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:1});
 const statuses = new Set([
   'submitted', 'not_submitted', 'missing_link', 'missing_history',
   'unreadable', 'report_mismatch', 'invalid_history',

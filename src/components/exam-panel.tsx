@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import type { ExamAttemptsResult } from "@/lib/exam-attempts";
+import { cachedFetch, peekCache } from "@/lib/client-cache";
+
+const PANEL_TTL_MS = 45_000;
 
 type Props = {
   title?: string;
@@ -50,31 +53,47 @@ export function ExamPanel({
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async (force = false) => {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set("q", q.trim());
+    if (status !== "all") params.set("status", status);
+    params.set("take", "50");
+    const cacheKey = `/api/exam-attempts?${params.toString()}`;
+
+    if (!force) {
+      const cached = peekCache<ExamAttemptsResult>(cacheKey);
+      if (cached) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams();
-      if (q.trim()) params.set("q", q.trim());
-      if (status !== "all") params.set("status", status);
-      params.set("take", "50");
-      const res = await fetch(`/api/exam-attempts?${params.toString()}`, {
-        cache: force ? "no-store" : "default",
-      });
-      const body = (await res.json()) as ExamAttemptsResult & {
-        code?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(body.code || body.error || "SERVER_ERROR");
-        setData(null);
-        return;
-      }
+      const body = await cachedFetch<ExamAttemptsResult>(
+        cacheKey,
+        async () => {
+          const res = await fetch(cacheKey, { cache: "no-store" });
+          const json = (await res.json()) as ExamAttemptsResult & {
+            code?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            throw new Error(json.code || json.error || "SERVER_ERROR");
+          }
+          return json;
+        },
+        PANEL_TTL_MS,
+        { force },
+      );
       setData(body);
       if (!body.source?.ok) {
         setError(body.source?.error || "EXAM_HUB_FAILED");
       }
-    } catch {
-      setError("FETCH_FAILED");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "FETCH_FAILED");
       setData(null);
     } finally {
       setLoading(false);

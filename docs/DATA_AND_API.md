@@ -13,8 +13,8 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 ```
 
 - Transaction **ngắn**: không gọi HTTP ngoài (hub, Drive, mail, OpenAI) trong `$transaction` đang mở.
-- Connection budget trên Neon: Prisma + `sale-pipeline-server.mjs` + `working-schedule-server.mjs` (`pg.Pool({ max: 1 })`) + cron.
-- Pooler: dùng connection string pooler cho runtime; `DIRECT_URL` / migrate theo docs Prisma + Neon.
+- Connection budget trên VPS Postgres: Prisma + `sale-pipeline-server.mjs` + `working-schedule-server.mjs` (`pg.Pool({ max: 1 })`) + cron — giữ tổng pool dưới `max_connections` local.
+- Production dùng Postgres local (`127.0.0.1`); `DATABASE_URL` và `DIRECT_URL` cùng host. Local/dev có thể dùng Postgres riêng (xem `.env.example`).
 
 ---
 
@@ -22,12 +22,13 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 
 | Model | Dùng cho | Ghi chú lean |
 |---|---|---|
-| `AdminUser` | Login, accounts | List: `leanUserSelect` — **không** trả `passwordHash` ra client |
+| `AdminUser` | Login, accounts, avatar | List: `leanUserSelect` — **không** trả `passwordHash` / `avatarData`; avatar qua `/api/account/avatar` |
 | `AdminAuthEvent` | Audit login/logout | Index `(event, createdAt)`, GIN username/email |
 | `PlacementAttempt` | Chinese local + placement fallback | List lean columns; index `(source, finishedAt)`, `(source, studentName)` |
 | `FastbotsConversation` | Hub chats + webhook | List không `rawPayload`; webhook batch upsert |
 | `BugTicket` / attachments | IT help desk | List không blob ảnh; Drive file id riêng |
 | `FeatureAnnouncement` | Ticket features | Unread / read-all paths có index |
+| `SidebarNoticeCursor` | Sidebar unseen watermark | channel `tickets`: visit `/tickets` → `POST /api/tickets/bugs/seen`; Zalo badge = `_sum(unreadCount)` |
 | `HrStaff`, `Workspace*` | Workspace board | Board **bỏ** `description` Text; hydrate qua `/api/workspace/descriptions` |
 | `WeWinAcademicSnapshot` | Academic overview | Directory lean `select`; section `metrics` (persist lúc sync theo ngày Bangkok; detail sync chỉ refresh profile liên quan); overview TTL 30s; live `payload` chỉ class thiếu/stale metrics |
 | `ZaloConversation` / `ZaloMessage` | Zalo OA inbox | List lean (`displayName`→`customerName`, `avatarUrl`); enrich `user/detail` TTL 24h; Socket.IO push sau ingest/reply |
@@ -114,7 +115,7 @@ Poll: ≥ 10s (thường 60s); chỉ khi `document.visibilityState === "visible"
 | Mail | `src/lib/mail.ts` | `AbortSignal.timeout` |
 | FastBots webhook | `src/lib/fastbots/store.ts` | Idempotent upsert batch trong transaction |
 
-Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trên Vercel route — queue / worker / cron có idempotency.
+Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong request handler — queue / worker / cron có idempotency.
 
 ---
 

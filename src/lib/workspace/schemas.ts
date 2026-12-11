@@ -103,6 +103,12 @@ export const saveRecordBodySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tasks"), record: saveTaskSchema }),
 ]);
 
+/** Lean description fetch for editor/detail (board omits Text fields). */
+export const workspaceDescriptionQuerySchema = z.object({
+  kind: z.enum(["tasks", "projects"]),
+  id: z.string().trim().min(1).max(64),
+});
+
 export function firstZodMessage(error: z.ZodError): string {
   const issue = error.issues[0];
   if (!issue) return "INVALID_INPUT";

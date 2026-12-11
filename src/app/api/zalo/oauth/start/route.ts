@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePanelApi } from "@/lib/api-auth";
+import { requireAdminApi } from "@/lib/api-auth";
 import { getZaloServerConfig } from "@/lib/zalo/config";
 import { beginOAuth } from "@/lib/zalo/oauth";
 
@@ -10,14 +10,20 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 
 /**
  * Start Zalo OA OAuth (PKCE). Redirects the browser to Zalo permission page.
- * Admin OA clicks Allow → Zalo hits /api/zalo/oauth/callback.
+ * ADMIN only — OA admin clicks Allow → Zalo hits /api/zalo/oauth/callback.
  */
 export async function GET(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requireAdminApi();
   if (!auth.ok) {
-    const login = new URL("/login", request.url);
-    login.searchParams.set("next", "/api/zalo/oauth/start");
-    return NextResponse.redirect(login, { headers: NO_STORE });
+    if (auth.status === 401) {
+      const login = new URL("/login", request.url);
+      login.searchParams.set("next", "/api/zalo/oauth/start");
+      return NextResponse.redirect(login, { headers: NO_STORE });
+    }
+    return NextResponse.json(
+      { code: auth.code },
+      { status: auth.status, headers: NO_STORE },
+    );
   }
 
   const cfg = getZaloServerConfig();

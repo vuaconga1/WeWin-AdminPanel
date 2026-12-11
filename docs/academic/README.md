@@ -13,7 +13,7 @@ Tab Học vụ chỉ xem, dùng tài khoản Admin Panel có vai trò **ADMIN** 
 
 1. Review riêng feature branch. Triển khai thử với **PostgreSQL biệt lập**, cho migration Academic chạy theo pipeline Prisma của repo. Không dùng mật khẩu sản xuất hoặc `env.download` trong Git. Bản preview có dữ liệu học viên thật chỉ dùng khi WeWIN đã phê duyệt nơi lưu và quyền truy cập; dùng dữ liệu giả để thử trước.
 2. Cấu hình hai bí mật riêng `ACADEMIC_SYNC_SECRET_NTL` và `ACADEMIC_SYNC_SECRET_XVNT` (mỗi giá trị từ 32 ký tự ngẫu nhiên trở lên). Không chia sẻ qua log, HTML hoặc môi trường client. Dừng nhận bằng cách gỡ hai key và dừng trigger bên Google; dữ liệu đã lưu không tự xóa.
-3. `POST /api/internal/academic/sync` nhận JSON từ Apps Script, HMAC-SHA256 trên `branch + newline + Unix seconds + newline + raw body`. Bản cũ hơn cùng lớp/mục/kỳ không ghi đè được bản mới. `GET /api/admin/academic` chỉ cho phiên ADMIN/ACA và không cache. `src/server/academic/index.html` được phục vụ cùng domain, không phải upload vào thư mục public.
+3. `POST /api/internal/academic/sync` nhận JSON từ Apps Script, HMAC-SHA256 trên `branch + newline + Unix seconds + newline + raw body`. Bản cũ hơn cùng lớp/mục/kỳ không ghi đè được bản mới. Sau mỗi sync thành công, server ghi thêm snapshot lean `section=metrics` (theo ngày UTC+7) để overview tránh đọc lại JSON live nặng; nếu metrics thiếu/khác ngày thì overview tự tính lại như trước. `GET /api/admin/academic` chỉ cho phiên ADMIN/ACA, HTTP `private, no-store`, kèm TTL in-process ~30s (invalidate khi sync). `src/server/academic/index.html` được phục vụ cùng domain, không phải upload vào thư mục public.
 
 ## Phía IT: Apps Script NTL và XVNT
 

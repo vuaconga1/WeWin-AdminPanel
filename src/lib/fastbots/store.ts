@@ -164,52 +164,6 @@ export async function getFastbotsConversationDetail(
   };
 }
 
-async function upsertNormalized(
-  normalized: ReturnType<typeof expandFastbotsWebhookRecord>[number],
-  record: Record<string, unknown>,
-) {
-  await prisma.fastbotsConversation.upsert({
-    where: { externalId: normalized.externalId },
-    create: {
-      externalId: normalized.externalId,
-      contactName: normalized.contactName,
-      contactEmail: normalized.contactEmail,
-      contactPhone: normalized.contactPhone,
-      channel: normalized.channel,
-      conversationType: normalized.conversationType,
-      lastMessage: normalized.lastMessage,
-      status: normalized.status,
-      startedAt: normalized.startedAt ?? new Date(),
-      closedAt: normalized.closedAt,
-      tags: normalized.tags,
-      rawPayload: record as Prisma.InputJsonValue,
-    },
-    update: {
-      ...(normalized.contactName != null
-        ? { contactName: normalized.contactName }
-        : {}),
-      ...(normalized.contactEmail != null
-        ? { contactEmail: normalized.contactEmail }
-        : {}),
-      ...(normalized.contactPhone != null
-        ? { contactPhone: normalized.contactPhone }
-        : {}),
-      ...(normalized.channel != null ? { channel: normalized.channel } : {}),
-      ...(normalized.conversationType != null
-        ? { conversationType: normalized.conversationType }
-        : {}),
-      ...(normalized.lastMessage != null
-        ? { lastMessage: normalized.lastMessage }
-        : {}),
-      ...(normalized.status !== "UNKNOWN" ? { status: normalized.status } : {}),
-      ...(normalized.startedAt ? { startedAt: normalized.startedAt } : {}),
-      ...(normalized.closedAt ? { closedAt: normalized.closedAt } : {}),
-      ...(normalized.tags.length ? { tags: normalized.tags } : {}),
-      rawPayload: record as Prisma.InputJsonValue,
-    },
-  });
-}
-
 export async function upsertFastbotsWebhookPayload(
   body: unknown,
 ): Promise<{ upserted: number; skipped: number }> {
@@ -223,10 +177,55 @@ export async function upsertFastbotsWebhookPayload(
       skipped += 1;
       continue;
     }
-    for (const normalized of expanded) {
-      await upsertNormalized(normalized, record);
-      upserted += 1;
-    }
+
+    // Batch upserts in one transaction — avoid sequential N+1 awaits.
+    await prisma.$transaction(
+      expanded.map((normalized) =>
+        prisma.fastbotsConversation.upsert({
+          where: { externalId: normalized.externalId },
+          create: {
+            externalId: normalized.externalId,
+            contactName: normalized.contactName,
+            contactEmail: normalized.contactEmail,
+            contactPhone: normalized.contactPhone,
+            channel: normalized.channel,
+            conversationType: normalized.conversationType,
+            lastMessage: normalized.lastMessage,
+            status: normalized.status,
+            startedAt: normalized.startedAt ?? new Date(),
+            closedAt: normalized.closedAt,
+            tags: normalized.tags,
+            rawPayload: record as Prisma.InputJsonValue,
+          },
+          update: {
+            ...(normalized.contactName != null
+              ? { contactName: normalized.contactName }
+              : {}),
+            ...(normalized.contactEmail != null
+              ? { contactEmail: normalized.contactEmail }
+              : {}),
+            ...(normalized.contactPhone != null
+              ? { contactPhone: normalized.contactPhone }
+              : {}),
+            ...(normalized.channel != null ? { channel: normalized.channel } : {}),
+            ...(normalized.conversationType != null
+              ? { conversationType: normalized.conversationType }
+              : {}),
+            ...(normalized.lastMessage != null
+              ? { lastMessage: normalized.lastMessage }
+              : {}),
+            ...(normalized.status !== "UNKNOWN"
+              ? { status: normalized.status }
+              : {}),
+            ...(normalized.startedAt ? { startedAt: normalized.startedAt } : {}),
+            ...(normalized.closedAt ? { closedAt: normalized.closedAt } : {}),
+            ...(normalized.tags.length ? { tags: normalized.tags } : {}),
+            rawPayload: record as Prisma.InputJsonValue,
+          },
+        }),
+      ),
+    );
+    upserted += expanded.length;
 
     // Drop legacy contact-only row when we expanded into channel chats.
     const channelRows = expanded.filter((r) => r.externalId.includes("::"));
@@ -250,7 +249,7 @@ export async function backfillFastbotsConversationsFromRaw(): Promise<{
 }> {
   const rows = await prisma.fastbotsConversation.findMany({
     select: { id: true, rawPayload: true },
-    take: 500,
+    take: 100,
   });
   let upserted = 0;
   for (const row of rows) {

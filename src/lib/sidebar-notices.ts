@@ -11,6 +11,11 @@ export type { NoticeSlice, SidebarNotices };
 /** Cap name scan used only to attribute tasks to a product tab. */
 const TASK_NAME_TAKE = 200;
 
+/** First-visit fallback: only surface bugs created in this window. */
+const TICKETS_UNSEEN_FALLBACK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const SIDEBAR_CHANNEL_TICKETS = "tickets";
+
 const EMPTY: NoticeSlice = { work: 0, news: 0 };
 
 function matchProducts(text: string): ProductId[] {
@@ -29,12 +34,39 @@ function matchProducts(text: string): ProductId[] {
   return hits;
 }
 
+async function countUnseenBugTickets(userId: string): Promise<number> {
+  const cursor = await prisma.sidebarNoticeCursor.findUnique({
+    where: {
+      userId_channel: { userId, channel: SIDEBAR_CHANNEL_TICKETS },
+    },
+    select: { seenAt: true },
+  });
+  const since =
+    cursor?.seenAt ?? new Date(Date.now() - TICKETS_UNSEEN_FALLBACK_MS);
+
+  return prisma.bugTicket.count({
+    where: {
+      createdAt: { gt: since },
+      // Reporter already sees the ticket they just filed.
+      OR: [{ reporterId: null }, { reporterId: { not: userId } }],
+    },
+  });
+}
+
+async function sumZaloUnread(): Promise<number> {
+  const agg = await prisma.zaloConversation.aggregate({
+    _sum: { unreadCount: true },
+  });
+  return agg._sum.unreadCount ?? 0;
+}
+
 /**
  * Lean counts for sidebar bells. All slices are personal already.
  * Workspace = open tasks assigned to the user.
- * Tickets = unread feature announcements only; open-bug counts stay in the
- * Tickets app itself, not as a sidebar bell (ACA/OFFICE cannot clear them).
- * Product tabs mirror the same two signals when the system / project / task name matches.
+ * Tickets.work = BugTickets newer than the user's tickets watermark (visit /tickets → seen).
+ * Tickets.news = unread feature announcements.
+ * Zalo.news = sum of conversation unreadCount (clears when threads are marked read).
+ * Product tabs mirror workspace/features when the system / project / task name matches.
  */
 export async function getSidebarNotices(
   user: SessionUser,
@@ -45,7 +77,7 @@ export async function getSidebarNotices(
     assignees: { some: { email } },
   };
 
-  const [taskNames, featureGroups] = await Promise.all([
+  const [taskNames, featureGroups, unseenBugs, zaloUnread] = await Promise.all([
     email
       ? prisma.workspaceTask.findMany({
           where: openTasks,
@@ -63,6 +95,8 @@ export async function getSidebarNotices(
       where: { reads: { none: { userId: user.id } } },
       _count: { _all: true },
     }),
+    countUnseenBugTickets(user.id),
+    sumZaloUnread(),
   ]);
 
   // Only hit count() when the capped scan actually reached the limit.
@@ -101,7 +135,24 @@ export async function getSidebarNotices(
 
   return {
     workspace: workspaceWork > 0 ? { work: workspaceWork, news: 0 } : EMPTY,
-    tickets: ticketNews > 0 ? { work: 0, news: ticketNews } : EMPTY,
+    tickets: {
+      work: unseenBugs,
+      news: ticketNews,
+    },
+    zalo: zaloUnread > 0 ? { work: 0, news: zaloUnread } : EMPTY,
     products: productOut,
   };
+}
+
+/** Visiting /tickets marks every current bug as seen for this user. */
+export async function markTicketsSidebarSeen(userId: string) {
+  const now = new Date();
+  await prisma.sidebarNoticeCursor.upsert({
+    where: {
+      userId_channel: { userId, channel: SIDEBAR_CHANNEL_TICKETS },
+    },
+    create: { userId, channel: SIDEBAR_CHANNEL_TICKETS, seenAt: now },
+    update: { seenAt: now },
+  });
+  return { seenAt: now.toISOString() };
 }

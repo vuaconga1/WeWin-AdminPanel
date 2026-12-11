@@ -1,10 +1,18 @@
-import { Suspense } from "react";
+import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
-import { WorkspaceApp } from "@/components/workspace/workspace-app";
+import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
+
+const WorkspaceApp = nextDynamic(
+  () =>
+    import("@/components/workspace/workspace-app").then((m) => ({
+      default: m.WorkspaceApp,
+    })),
+  { loading: () => <PanelLoadingFallback label="Đang tải Workspace…" /> },
+);
 
 export default async function WorkspacePage() {
   const user = await requirePanelPage("/workspace");
@@ -12,15 +20,7 @@ export default async function WorkspacePage() {
 
   return (
     <AdminShell user={user} products={products} active="workspace">
-      <Suspense
-        fallback={
-          <div className="rounded-2xl border border-wewin-border bg-white p-8 text-center text-sm text-zinc-500">
-            Đang tải…
-          </div>
-        }
-      >
-        <WorkspaceApp />
-      </Suspense>
+      <WorkspaceApp />
     </AdminShell>
   );
 }

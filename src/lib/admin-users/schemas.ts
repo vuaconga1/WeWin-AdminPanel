@@ -81,6 +81,15 @@ export type ChangeOwnPasswordInput = z.infer<typeof changeOwnPasswordSchema>;
 
 export { firstZodCode };
 
+export const AVATAR_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+] as const;
+
+/** Profile avatars stay small — enough for a sidebar circle. */
+export const MAX_AVATAR_BYTES = 1 * 1024 * 1024;
+
 const CODE_MESSAGE: Record<string, string> = {
   INVALID_EMAIL: "Email không hợp lệ.",
   EMAIL_TYPO_GMAIL: "Email có vẻ gõ sai (gợi ý: gmail.com).",
@@ -91,6 +100,9 @@ const CODE_MESSAGE: Record<string, string> = {
   INVALID_INPUT: "Dữ liệu không hợp lệ.",
   SAME_PASSWORD: "Mật khẩu mới phải khác mật khẩu hiện tại.",
   BAD_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
+  AVATAR_REQUIRED: "Vui lòng chọn ảnh đại diện.",
+  AVATAR_TOO_LARGE: "Ảnh đại diện tối đa 1MB.",
+  AVATAR_TYPE_INVALID: "Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.",
 };
 
 export function messageForCode(code: string): string {

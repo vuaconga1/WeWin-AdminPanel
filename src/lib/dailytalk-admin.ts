@@ -134,10 +134,57 @@ export function dailyTalkPublicOrigin(): string {
   }
 }
 
+const HUB_TTL_MS = 30_000;
+type HubCacheEntry = { expiresAt: number; value: DailyTalkAdminResult };
+const hubCache = new Map<string, HubCacheEntry>();
+const hubInflight = new Map<string, Promise<DailyTalkAdminResult>>();
+
+function hubCacheKey(query: DailyTalkAdminQuery): string {
+  return JSON.stringify({
+    section: query.section,
+    q: query.q ?? "",
+    filter: query.filter ?? "",
+    sort: query.sort ?? "",
+    c: query.c ?? "",
+    from: query.from ?? "",
+    to: query.to ?? "",
+    take: query.take ?? null,
+  });
+}
+
 /**
  * AdminPanel BFF → dailytalk.wewin.edu.vn hub (Bearer WEWIN_HUB_API_KEY).
+ * Short in-process TTL + in-flight dedupe — same response shape, less hub/CPU churn.
  */
 export async function fetchDailyTalkAdmin(
+  query: DailyTalkAdminQuery,
+): Promise<DailyTalkAdminResult> {
+  const cacheKey = hubCacheKey(query);
+  const hit = hubCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+
+  const existing = hubInflight.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = fetchDailyTalkAdminUncached(query)
+    .then((value) => {
+      if (value.source.ok) {
+        hubCache.set(cacheKey, {
+          value,
+          expiresAt: Date.now() + HUB_TTL_MS,
+        });
+      }
+      return value;
+    })
+    .finally(() => {
+      if (hubInflight.get(cacheKey) === promise) hubInflight.delete(cacheKey);
+    });
+
+  hubInflight.set(cacheKey, promise);
+  return promise;
+}
+
+async function fetchDailyTalkAdminUncached(
   query: DailyTalkAdminQuery,
 ): Promise<DailyTalkAdminResult> {
   const generatedAt = new Date().toISOString();

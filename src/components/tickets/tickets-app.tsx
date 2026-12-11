@@ -42,8 +42,16 @@ import {
 } from "@/components/tickets/dialogs";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 import { PanelTopbar } from "@/components/panel-topbar";
+import {
+  cachedFetch,
+  invalidateCachePrefix,
+  peekCache,
+} from "@/lib/client-cache";
 
 type Tab = "all" | "bugs" | "features" | "archive";
+
+const TICKETS_CACHE_PREFIX = "/api/tickets";
+const TICKETS_TTL_MS = 30_000;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "all", label: "Tổng quan" },
@@ -117,6 +125,22 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
   // Guards the auto-read on features-tab open so reload loops / manual
   // "mark unread" toggles do not re-read immediately.
   const autoReadRef = useRef(false);
+  const bugsSeenRef = useRef(false);
+
+  // Visiting /tickets marks new bug tickets as seen for the sidebar badge
+  // (does not require resolving tickets).
+  useEffect(() => {
+    if (bugsSeenRef.current) return;
+    bugsSeenRef.current = true;
+    void (async () => {
+      try {
+        await ticketFetch("/api/tickets/bugs/seen", jsonInit("POST", {}));
+        refreshSidebarNotices();
+      } catch {
+        bugsSeenRef.current = false;
+      }
+    })();
+  }, []);
 
   // Debounce free-text search so we do not hit the API on every keystroke.
   useEffect(() => {
@@ -143,15 +167,22 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
     if (!needBugs && !needFeatures && tab !== "archive") return;
     const ctrl = new AbortController();
     const signal = ctrl.signal;
-    setLoading(true);
     setError(null);
 
     const tasks: Promise<void>[] = [];
+    let showedCache = false;
+
     if (needBugs) {
       const p = new URLSearchParams(query);
       p.set("page", String(page));
+      const url = `/api/tickets/bugs?${p}`;
+      const cached = peekCache<BugList>(url);
+      if (cached) {
+        setBugs(cached);
+        showedCache = true;
+      }
       tasks.push(
-        ticketFetch<BugList>(`/api/tickets/bugs?${p}`, { signal }).then(
+        cachedFetch(url, () => ticketFetch<BugList>(url, { signal }), TICKETS_TTL_MS).then(
           setBugs,
         ),
       );
@@ -160,19 +191,37 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
       const p = new URLSearchParams();
       if (month) p.set("month", month);
       if (q) p.set("q", q);
+      const url = `/api/tickets/features?${p}`;
+      const cached = peekCache<FeatureList>(url);
+      if (cached) {
+        setFeatures(cached);
+        showedCache = true;
+      }
       tasks.push(
-        ticketFetch<FeatureList>(`/api/tickets/features?${p}`, {
-          signal,
-        }).then(setFeatures),
+        cachedFetch(
+          url,
+          () => ticketFetch<FeatureList>(url, { signal }),
+          TICKETS_TTL_MS,
+        ).then(setFeatures),
       );
     }
     if (tab === "archive") {
+      const url = "/api/tickets/archive";
+      const cached = peekCache<{ months: ArchiveMonth[] }>(url);
+      if (cached) {
+        setArchive(cached.months);
+        showedCache = true;
+      }
       tasks.push(
-        ticketFetch<{ months: ArchiveMonth[] }>("/api/tickets/archive", {
-          signal,
-        }).then((r) => setArchive(r.months)),
+        cachedFetch(
+          url,
+          () => ticketFetch<{ months: ArchiveMonth[] }>(url, { signal }),
+          TICKETS_TTL_MS,
+        ).then((r) => setArchive(r.months)),
       );
     }
+
+    if (!showedCache) setLoading(true);
 
     Promise.all(tasks)
       .catch((err) => {
@@ -189,6 +238,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
   }, [tab, needBugs, needFeatures, query, month, q, page, reloadKey]);
 
   const reload = useCallback(() => {
+    invalidateCachePrefix(TICKETS_CACHE_PREFIX);
     setReloadKey((k) => k + 1);
     refreshSidebarNotices();
   }, []);
