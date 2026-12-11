@@ -1,0 +1,156 @@
+# WeWIN Admin Panel — Data & API Guide
+
+Hướng dẫn **schema nóng**, **pattern API**, và **truy vấn an toàn** để AI / kỹ sư không phá index, DTO, hoặc contract hiện có. Đọc kèm [`PROJECT_STRUCTURE.md`](./PROJECT_STRUCTURE.md), [`EPES-WeWIN-Standard.md`](./EPES-WeWIN-Standard.md).
+
+Nguồn chân lý: `prisma/schema.prisma`, `src/lib/api-auth.ts`, `src/lib/db.ts`, các `**/schemas.ts`.
+
+---
+
+## 1. Database client
+
+```ts
+import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() theo request
+```
+
+- Transaction **ngắn**: không gọi HTTP ngoài (hub, Drive, mail, OpenAI) trong `$transaction` đang mở.
+- Connection budget trên Neon: Prisma + `sale-pipeline-server.mjs` + `working-schedule-server.mjs` (`pg.Pool({ max: 1 })`) + cron.
+- Pooler: dùng connection string pooler cho runtime; `DIRECT_URL` / migrate theo docs Prisma + Neon.
+
+---
+
+## 2. Models hay đụng (hot path)
+
+| Model | Dùng cho | Ghi chú lean |
+|---|---|---|
+| `AdminUser` | Login, accounts | List: `leanUserSelect` — **không** trả `passwordHash` ra client |
+| `AdminAuthEvent` | Audit login/logout | Index `(event, createdAt)`, GIN username/email |
+| `PlacementAttempt` | Chinese local + placement fallback | List lean columns; index `(source, finishedAt)`, `(source, studentName)` |
+| `FastbotsConversation` | Hub chats + webhook | List không `rawPayload`; webhook batch upsert |
+| `BugTicket` / attachments | IT help desk | List không blob ảnh; Drive file id riêng |
+| `FeatureAnnouncement` | Ticket features | Unread / read-all paths có index |
+| `HrStaff`, `Workspace*` | Workspace board | Board **bỏ** `description` Text; hydrate qua `/api/workspace/descriptions` |
+| `WeWinAcademicSnapshot` | Academic overview | Directory lean `select`; section `metrics` (persist lúc sync theo ngày Bangkok; detail sync chỉ refresh profile liên quan); overview TTL 30s; live `payload` chỉ class thiếu/stale metrics |
+| `ZaloConversation` / `ZaloMessage` | Zalo OA inbox | List lean (`displayName`→`customerName`, `avatarUrl`); enrich `user/detail` TTL 24h; Socket.IO push sau ingest/reply |
+| Sale / working-schedule tables | Qua `.mjs` servers | GET summary mode — không dump full blob nếu UI chỉ cần tóm tắt |
+
+**Quy tắc index:** mọi `where` / `orderBy` mới trên bảng tăng theo thời gian → thêm `@@index` **cùng PR**. Thứ tự composite: **equality → range/null → sort**.
+
+Migration: `npm run db:migrate -- --name <verb_noun>` · production `npm run db:deploy`. Không sửa migration đã áp dụng.
+
+---
+
+## 3. Pattern Route Handler
+
+```ts
+export const runtime = "nodejs";
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
+export async function GET(request: Request) {
+  const auth = await requirePanelApi(); // hoặc requireAdminApi / requireSalePipelineApi
+  if (!auth.ok) {
+    return NextResponse.json({ code: auth.code }, { status: auth.status, headers: NO_STORE });
+  }
+
+  const parsed = querySchema.safeParse(...);
+  if (!parsed.success) {
+    return NextResponse.json({ code: "INVALID_INPUT", ... }, { status: 400, headers: NO_STORE });
+  }
+
+  const data = await someService(auth.user, parsed.data);
+  return NextResponse.json(data, { headers: NO_STORE });
+}
+```
+
+### Headers
+
+| Loại endpoint | Cache-Control |
+|---|---|
+| Auth, ghi, admin, tickets, SSO, workspace mutate | `private, no-store` |
+| Read aggregate đã auth (dashboard, placement, attempts) | `private, max-age=30..45` được phép |
+| Cron / webhook / internal sync | `no-store` + secret `timingSafeEqual` |
+
+### Lỗi JSON
+
+```json
+{ "code": "SCREAMING_CODE", "message": "tuỳ chọn", "fields": { } }
+```
+
+Không trả stack, SQL, hay chi tiết hạ tầng. Map `code` ở UI.
+
+---
+
+## 4. Validation (Zod)
+
+- Validate **mọi** body/query ở server dù client đã check.
+- Bound string/array (`max`, `take` ≤ 100 hoặc trần domain).
+- Schema dùng chung: `src/lib/<domain>/schemas.ts` (ví dụ `workspace/schemas.ts`, `tickets/schemas.ts`, `auth-credentials.ts`).
+- Email: trim + lowercase. Login identifier có `@` → rule email đầy đủ.
+
+---
+
+## 5. Soft-nav & client cache
+
+File: `src/lib/client-cache.ts` (`peekCache` / `cachedFetch` / `invalidateCache` / `setCache`).
+
+| Màn | TTL gợi ý | Force khi nào |
+|---|---|---|
+| Dashboard home | ~45s | Nút làm mới |
+| Product panels | 30–45s | Nút làm mới / đổi filter có chủ đích |
+| Workspace board | ~30s | Nút tải lại; sau mutate → `setCache` board mới |
+| Admin users / auth-events | ~30s | Nút làm mới `force`; sau mutate users → `invalidateCachePrefix` |
+| Tickets bugs/features/archive | ~30s | `reload()` invalidate prefix rồi bump `reloadKey` |
+| Sidebar notices / my-tasks | ~45s | Event refresh sau mutation; poll **không** `force` mỗi tick |
+
+Poll: ≥ 10s (thường 60s); chỉ khi `document.visibilityState === "visible"`.
+
+---
+
+## 6. Outbound & nền tảng
+
+| Đích | Module | Timeout / ghi chú |
+|---|---|---|
+| Product hubs | `aggregate-*`, `*-attempts`, `dailytalk-admin` | ~10–12s; DailyTalk có TTL in-process 30s + inflight dedupe |
+| Google Drive | `src/lib/tickets/drive.ts` | gaxios `timeout` 8s; cron xóa có concurrency + deadline |
+| Mail | `src/lib/mail.ts` | `AbortSignal.timeout` |
+| FastBots webhook | `src/lib/fastbots/store.ts` | Idempotent upsert batch trong transaction |
+
+Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trên Vercel route — queue / worker / cron có idempotency.
+
+---
+
+## 7. Workspace description contract
+
+- `GET /api/workspace/board` trả project/task với `description: ""` (payload lean).
+- Trước khi mở editor / detail: `GET /api/workspace/descriptions?kind=tasks|projects&id=...` (cùng quyền xem board).
+- Lưu vẫn gửi full `description` trong POST `/api/workspace/records` — **không** để form lưu chuỗi rỗng vì chưa hydrate.
+
+---
+
+## 8. Zalo OA inbox + Socket.IO
+
+- REST: `GET/POST /api/zalo/conversations*`, webhook `POST /api/webhooks/zalo` — lean DTO (`customerName`, `avatarUrl`, preview, unread); không trả token OA.
+- Realtime: Socket.IO path `/api/zalo/socket.io` (custom `server.ts`). Auth = cookie `wewin_session` + `isPanelRole` on handshake (không tin role từ client).
+- Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
+- UI: Socket.IO push khi live; luôn có backup poll ≥30s (pause khi tab ẩn) vì webhook có thể land process/host khác (vd. local vs `admin.wewin.edu.vn`). List GET soft-backfill tối đa 5 profile thiếu tên/avatar (fire-and-forget). `GET /api/zalo/realtime-health` kiểm tra `ioAttached`.
+
+---
+
+## 9. Anti-patterns (cấm)
+
+- `findMany` list không `select` / không `take` trên bảng lớn.
+- N+1: `await prisma.*` trong vòng lặp thay vì `in` / `createMany` / `$transaction([...])`.
+- Query Prisma nặng trong `layout.tsx` hoặc shared shell mỗi soft-nav.
+- `structuredClone` / deep clone catalog lớn trên hot path.
+- `$queryRawUnsafe` với input người dùng.
+- Import Prisma / `server-only` vào `"use client"`.
+- Bịa số benchmark trong báo cáo PR/task.
+
+---
+
+## 10. Kiểm tra trước khi merge thay đổi data/API
+
+1. Schema/index đã khớp query mới chưa?
+2. DTO có field nhạy cảm hoặc JSON thừa không?
+3. Guard + Zod + `Cache-Control` đúng chưa?
+4. Outbound có timeout chưa?
+5. `npm run typecheck` (+ `db:migrate` / `db:deploy` nếu có migration).

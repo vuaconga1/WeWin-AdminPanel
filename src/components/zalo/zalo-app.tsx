@@ -45,8 +45,13 @@ type Props = {
 
 type ListRow = ZaloConversationListItemDto;
 
-/** Fallback poll only when socket is offline (EPES ≥10s). */
-const FALLBACK_POLL_MS = 30_000;
+/**
+ * Backup poll (EPES ≥10s).
+ * Still runs while socket is live: Zalo webhooks hit ADMIN_ORIGIN (often
+ * production), so localhost / another PM2 process would otherwise miss pushes
+ * until a full page reload.
+ */
+const BACKUP_POLL_MS = 30_000;
 
 const branchBadgeClass: Record<ZaloOaAccount["branch"], string> = {
   NTL: "bg-sky-50 text-sky-800",
@@ -360,15 +365,15 @@ export function ZaloApp({ zalo }: Props) {
   }, [loadList]);
 
   useEffect(() => {
-    if (socketStatus === "live") return;
     const tick = () => {
       if (document.visibilityState === "hidden") return;
       void loadList({ silent: true });
       if (selectedId) {
-        void loadThread(selectedId, { silent: true, markRead: true });
+        // Sync only — openThread / socket already marks read once.
+        void loadThread(selectedId, { silent: true, markRead: false });
       }
     };
-    const t = window.setInterval(tick, FALLBACK_POLL_MS);
+    const t = window.setInterval(tick, BACKUP_POLL_MS);
     const onVis = () => {
       if (document.visibilityState === "visible") tick();
     };
@@ -377,7 +382,7 @@ export function ZaloApp({ zalo }: Props) {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [loadList, loadThread, selectedId, socketStatus]);
+  }, [loadList, loadThread, selectedId]);
 
   useEffect(() => {
     if (!selectedId) {

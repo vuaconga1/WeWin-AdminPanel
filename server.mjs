@@ -6,8 +6,12 @@ import { createServer } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "node:url";
 import { parse as parseCookie } from "cookie";
+import { loadEnvConfig } from "@next/env";
 import next from "next";
 import { Server as SocketServer } from "socket.io";
+
+// Ensure SESSION_SECRET / Zalo env are on process.env before handshake auth.
+loadEnvConfig(process.cwd());
 
 const ZALO_SOCKET_PATH = "/api/zalo/socket.io";
 const ZALO_ROOM_PANEL = "panel:zalo";
@@ -113,7 +117,12 @@ app
   .then(() => {
     const server = createServer((req, res) => {
       try {
-        const parsedUrl = parse(req.url || "/", true);
+        // Let Engine.IO own its path; do not let Next answer polling with 404.
+        const url = req.url || "/";
+        if (url === ZALO_SOCKET_PATH || url.startsWith(`${ZALO_SOCKET_PATH}?`) || url.startsWith(`${ZALO_SOCKET_PATH}/`)) {
+          return;
+        }
+        const parsedUrl = parse(url, true);
         void handle(req, res, parsedUrl);
       } catch (err) {
         console.error("[server] request error", err);

@@ -27,11 +27,21 @@ export function getZaloSocketPath(): string {
   return ZALO_SOCKET_PATH;
 }
 
+function warnMissingIo(event: string): void {
+  if (process.env.NODE_ENV === "production") return;
+  console.warn(
+    `[zalo-realtime] skip ${event}: Socket.IO not attached (run via node server.mjs; webhook host must be this process)`,
+  );
+}
+
 export function publishConversationUpsert(
   conversation: ZaloConversationListItemDto,
 ): void {
   const io = getGlobalIo();
-  if (!io) return;
+  if (!io) {
+    warnMissingIo(ZALO_SOCKET_EVENTS.conversationUpsert);
+    return;
+  }
   io.to(ZALO_ROOM_PANEL).emit(
     ZALO_SOCKET_EVENTS.conversationUpsert,
     conversation,
@@ -40,7 +50,10 @@ export function publishConversationUpsert(
 
 export function publishMessageNew(payload: ZaloMessageNewPayload): void {
   const io = getGlobalIo();
-  if (!io) return;
+  if (!io) {
+    warnMissingIo(ZALO_SOCKET_EVENTS.messageNew);
+    return;
+  }
   io.to(ZALO_ROOM_PANEL).emit(ZALO_SOCKET_EVENTS.messageNew, payload);
   io.to(zaloConversationRoom(payload.conversationId)).emit(
     ZALO_SOCKET_EVENTS.messageNew,
@@ -52,6 +65,9 @@ export function publishProfileUpdated(
   payload: ZaloProfileUpdatedPayload,
 ): void {
   const io = getGlobalIo();
-  if (!io) return;
+  if (!io) {
+    warnMissingIo(ZALO_SOCKET_EVENTS.profileUpdated);
+    return;
+  }
   io.to(ZALO_ROOM_PANEL).emit(ZALO_SOCKET_EVENTS.profileUpdated, payload);
 }

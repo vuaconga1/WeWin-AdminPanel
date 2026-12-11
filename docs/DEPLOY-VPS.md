@@ -77,4 +77,6 @@ location /api/zalo/socket.io/ {
 }
 ```
 
-Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound should update list without waiting for poll. Fallback poll is 30s only when socket is offline.
+Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound on **this** host should update list instantly. UI also keeps a 30s backup poll (pause when tab hidden) so localhost / missed emits still catch up without a full reload.
+
+**Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached` + `panelRoomClients`.
