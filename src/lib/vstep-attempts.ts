@@ -90,6 +90,7 @@ type RemoteList = {
  */
 export async function fetchVstepAttempts(
   query: VstepAttemptsQuery,
+  opts?: { timeoutMs?: number },
 ): Promise<VstepAttemptsResult> {
   const key = hubKey();
   if (!key) {
@@ -111,7 +112,7 @@ export async function fetchVstepAttempts(
   if (query.offset) url.searchParams.set("offset", String(query.offset));
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 10000);
   try {
     const res = await fetch(url.toString(), {
       method: "GET",

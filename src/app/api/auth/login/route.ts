@@ -15,7 +15,8 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 /**
- * Panel login against AdminPanel PostgreSQL (ADMIN / OFFICE / ACA / ACCOUNTANT / LEADER).
+ * Panel login against AdminPanel PostgreSQL
+ * (ADMIN / OFFICE / ACA / ACCOUNTANT / LEADER / TEACHER / TA).
  * Issues wewin_session (same secret/Domain as sibling WeWIN apps).
  */
 export async function POST(request: Request) {

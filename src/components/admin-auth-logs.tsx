@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Shield, Users } from "lucide-react";
-import { cachedFetch, peekCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 
 const AUTH_EVENTS_TTL_MS = 30_000;
 
@@ -72,11 +72,11 @@ export function AdminAuthLogs() {
         setData(cached);
         setError(null);
         setLoading(false);
-        return;
+        if (isCacheFresh(cacheKey)) return;
       }
     }
 
-    setLoading(true);
+    if (force || !peekCache<EventsResponse>(cacheKey)) setLoading(true);
     setError(null);
     try {
       const body = await cachedFetch<EventsResponse>(

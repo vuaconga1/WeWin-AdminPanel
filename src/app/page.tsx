@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { HubHome } from "@/components/hub-home";
+import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import { canViewSalePipeline, isAccountantRole } from "@/lib/session";
@@ -13,13 +14,7 @@ export default async function HomePage() {
   const salePipelineOnly = isAccountantRole(user.role);
   return (
     <AdminShell user={user} products={products} active="home">
-      <Suspense
-        fallback={
-          <div className="rounded-2xl border border-wewin-border bg-white p-8 text-center text-sm text-zinc-500">
-            Đang tải…
-          </div>
-        }
-      >
+      <Suspense fallback={<PanelLoadingFallback />}>
         <HubHome
           canViewSalePipeline={canViewSalePipeline(user.role)}
           salePipelineOnly={salePipelineOnly}

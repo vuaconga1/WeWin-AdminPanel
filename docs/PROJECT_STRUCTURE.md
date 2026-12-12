@@ -115,6 +115,7 @@ SSO embed: xem [`SSO.md`](./SSO.md).
 | `LEADER` | Panel gần full, không `/admin` accounts | `requirePanelApi` |
 | `OFFICE` / `ACA` | Operator panel | `requirePanelApi` |
 | `ACCOUNTANT` | Chủ yếu Sale Pipeline | `requireSalePipelineApi` (ACA bị chặn) |
+| `TEACHER` / `TA` | Panel login; tính năng chuyên biệt TBD | `requirePanelApi` (chưa Sale Pipeline / Academic / Contracts) |
 
 Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 
@@ -132,6 +133,7 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 | Sale pipeline | admin sale-pipeline view | `sale-pipeline-server.mjs`, internal sync |
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |
+| Zalo OA / Desk (sidebar) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa` · `/zalo?tab=desk` | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` (`/zalo-desk` redirects to `/zalo?tab=desk`) |
 
 ---
 

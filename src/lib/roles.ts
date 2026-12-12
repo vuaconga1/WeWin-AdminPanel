@@ -12,7 +12,9 @@ export function isPanelRole(role: string | null | undefined): boolean {
     role === "OFFICE" ||
     role === "ACA" ||
     role === "ACCOUNTANT" ||
-    role === "LEADER"
+    role === "LEADER" ||
+    role === "TEACHER" ||
+    role === "TA"
   );
 }
 
@@ -36,6 +38,16 @@ export function isLeaderRole(role: string | null | undefined): boolean {
   return role === "LEADER";
 }
 
+/** Teacher — panel login; product features TBD. */
+export function isTeacherRole(role: string | null | undefined): boolean {
+  return role === "TEACHER";
+}
+
+/** Teaching assistant — panel login; product features TBD. */
+export function isTaRole(role: string | null | undefined): boolean {
+  return role === "TA";
+}
+
 /** Roles that sync into Workspace HR directory (non-admin operators). */
 export function isHrDirectoryRole(role: string | null | undefined): boolean {
   return (
@@ -51,7 +63,7 @@ export function isNonAdminPanelRole(role: string | null | undefined): boolean {
   return isPanelRole(role) && !isAdminRole(role);
 }
 
-/** Sale Pipeline: ADMIN, OFFICE, ACCOUNTANT, LEADER. ACA never sees it. */
+/** Sale Pipeline: ADMIN, OFFICE, ACCOUNTANT, LEADER. ACA / TEACHER / TA never see it. */
 export function canViewSalePipeline(role: string | null | undefined): boolean {
   return (
     role === "ADMIN" ||

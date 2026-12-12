@@ -12,10 +12,14 @@ const PREVIEW_MAX = 500;
 const LIST_MESSAGE_TAKE = 80;
 const PROFILE_BACKFILL_MAX = 5;
 const SEND_URL = "https://openapi.zalo.me/v3.0/oa/message/cs";
+const UPLOAD_IMAGE_URL = "https://openapi.zalo.me/v2.0/oa/upload/image";
 const USER_DETAIL_URL = "https://openapi.zalo.me/v3.0/oa/user/detail";
 /** Keep webhook ack under Zalo's ~2s budget. */
 const PROFILE_FETCH_TIMEOUT_MS = 1_500;
 const PROFILE_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
+/** Official OA CS image limits (jpg/png). */
+export const ZALO_OA_IMAGE_MAX_BYTES = 1_048_576;
+const ZALO_OA_IMAGE_MIME = new Set(["image/jpeg", "image/jpg", "image/png"]);
 
 function previewOf(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -66,7 +70,28 @@ export type ZaloThreadMessage = {
 
 export type ZaloConversationDetail = ZaloConversationListItem & {
   messages: ZaloThreadMessage[];
+  hasMore: boolean;
 };
+
+function mapThreadMessage(m: {
+  id: string;
+  direction: string;
+  text: string;
+  mediaType: string | null;
+  mediaUrl: string | null;
+  sentAt: Date;
+  agentName: string | null;
+}): ZaloThreadMessage {
+  return {
+    id: m.id,
+    role: m.direction === "outbound" ? ("agent" as const) : ("customer" as const),
+    text: m.text,
+    at: m.sentAt.toISOString(),
+    mediaType: m.mediaType,
+    mediaUrl: m.mediaUrl,
+    ...(m.agentName ? { agentName: m.agentName } : {}),
+  };
+}
 
 function mapListRow(row: {
   id: string;
@@ -403,10 +428,24 @@ export async function listZaloConversations(opts: {
 
 export async function getZaloConversationDetail(
   id: string,
+  opts?: { before?: string | null; take?: number; forceEnrich?: boolean },
 ): Promise<ZaloConversationDetail | null> {
-  // Do not await OA user/detail here — it added 1–4s to every thread open.
-  // Soft backfill pushes profile:updated over Socket.IO when ready.
-  void enrichConversationProfile(id);
+  // Soft backfill by default; await only when operator forces profile refresh.
+  if (opts?.forceEnrich) {
+    await enrichConversationProfile(id, { force: true });
+  } else {
+    void enrichConversationProfile(id);
+  }
+
+  const take = Math.min(
+    Math.max(opts?.take ?? LIST_MESSAGE_TAKE, 1),
+    LIST_MESSAGE_TAKE,
+  );
+  let beforeAt: Date | null = null;
+  if (opts?.before) {
+    const d = new Date(opts.before);
+    if (!Number.isNaN(d.getTime())) beforeAt = d;
+  }
 
   const row = await prisma.zaloConversation.findUnique({
     where: { id },
@@ -419,34 +458,36 @@ export async function getZaloConversationDetail(
       lastMessagePreview: true,
       lastMessageAt: true,
       unreadCount: true,
-      messages: {
-        orderBy: { sentAt: "asc" },
-        take: LIST_MESSAGE_TAKE,
-        select: {
-          id: true,
-          direction: true,
-          text: true,
-          mediaType: true,
-          mediaUrl: true,
-          sentAt: true,
-          agentName: true,
-        },
-      },
     },
   });
   if (!row) return null;
 
+  // Latest page first (desc), then reverse for chronological UI.
+  const messagesDesc = await prisma.zaloMessage.findMany({
+    where: {
+      conversationId: id,
+      ...(beforeAt ? { sentAt: { lt: beforeAt } } : {}),
+    },
+    orderBy: { sentAt: "desc" },
+    take: take + 1,
+    select: {
+      id: true,
+      direction: true,
+      text: true,
+      mediaType: true,
+      mediaUrl: true,
+      sentAt: true,
+      agentName: true,
+    },
+  });
+  const hasMore = messagesDesc.length > take;
+  const page = hasMore ? messagesDesc.slice(0, take) : messagesDesc;
+  const messages = page.reverse().map(mapThreadMessage);
+
   return {
     ...mapListRow(row),
-    messages: row.messages.map((m) => ({
-      id: m.id,
-      role: m.direction === "outbound" ? ("agent" as const) : ("customer" as const),
-      text: m.text,
-      at: m.sentAt.toISOString(),
-      mediaType: m.mediaType,
-      mediaUrl: m.mediaUrl,
-      ...(m.agentName ? { agentName: m.agentName } : {}),
-    })),
+    messages,
+    hasMore,
   };
 }
 
@@ -557,6 +598,164 @@ export async function sendZaloReply(opts: {
     agentName: created.agentName || opts.agentName,
   };
 
+  const listItem: ZaloConversationListItem = {
+    id: conversation.id,
+    oaId: conversation.oaId,
+    userId: conversation.userId,
+    customerName: conversation.displayName,
+    avatarUrl: conversation.avatarUrl,
+    preview,
+    updatedAt: sentAt.toISOString(),
+    unread: 0,
+  };
+
+  publishMessageNew({
+    conversationId: conversation.id,
+    message,
+    conversation: listItem,
+  });
+  publishConversationUpsert(listItem);
+
+  return { message, conversation: listItem };
+}
+
+export async function sendZaloImage(opts: {
+  conversationId: string;
+  bytes: Buffer;
+  mimeType: string;
+  filename: string;
+  caption?: string;
+  agentUserId: string;
+  agentName: string;
+}): Promise<{ message: ZaloThreadMessage; conversation: ZaloConversationListItem }> {
+  const mime = opts.mimeType.toLowerCase().trim();
+  if (!ZALO_OA_IMAGE_MIME.has(mime)) throw new Error("INVALID_IMAGE_TYPE");
+  if (opts.bytes.length <= 0) throw new Error("EMPTY_FILE");
+  if (opts.bytes.length > ZALO_OA_IMAGE_MAX_BYTES) throw new Error("IMAGE_TOO_LARGE");
+
+  const caption = (opts.caption || "").trim().slice(0, 2000);
+  void getZaloServerConfig();
+
+  const [conversation, accessToken] = await Promise.all([
+    prisma.zaloConversation.findUnique({
+      where: { id: opts.conversationId },
+      select: {
+        id: true,
+        oaId: true,
+        userId: true,
+        displayName: true,
+        avatarUrl: true,
+      },
+    }),
+    getValidAccessToken(),
+  ]);
+  if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
+  if (!accessToken) throw new Error("ZALO_NOT_AUTHORIZED");
+
+  const form = new FormData();
+  const contentType = mime === "image/jpg" ? "image/jpeg" : mime;
+  const blob = new Blob([new Uint8Array(opts.bytes)], { type: contentType });
+  const safeName =
+    opts.filename.replace(/[^\w.\-]+/g, "_").slice(0, 80) ||
+    (mime.includes("png") ? "image.png" : "image.jpg");
+  form.append("file", blob, safeName);
+
+  const uploadRes = await fetch(UPLOAD_IMAGE_URL, {
+    method: "POST",
+    headers: { access_token: accessToken },
+    body: form,
+    signal: AbortSignal.timeout(20_000),
+    cache: "no-store",
+  });
+  const uploadJson = (await uploadRes.json().catch(() => null)) as {
+    error?: number;
+    message?: string;
+    data?: { attachment_id?: string };
+  } | null;
+  if (!uploadRes.ok || !uploadJson || uploadJson.error !== 0) {
+    throw new Error(uploadJson?.message || `ZALO_UPLOAD_FAILED_${uploadRes.status}`);
+  }
+  const attachmentId = (uploadJson.data?.attachment_id || "").trim();
+  if (!attachmentId) throw new Error("ZALO_UPLOAD_NO_ATTACHMENT");
+
+  const sendBody = {
+    recipient: { user_id: conversation.userId },
+    message: {
+      ...(caption ? { text: caption } : {}),
+      attachment: {
+        type: "template",
+        payload: {
+          template_type: "media",
+          elements: [
+            {
+              media_type: "image" as const,
+              attachment_id: attachmentId,
+            },
+          ],
+        },
+      },
+    },
+  };
+
+  const res = await fetch(SEND_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      access_token: accessToken,
+    },
+    body: JSON.stringify(sendBody),
+    signal: AbortSignal.timeout(15_000),
+    cache: "no-store",
+  });
+  const json = (await res.json().catch(() => null)) as {
+    error?: number;
+    message?: string;
+    data?: { message_id?: string };
+  } | null;
+  if (!res.ok || !json || json.error !== 0) {
+    throw new Error(json?.message || `ZALO_SEND_FAILED_${res.status}`);
+  }
+
+  const zaloMsgId = (json.data?.message_id || "").trim() || null;
+  const sentAt = new Date();
+  const text = caption || "[Ảnh]";
+  const preview = previewOf(text);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const msg = await tx.zaloMessage.create({
+      data: {
+        conversationId: conversation.id,
+        direction: "outbound",
+        text,
+        mediaType: "image",
+        mediaUrl: null,
+        zaloMsgId,
+        sentAt,
+        agentUserId: opts.agentUserId,
+        agentName: opts.agentName,
+      },
+      select: {
+        id: true,
+        text: true,
+        mediaType: true,
+        mediaUrl: true,
+        sentAt: true,
+        agentName: true,
+        direction: true,
+      },
+    });
+    await tx.zaloConversation.update({
+      where: { id: conversation.id },
+      data: {
+        lastMessagePreview: preview,
+        lastMessageAt: sentAt,
+        unreadCount: 0,
+      },
+    });
+    return msg;
+  });
+
+  const message = mapThreadMessage(created);
   const listItem: ZaloConversationListItem = {
     id: conversation.id,
     oaId: conversation.oaId,

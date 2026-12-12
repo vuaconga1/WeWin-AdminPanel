@@ -11,7 +11,7 @@ import type {
   DailyTalkSection,
   DailyTalkStaff,
 } from "@/lib/dailytalk-admin";
-import { cachedFetch, peekCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 
 const PANEL_TTL_MS = 30_000;
 
@@ -100,11 +100,11 @@ export function DailyTalkPanel({
         setData(cached);
         setError(null);
         setLoading(false);
-        return;
+        if (isCacheFresh(cacheKey)) return;
       }
     }
 
-    setLoading(true);
+    if (force || !peekCache<DailyTalkAdminResult>(cacheKey)) setLoading(true);
     setError(null);
     try {
       const body = await cachedFetch<DailyTalkAdminResult>(

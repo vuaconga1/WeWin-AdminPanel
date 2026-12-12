@@ -18,6 +18,10 @@ enum AdminRole {
   ACCOUNTANT
   /// Full panel except /admin and /admin/accounts.
   LEADER
+  /// Teacher — panel login; features TBD.
+  TEACHER
+  /// Teaching assistant — panel login; features TBD.
+  TA
 }
 
 enum AdminAuthEventType {
@@ -61,6 +65,7 @@ model AdminUser {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   authEvents      AdminAuthEvent[]
+  zaloDeskGrants  ZaloDeskAccountGrant[]
 
   @@index([email])
   @@index([username])
@@ -553,4 +558,129 @@ model SidebarNoticeCursor {
 
   @@id([userId, channel])
   @@index([channel, seenAt])
+}
+
+// ── Zalo Desk (personal multi-nick via zca-js; separate from OA inbox) ─────────
+
+enum ZaloDeskAccountStatus {
+  PENDING_QR
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum ZaloDeskPipelineStage {
+  NEW
+  CONTACTED
+  INTERESTED
+  CONVERTED
+  LOST
+}
+
+enum ZaloDeskThreadType {
+  USER
+  GROUP
+}
+
+enum ZaloDeskMsgDirection {
+  IN
+  OUT
+}
+
+/// Personal Zalo nick slot (unofficial zca-js / Softtynet session).
+model ZaloDeskAccount {
+  id            String                @id @default(cuid())
+  label         String                @default("Zalo nick")
+  displayName   String?
+  zaloOwnId     String?
+  avatarUrl     String?
+  status        ZaloDeskAccountStatus @default(DISCONNECTED)
+  /// AES-GCM blob: { imei, userAgent, cookies } — never expose to client.
+  sessionCipher String?               @db.Text
+  lastError     String?
+  /// Set after first-login history backfill (last N days). Null = not synced yet.
+  historySyncedAt DateTime?
+  createdById   String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  grants        ZaloDeskAccountGrant[]
+  conversations ZaloDeskConversation[]
+  contacts      ZaloDeskContact[]     @relation("ContactPrimaryAccount")
+
+  @@index([status])
+  @@index([zaloOwnId])
+  @@index([updatedAt])
+  @@index([historySyncedAt])
+}
+
+/// Which AdminUser may use a nick (ADMIN bypasses grants).
+model ZaloDeskAccountGrant {
+  id        String         @id @default(cuid())
+  accountId String
+  account   ZaloDeskAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  userId    String
+  user      AdminUser      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now())
+
+  @@unique([accountId, userId])
+  @@index([userId])
+}
+
+/// Light CRM contact keyed by Zalo user id.
+model ZaloDeskContact {
+  id               String                @id @default(cuid())
+  zaloUserId       String                @unique
+  displayName      String
+  phone            String?
+  pipelineStage    ZaloDeskPipelineStage @default(NEW)
+  tags             String[]              @default([])
+  ownerUserId      String?
+  primaryAccountId String?
+  primaryAccount   ZaloDeskAccount?      @relation("ContactPrimaryAccount", fields: [primaryAccountId], references: [id], onDelete: SetNull)
+  notes            String?               @db.VarChar(2000)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  @@index([pipelineStage, updatedAt])
+  @@index([ownerUserId])
+  @@index([primaryAccountId])
+}
+
+model ZaloDeskConversation {
+  id            String             @id @default(cuid())
+  accountId     String
+  account       ZaloDeskAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  threadId      String
+  threadType    ZaloDeskThreadType
+  title         String
+  avatarUrl     String?
+  lastMessageAt DateTime
+  lastPreview   String             @db.VarChar(500)
+  unreadCount   Int                @default(0)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  messages      ZaloDeskMessage[]
+
+  @@unique([accountId, threadId])
+  @@index([accountId, lastMessageAt(sort: Desc)])
+}
+
+model ZaloDeskMessage {
+  id             String              @id @default(cuid())
+  conversationId String
+  conversation   ZaloDeskConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  zaloMsgId      String?
+  cliMsgId       String?
+  direction      ZaloDeskMsgDirection
+  fromId         String
+  fromName       String
+  body           String              @db.Text
+  mediaUrl       String?
+  mediaType      String?
+  sentAt         DateTime
+  createdAt      DateTime            @default(now())
+
+  @@unique([zaloMsgId])
+  @@index([conversationId, sentAt])
+  @@index([sentAt])
 }

@@ -77,6 +77,7 @@ type RemoteList = {
  */
 export async function fetchExamAttempts(
   query: ExamAttemptsQuery,
+  opts?: { timeoutMs?: number },
 ): Promise<ExamAttemptsResult> {
   const key = hubKey();
   if (!key) {
@@ -99,7 +100,7 @@ export async function fetchExamAttempts(
   if (query.offset) url.searchParams.set("offset", String(query.offset));
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 10000);
   try {
     const res = await fetch(url.toString(), {
       method: "GET",

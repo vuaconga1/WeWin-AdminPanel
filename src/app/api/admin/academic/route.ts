@@ -1,14 +1,20 @@
 import { canViewAcademic } from "@/lib/academic-access";
+import { jsonResponse } from "@/lib/server-timing";
 import { getSessionUser } from "@/lib/session";
 import { branchSchema, periodSchema, profileSchema, sectionSchema } from "@/server/academic/contract";
 import { readAcademicClass, readAcademicOverview } from "@/server/academic/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-const reply = (status: number, body: object) =>
-  Response.json(body, { status, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
 
 export async function GET(request: Request) {
+  const started = performance.now();
+  const reply = (status: number, body: object) =>
+    jsonResponse(body, started, {
+      status,
+      headers: { "Cache-Control": "private, no-store", Vary: "Cookie" },
+    });
+
   const user = await getSessionUser();
   if (!user) return reply(401, { error: "LOGIN_REQUIRED" });
   if (!canViewAcademic(user.role)) return reply(403, { error: "FORBIDDEN_ROLE" });

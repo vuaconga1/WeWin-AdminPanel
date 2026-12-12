@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { aggregateDashboard } from "@/lib/aggregate-dashboard";
 import { requirePanelApi } from "@/lib/api-auth";
+import { jsonResponse } from "@/lib/server-timing";
 import { SessionError } from "@/lib/session";
 
 export const runtime = "nodejs";
 
 const NO_STORE = { "Cache-Control": "private, max-age=45" };
 
-export async function GET() {
+export async function GET(request: Request) {
+  const started = performance.now();
   try {
     const auth = await requirePanelApi();
     if (!auth.ok) {
@@ -17,8 +19,9 @@ export async function GET() {
       );
     }
 
-    const result = await aggregateDashboard();
-    return NextResponse.json(result, { headers: NO_STORE });
+    const fresh = new URL(request.url).searchParams.get("fresh") === "1";
+    const result = await aggregateDashboard({ fresh });
+    return jsonResponse(result, started, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof SessionError) {
       return NextResponse.json(

@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const html = await readFile(path.join(process.cwd(), "src/server/academic/index.html"), "utf8");
   return new Response(html, { headers: {
     "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "private, no-store",
+      "Cache-Control": "private, max-age=300",
     "X-Frame-Options": "SAMEORIGIN",
     Vary: "Cookie",
   } });

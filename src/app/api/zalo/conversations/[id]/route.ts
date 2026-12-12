@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { requirePanelApi } from "@/lib/api-auth";
-import { zaloConversationIdSchema } from "@/lib/zalo/schemas";
+import {
+  zaloConversationIdSchema,
+  zaloMessagesQuerySchema,
+} from "@/lib/zalo/schemas";
 import {
   getZaloConversationDetail,
   markZaloConversationRead,
@@ -13,7 +16,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_request: Request, ctx: Ctx) {
+export async function GET(request: Request, ctx: Ctx) {
   const auth = await requirePanelApi();
   if (!auth.ok) {
     return NextResponse.json(
@@ -30,7 +33,24 @@ export async function GET(_request: Request, ctx: Ctx) {
     );
   }
 
-  const conversation = await getZaloConversationDetail(idParsed.data);
+  const url = new URL(request.url);
+  const query = zaloMessagesQuerySchema.safeParse({
+    before: url.searchParams.get("before") ?? undefined,
+    take: url.searchParams.get("take") ?? undefined,
+    refreshProfile: url.searchParams.get("refreshProfile") ?? undefined,
+  });
+  if (!query.success) {
+    return NextResponse.json(
+      { code: "INVALID_QUERY" },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
+  const conversation = await getZaloConversationDetail(idParsed.data, {
+    before: query.data.before,
+    take: query.data.take,
+    forceEnrich: query.data.refreshProfile,
+  });
   if (!conversation) {
     return NextResponse.json(
       { code: "NOT_FOUND" },

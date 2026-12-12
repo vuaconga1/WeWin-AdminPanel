@@ -31,6 +31,8 @@ export {
   isNonAdminPanelRole,
   isOfficeRole,
   isPanelRole,
+  isTaRole,
+  isTeacherRole,
 } from "@/lib/roles";
 
 function sessionSecret(): string {

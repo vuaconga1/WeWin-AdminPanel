@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, no-store",
+      "Cache-Control": "private, max-age=300",
       Vary: "Cookie",
     },
   });

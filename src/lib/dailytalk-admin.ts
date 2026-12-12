@@ -158,15 +158,17 @@ function hubCacheKey(query: DailyTalkAdminQuery): string {
  */
 export async function fetchDailyTalkAdmin(
   query: DailyTalkAdminQuery,
+  opts?: { timeoutMs?: number },
 ): Promise<DailyTalkAdminResult> {
   const cacheKey = hubCacheKey(query);
   const hit = hubCache.get(cacheKey);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
 
-  const existing = hubInflight.get(cacheKey);
+  const flightKey = opts?.timeoutMs ? `${cacheKey}:t${opts.timeoutMs}` : cacheKey;
+  const existing = hubInflight.get(flightKey);
   if (existing) return existing;
 
-  const promise = fetchDailyTalkAdminUncached(query)
+  const promise = fetchDailyTalkAdminUncached(query, opts?.timeoutMs)
     .then((value) => {
       if (value.source.ok) {
         hubCache.set(cacheKey, {
@@ -177,15 +179,16 @@ export async function fetchDailyTalkAdmin(
       return value;
     })
     .finally(() => {
-      if (hubInflight.get(cacheKey) === promise) hubInflight.delete(cacheKey);
+      if (hubInflight.get(flightKey) === promise) hubInflight.delete(flightKey);
     });
 
-  hubInflight.set(cacheKey, promise);
+  hubInflight.set(flightKey, promise);
   return promise;
 }
 
 async function fetchDailyTalkAdminUncached(
   query: DailyTalkAdminQuery,
+  timeoutMs = 12000,
 ): Promise<DailyTalkAdminResult> {
   const generatedAt = new Date().toISOString();
   const section = query.section;
@@ -214,7 +217,7 @@ async function fetchDailyTalkAdminUncached(
   if (query.take) url.searchParams.set("take", String(query.take));
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url.toString(), {
       method: "GET",

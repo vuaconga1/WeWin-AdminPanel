@@ -81,6 +81,12 @@ const PRODUCT_META: Record<
 
 /** Hub list page size for unique-user sampling (hub max ~100). */
 const TAKE = 100;
+const OVERVIEW_TTL_MS = 45_000;
+const OVERVIEW_HUB_TIMEOUT_MS = 4_000;
+
+type OverviewCacheEntry = { expiresAt: number; value: DashboardOverview };
+let overviewCache: OverviewCacheEntry | null = null;
+let overviewInflight: Promise<DashboardOverview> | null = null;
 
 function userKey(row: {
   studentName?: string | null;
@@ -237,26 +243,99 @@ async function listLocalChineseAttempts(): Promise<{
 
 /**
  * Lean multi-product hub overview for AdminPanel home.
- * Fetches hubs in parallel — no deep clone of payloads.
+ * Hubs run with a short timeout and fail independently so one slow product
+ * does not hold the rest. Successful overviews are cached in-process.
  */
-export async function aggregateDashboard(): Promise<DashboardOverview> {
+export async function aggregateDashboard(opts?: {
+  fresh?: boolean;
+}): Promise<DashboardOverview> {
+  if (!opts?.fresh && overviewCache && overviewCache.expiresAt > Date.now()) {
+    return overviewCache.value;
+  }
+  if (!opts?.fresh && overviewInflight) return overviewInflight;
+
+  const run = buildDashboardOverview().then((value) => {
+    if (value.stats.sourcesOk > 0) {
+      overviewCache = { value, expiresAt: Date.now() + OVERVIEW_TTL_MS };
+    }
+    return value;
+  });
+
+  if (opts?.fresh) return run;
+
+  let current: Promise<DashboardOverview> | null = null;
+  current = run.finally(() => {
+    if (overviewInflight === current) overviewInflight = null;
+  });
+  overviewInflight = current;
+  return current;
+}
+
+async function buildDashboardOverview(): Promise<DashboardOverview> {
   const [
-    placement,
-    exam,
-    toeic,
-    vstep,
-    dailyTalk,
-    dailyTalkActivity,
-    chinese,
-  ] = await Promise.all([
-    aggregatePlacement({ source: "all", take: TAKE }),
-    fetchExamAttempts({ take: TAKE, status: "all" }),
-    fetchToeicAttempts({ take: TAKE, status: "all" }),
-    fetchVstepAttempts({ take: TAKE, status: "all" }),
-    fetchDailyTalkAdmin({ section: "overview" }),
-    fetchDailyTalkAdmin({ section: "activity", take: 20 }),
+    placementResult,
+    examResult,
+    toeicResult,
+    vstepResult,
+    dailyTalkResult,
+    dailyTalkActivityResult,
+    chineseResult,
+  ] = await Promise.allSettled([
+    aggregatePlacement(
+      { source: "all", take: TAKE },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
+    fetchExamAttempts(
+      { take: TAKE, status: "all" },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
+    fetchToeicAttempts(
+      { take: TAKE, status: "all" },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
+    fetchVstepAttempts(
+      { take: TAKE, status: "all" },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
+    fetchDailyTalkAdmin(
+      { section: "overview" },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
+    fetchDailyTalkAdmin(
+      { section: "activity", take: 20 },
+      { timeoutMs: OVERVIEW_HUB_TIMEOUT_MS },
+    ),
     listLocalChineseAttempts(),
   ]);
+
+  const placement =
+    placementResult.status === "fulfilled"
+      ? placementResult.value
+      : failedPlacement();
+  const exam =
+    examResult.status === "fulfilled" ? examResult.value : failedExam();
+  const toeic =
+    toeicResult.status === "fulfilled" ? toeicResult.value : failedToeic();
+  const vstep =
+    vstepResult.status === "fulfilled" ? vstepResult.value : failedVstep();
+  const dailyTalk =
+    dailyTalkResult.status === "fulfilled"
+      ? dailyTalkResult.value
+      : failedDailyTalk("overview");
+  const dailyTalkActivity =
+    dailyTalkActivityResult.status === "fulfilled"
+      ? dailyTalkActivityResult.value
+      : failedDailyTalk("activity");
+  const chinese =
+    chineseResult.status === "fulfilled"
+      ? chineseResult.value
+      : {
+          items: [] as DashboardActivityItem[],
+          count: 0,
+          uniqueUsers: 0,
+          ok: false,
+          error: "CHINESE_LOCAL_FAILED",
+        };
 
   const recent: DashboardActivityItem[] = [];
   const scoreSamples: number[] = [];
@@ -539,5 +618,61 @@ export async function aggregateDashboard(): Promise<DashboardOverview> {
     byProduct,
     last7Days: buildLast7Days(dayTimestamps),
     recent: recent.slice(0, 12),
+  };
+}
+
+function failedPlacement(): Awaited<ReturnType<typeof aggregatePlacement>> {
+  return {
+    generatedAt: new Date().toISOString(),
+    items: [],
+    stats: {
+      total: 0,
+      byBranch: { NTL: 0, XVNT: 0 },
+      bySource: { ielts: 0, cambridge: 0 },
+    },
+    sources: {
+      ielts: { ok: false, error: "HUB_FAILED" },
+      cambridge: { ok: false, error: "HUB_FAILED" },
+    },
+  };
+}
+
+function failedExam(): Awaited<ReturnType<typeof fetchExamAttempts>> {
+  return {
+    generatedAt: new Date().toISOString(),
+    items: [],
+    stats: { total: 0, submitted: 0, draft: 0 },
+    source: { ok: false, error: "HUB_FAILED" },
+  };
+}
+
+function failedToeic(): Awaited<ReturnType<typeof fetchToeicAttempts>> {
+  return {
+    generatedAt: new Date().toISOString(),
+    items: [],
+    stats: { total: 0, submitted: 0, active: 0, expired: 0 },
+    source: { ok: false, error: "HUB_FAILED" },
+  };
+}
+
+function failedVstep(): Awaited<ReturnType<typeof fetchVstepAttempts>> {
+  return {
+    generatedAt: new Date().toISOString(),
+    items: [],
+    stats: { total: 0, submitted: 0, active: 0, expired: 0 },
+    source: { ok: false, error: "HUB_FAILED" },
+  };
+}
+
+function failedDailyTalk(
+  section: "overview" | "activity",
+): Awaited<ReturnType<typeof fetchDailyTalkAdmin>> {
+  return {
+    generatedAt: new Date().toISOString(),
+    section,
+    source: { ok: false, error: "HUB_FAILED" },
+    stats: { leads: 0, active: 0, paused: 0, support: 0 },
+    supportPreview: [],
+    groups: [],
   };
 }

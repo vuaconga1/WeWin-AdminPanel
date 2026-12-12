@@ -151,7 +151,7 @@ async function fetchRemoteHub(
   hubUrl: string,
   publicOrigin: string,
   query: PlacementQuery,
-  opts?: { sessionToken?: string | null },
+  opts?: { sessionToken?: string | null; timeoutMs?: number },
 ): Promise<{
   items: HubPlacementItem[];
   status: { ok: boolean; error?: string };
@@ -194,7 +194,10 @@ async function fetchRemoteHub(
 
   const controller = new AbortController();
   // Cold Vercel hubs often need >8s; keep under dashboard Promise.all budget.
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(
+    () => controller.abort(),
+    opts?.timeoutMs ?? 12000,
+  );
   try {
     const res = await fetch(url.toString(), {
       method: "GET",
@@ -321,6 +324,7 @@ async function listLocalPlacement(
  */
 export async function aggregatePlacement(
   query: PlacementQuery,
+  opts?: { timeoutMs?: number },
 ): Promise<AggregatedPlacement> {
   const take = query.take ?? 50;
   const sourceFilter = query.source;
@@ -345,6 +349,7 @@ export async function aggregatePlacement(
     ieltsHub
       ? fetchRemoteHub("ielts", ieltsHub, ieltsPublicOrigin(), query, {
           sessionToken,
+          timeoutMs: opts?.timeoutMs,
         })
       : Promise.resolve(null),
     cambridgeHub
@@ -353,7 +358,7 @@ export async function aggregatePlacement(
           cambridgeHub,
           cambridgePublicOrigin(cambridgeHub),
           query,
-          { sessionToken },
+          { sessionToken, timeoutMs: opts?.timeoutMs },
         )
       : Promise.resolve(null),
   ]);

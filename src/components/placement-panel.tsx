@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { getMessages, t } from "@/i18n/get-messages";
 import type { AggregatedPlacement } from "@/lib/aggregate-placement";
-import { cachedFetch, peekCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 
 const PANEL_TTL_MS = 45_000;
 
@@ -82,11 +82,11 @@ export function PlacementPanel({
         setData(cached);
         setError(null);
         setLoading(false);
-        return;
+        if (isCacheFresh(cacheKey)) return;
       }
     }
 
-    setLoading(true);
+    if (force || !peekCache<AggregatedPlacement>(cacheKey)) setLoading(true);
     setError(null);
     try {
       const body = await cachedFetch<AggregatedPlacement>(

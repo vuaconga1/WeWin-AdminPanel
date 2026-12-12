@@ -52,7 +52,10 @@ System crontab (Asia/Ho_Chi_Minh):
 
 ```cron
 5 0 * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://admin.wewin.edu.vn/api/cron/cleanup-ticket-photos >/dev/null 2>&1
+20 3 * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://admin.wewin.edu.vn/api/cron/cleanup-zalo-desk-media >/dev/null 2>&1
 ```
+
+Desk media cron clears stale `mediaUrl` on old messages (default 30 days); chat text rows stay.
 
 Root `vercel.json` (if present) is unused legacy — production cron is system crontab only.
 

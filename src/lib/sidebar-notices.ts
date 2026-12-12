@@ -2,7 +2,9 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import { PRODUCT_IDS, type ProductId } from "@/lib/products";
+import { isAdminRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
+import { canAccessZaloDesk } from "@/lib/zalo-desk/access-client";
 import { normalizeEmail, normalizeVi } from "@/lib/workspace/constants";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
 
@@ -53,8 +55,20 @@ async function countUnseenBugTickets(userId: string): Promise<number> {
   });
 }
 
-async function sumZaloUnread(): Promise<number> {
+async function sumZaloOaUnread(): Promise<number> {
   const agg = await prisma.zaloConversation.aggregate({
+    _sum: { unreadCount: true },
+  });
+  return agg._sum.unreadCount ?? 0;
+}
+
+/** Desk unread scoped to nicks the user may operate (ADMIN = all). */
+async function sumZaloDeskUnread(user: SessionUser): Promise<number> {
+  if (!canAccessZaloDesk(user.role)) return 0;
+  const agg = await prisma.zaloDeskConversation.aggregate({
+    where: isAdminRole(user.role)
+      ? undefined
+      : { account: { grants: { some: { userId: user.id } } } },
     _sum: { unreadCount: true },
   });
   return agg._sum.unreadCount ?? 0;
@@ -65,7 +79,7 @@ async function sumZaloUnread(): Promise<number> {
  * Workspace = open tasks assigned to the user.
  * Tickets.work = BugTickets newer than the user's tickets watermark (visit /tickets → seen).
  * Tickets.news = unread feature announcements.
- * Zalo.news = sum of conversation unreadCount (clears when threads are marked read).
+ * Zalo.news = OA + Desk unreadCount sum (clears when threads are marked read).
  * Product tabs mirror workspace/features when the system / project / task name matches.
  */
 export async function getSidebarNotices(
@@ -77,27 +91,30 @@ export async function getSidebarNotices(
     assignees: { some: { email } },
   };
 
-  const [taskNames, featureGroups, unseenBugs, zaloUnread] = await Promise.all([
-    email
-      ? prisma.workspaceTask.findMany({
-          where: openTasks,
-          select: {
-            name: true,
-            project: { select: { name: true } },
-          },
-          take: TASK_NAME_TAKE,
-        })
-      : Promise.resolve(
-          [] as { name: string; project: { name: string } | null }[],
-        ),
-    prisma.featureAnnouncement.groupBy({
-      by: ["system"],
-      where: { reads: { none: { userId: user.id } } },
-      _count: { _all: true },
-    }),
-    countUnseenBugTickets(user.id),
-    sumZaloUnread(),
-  ]);
+  const [taskNames, featureGroups, unseenBugs, zaloOa, zaloDesk] =
+    await Promise.all([
+      email
+        ? prisma.workspaceTask.findMany({
+            where: openTasks,
+            select: {
+              name: true,
+              project: { select: { name: true } },
+            },
+            take: TASK_NAME_TAKE,
+          })
+        : Promise.resolve(
+            [] as { name: string; project: { name: string } | null }[],
+          ),
+      prisma.featureAnnouncement.groupBy({
+        by: ["system"],
+        where: { reads: { none: { userId: user.id } } },
+        _count: { _all: true },
+      }),
+      countUnseenBugTickets(user.id),
+      sumZaloOaUnread(),
+      sumZaloDeskUnread(user),
+    ]);
+  const zaloUnread = zaloOa + zaloDesk;
 
   // Only hit count() when the capped scan actually reached the limit.
   const workspaceWork =
@@ -140,6 +157,8 @@ export async function getSidebarNotices(
       news: ticketNews,
     },
     zalo: zaloUnread > 0 ? { work: 0, news: zaloUnread } : EMPTY,
+    zaloOa,
+    zaloDesk,
     products: productOut,
   };
 }

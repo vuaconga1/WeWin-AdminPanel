@@ -87,6 +87,7 @@ type RemoteList = {
  */
 export async function fetchToeicAttempts(
   query: ToeicAttemptsQuery,
+  opts?: { timeoutMs?: number },
 ): Promise<ToeicAttemptsResult> {
   const key = hubKey();
   if (!key) {
@@ -105,7 +106,7 @@ export async function fetchToeicAttempts(
   if (query.offset) url.searchParams.set("offset", String(query.offset));
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 10000);
   try {
     const res = await fetch(url.toString(), {
       method: "GET",

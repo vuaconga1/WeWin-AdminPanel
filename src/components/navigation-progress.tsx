@@ -1,5 +1,6 @@
 "use client";
 
+import { Loader2 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -124,19 +125,37 @@ export function NavigationProgress() {
   }, []);
 
   return (
-    <div
-      className="pointer-events-none fixed inset-x-0 top-16 z-50 h-0.5 overflow-hidden"
-      role="progressbar"
-      aria-label="Đang chuyển trang"
-      aria-hidden={!visible}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={visible ? Math.round(progress) : 0}
-    >
+    <>
       <div
-        className="h-full bg-wewin-gold shadow-[0_0_10px_rgb(212_175_55/0.85)] transition-[width,opacity] duration-200 ease-out"
-        style={{ width: `${progress}%`, opacity: visible ? 1 : 0 }}
-      />
-    </div>
+        className="pointer-events-none fixed inset-x-0 top-16 z-50 h-0.5 overflow-hidden"
+        role="progressbar"
+        aria-label="Đang chuyển trang"
+        aria-hidden={!visible}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={visible ? Math.round(progress) : 0}
+      >
+        <div
+          className="h-full bg-wewin-gold shadow-[0_0_10px_rgb(212_175_55/0.85)] transition-[width,opacity] duration-200 ease-out"
+          style={{ width: `${progress}%`, opacity: visible ? 1 : 0 }}
+        />
+      </div>
+      {visible && progress < 100 ? (
+        <div
+          className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-wewin-bg/35 backdrop-blur-[1px]"
+          role="status"
+          aria-live="polite"
+          aria-label="Đang tải trang"
+        >
+          <div className="flex flex-col items-center rounded-2xl border border-wewin-border/80 bg-white/95 px-6 py-5 shadow-sm">
+            <Loader2
+              className="h-8 w-8 text-wewin-navy motion-safe:animate-spin"
+              aria-hidden
+            />
+            <p className="mt-2 text-sm font-medium text-zinc-500">Đang tải…</p>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -8,8 +8,8 @@ Adoption checklist (current repo status): [`docs/EPES-CHECKLIST.md`](docs/EPES-C
 
 Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products (IELTS, Cambridge, TOEIC, VSTEP, DailyTalk, Chinese) plus internal modules:
 - **SSO & Hub BFF:** Issues `wewin_session` and mints short-lived embed SSO tokens (`/api/sso/embed`, `/api/cambridge-sso`, `/api/sso/attempt`) — see [`docs/SSO.md`](docs/SSO.md).
-- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Academic / Sale Pipeline / Working Schedule sync & views.
-- **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: system crontab → `/api/cron/cleanup-ticket-photos`.
+- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Zalo at `/zalo?tab=oa` (OA) and `/zalo?tab=desk` (Desk sidebar items; Desk = personal multi-nick via Softtynet `zca-js` alias; offline catch-up + live store; media URL purge ~60d; ToS risk; `/zalo-desk` redirects to `?tab=desk`), Academic / Sale Pipeline / Working Schedule sync & views.
+- **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: ticket photos + `/api/cron/cleanup-zalo-desk-media` (default media retention 60 days).
 
 ## Stack
 
@@ -22,7 +22,7 @@ Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products 
 
 | Task | Command |
 |---|---|
-| Dev server | `npm run dev` (`node server.mjs` — Next + Zalo Socket.IO, `http://localhost:3000`) |
+| Dev server | `npm run dev` (`node server.mjs` — Next + Zalo OA/Desk Socket.IO, `http://localhost:3000`) |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) |
 | Lint | `npm run lint` (`eslint`) |
 | Production | `npm run build` then `npm start` (`node server.mjs`, set `PORT`/`NODE_ENV`; VPS uses PM2 `:3002`) |
@@ -56,7 +56,7 @@ docs/
 
 1. **Auth & role guards on every protected surface:**
    - RSC pages: `requirePanelPage(returnPath)` or `requireAdminPage(returnPath)` (`src/lib/require-admin-page.ts`).
-   - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` is rejected from Sale Pipeline.
+   - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `TEACHER` / `TA` are rejected from Sale Pipeline.
    - Never trust `userId` or `role` sent from client requests.
 2. **Server vs Client boundaries:**
    - Keep `"use client"` at interactive leaves. Never import DB (`@/lib/db`), secrets, or `server-only` modules into Client Components.

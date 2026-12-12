@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Eye, MessageSquare, X } from "lucide-react";
-import { cachedFetch, peekCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 import type {
   FastbotsChatDetail,
   FastbotsChatListResult,
@@ -103,11 +103,11 @@ export function FastbotsChats({ hideHero = false }: Props) {
           setData(cached);
           setError(null);
           setLoading(false);
-          return;
+          if (isCacheFresh(url)) return;
         }
       }
 
-      setLoading(true);
+      if (force || !peekCache<FastbotsChatListResult>(url)) setLoading(true);
       setError(null);
       try {
         const result = await cachedFetch<FastbotsChatListResult>(

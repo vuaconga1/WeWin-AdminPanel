@@ -1,7 +1,8 @@
 /**
- * Custom Node server: Next.js + Socket.IO for Zalo OA inbox realtime.
+ * Custom Node server: Next.js + Socket.IO for Zalo OA inbox + Zalo Desk realtime.
  * Must run with plain `node` (not tsx) so Next AsyncLocalStorage stays intact.
  */
+import "./ws-env.mjs";
 import { createServer } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { parse } from "node:url";
@@ -15,7 +16,9 @@ const require = createRequire(import.meta.url);
 require("@next/env").loadEnvConfig(process.cwd());
 
 const ZALO_SOCKET_PATH = "/api/zalo/realtime";
+const ZALO_DESK_SOCKET_PATH = "/api/zalo-desk/realtime";
 const ZALO_ROOM_PANEL = "panel:zalo";
+const ZALO_DESK_ROOM_PANEL = "panel:zalo-desk";
 const COOKIE_NAME = "wewin_session";
 
 const PANEL_ROLES = new Set([
@@ -24,7 +27,11 @@ const PANEL_ROLES = new Set([
   "ACA",
   "ACCOUNTANT",
   "LEADER",
+  "TEACHER",
+  "TA",
 ]);
+
+const ZALO_DESK_ROLES = new Set(["ADMIN", "OFFICE", "LEADER"]);
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname = process.env.HOSTNAME || "0.0.0.0";
@@ -69,9 +76,7 @@ function decodeSession(token) {
   }
 }
 
-function attachZaloRealtime(io) {
-  globalThis.__wewinZaloIo = io;
-
+function attachAuth(io, roleAllowlist) {
   io.use((socket, nextAuth) => {
     try {
       const raw = socket.request.headers.cookie || "";
@@ -86,12 +91,21 @@ function attachZaloRealtime(io) {
         nextAuth(new Error("UNAUTHORIZED"));
         return;
       }
+      if (roleAllowlist && !roleAllowlist.has(user.role)) {
+        nextAuth(new Error("FORBIDDEN"));
+        return;
+      }
       socket.data.user = user;
       nextAuth();
     } catch {
       nextAuth(new Error("UNAUTHORIZED"));
     }
   });
+}
+
+function attachZaloRealtime(io) {
+  globalThis.__wewinZaloIo = io;
+  attachAuth(io, null);
 
   io.on("connection", (socket) => {
     void socket.join(ZALO_ROOM_PANEL);
@@ -110,6 +124,47 @@ function attachZaloRealtime(io) {
   });
 }
 
+function attachZaloDeskRealtime(io) {
+  globalThis.__wewinZaloDeskIo = io;
+  attachAuth(io, ZALO_DESK_ROLES);
+
+  io.on("connection", (socket) => {
+    void socket.join(ZALO_DESK_ROOM_PANEL);
+
+    socket.on("conversation:join", (conversationId) => {
+      if (typeof conversationId !== "string" || !conversationId.trim()) return;
+      const id = conversationId.trim().slice(0, 64);
+      void socket.join(`conversation:${id}`);
+    });
+
+    socket.on("conversation:leave", (conversationId) => {
+      if (typeof conversationId !== "string" || !conversationId.trim()) return;
+      const id = conversationId.trim().slice(0, 64);
+      void socket.leave(`conversation:${id}`);
+    });
+
+    socket.on("account:join", (accountId) => {
+      if (typeof accountId !== "string" || !accountId.trim()) return;
+      const id = accountId.trim().slice(0, 64);
+      void socket.join(`account:${id}`);
+    });
+
+    socket.on("account:leave", (accountId) => {
+      if (typeof accountId !== "string" || !accountId.trim()) return;
+      const id = accountId.trim().slice(0, 64);
+      void socket.leave(`account:${id}`);
+    });
+  });
+}
+
+function isSocketPath(url, socketPath) {
+  return (
+    url === socketPath ||
+    url.startsWith(`${socketPath}?`) ||
+    url.startsWith(`${socketPath}/`)
+  );
+}
+
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
 
@@ -125,17 +180,23 @@ app
       cors: { origin: false },
       transports: ["polling", "websocket"],
     });
-
     attachZaloRealtime(io);
+
+    const deskIo = new SocketServer(server, {
+      path: ZALO_DESK_SOCKET_PATH,
+      addTrailingSlash: false,
+      cors: { origin: false },
+      transports: ["polling", "websocket"],
+    });
+    attachZaloDeskRealtime(deskIo);
 
     server.on("request", (req, res) => {
       try {
         const url = req.url || "/";
-        // Engine.IO already claimed this path — do not let Next 404 it.
+        // Engine.IO already claimed these paths — do not let Next 404 them.
         if (
-          url === ZALO_SOCKET_PATH ||
-          url.startsWith(`${ZALO_SOCKET_PATH}?`) ||
-          url.startsWith(`${ZALO_SOCKET_PATH}/`)
+          isSocketPath(url, ZALO_SOCKET_PATH) ||
+          isSocketPath(url, ZALO_DESK_SOCKET_PATH)
         ) {
           return;
         }
@@ -150,7 +211,7 @@ app
 
     server.listen(port, hostname, () => {
       console.log(
-        `> Ready on http://${hostname}:${port} (Socket.IO ${ZALO_SOCKET_PATH})`,
+        `> Ready on http://${hostname}:${port} (Socket.IO ${ZALO_SOCKET_PATH}, ${ZALO_DESK_SOCKET_PATH})`,
       );
     });
   })

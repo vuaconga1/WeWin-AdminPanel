@@ -4,7 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
-import { cachedFetch, peekCache, setCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache, setCache } from "@/lib/client-cache";
 import {
   HR_POSITION_OPTIONS,
   HR_TEAM_OPTIONS,
@@ -164,7 +164,9 @@ export function WorkspaceApp() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const [board, setBoard] = useState<Board | null>(null);
+  const [board, setBoard] = useState<Board | null>(() =>
+    peekCache<Board>(BOARD_CACHE_KEY),
+  );
   const [page, setPage] = useState<PageKey>(() => parseWorkspacePage(tabParam));
   const goToPage = useCallback(
     (next: PageKey) => {
@@ -279,10 +281,10 @@ export function WorkspaceApp() {
         syncProfileForm(cached);
         setLoadError(null);
         setBusy(false);
-        return;
+        if (isCacheFresh(BOARD_CACHE_KEY)) return;
       }
     }
-    setBusy(true);
+    if (!peekCache<Board>(BOARD_CACHE_KEY)) setBusy(true);
     setLoadError(null);
     try {
       const next = await cachedFetch<Board>(

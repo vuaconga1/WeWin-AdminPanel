@@ -16,13 +16,21 @@ import { AvatarCropDialog } from "@/components/avatar-crop-dialog";
 import {
   cachedFetch,
   invalidateCachePrefix,
+  isCacheFresh,
   peekCache,
 } from "@/lib/client-cache";
 
 const USERS_CACHE_PREFIX = "/api/admin/users";
 const USERS_TTL_MS = 30_000;
 
-type AdminRole = "ADMIN" | "OFFICE" | "ACA" | "ACCOUNTANT" | "LEADER";
+type AdminRole =
+  | "ADMIN"
+  | "OFFICE"
+  | "ACA"
+  | "ACCOUNTANT"
+  | "LEADER"
+  | "TEACHER"
+  | "TA";
 
 type AccountRow = {
   id: string;
@@ -67,6 +75,8 @@ const ROLE_LABEL: Record<AdminRole, string> = {
   ACA: "ACA",
   ACCOUNTANT: "Kế toán",
   LEADER: "Leader",
+  TEACHER: "Teacher",
+  TA: "TA",
 };
 
 const ROLE_CLASS: Record<AdminRole, string> = {
@@ -75,6 +85,8 @@ const ROLE_CLASS: Record<AdminRole, string> = {
   ACA: "bg-violet-100 text-violet-800 border-violet-200",
   ACCOUNTANT: "bg-emerald-100 text-emerald-800 border-emerald-200",
   LEADER: "bg-orange-100 text-orange-800 border-orange-200",
+  TEACHER: "bg-teal-100 text-teal-800 border-teal-200",
+  TA: "bg-cyan-100 text-cyan-800 border-cyan-200",
 };
 
 const FIELD_ERROR: Record<string, string> = {
@@ -170,11 +182,11 @@ export function AdminAccounts({ currentUserId }: Props) {
         setData(cached);
         setError(null);
         setLoading(false);
-        return;
+        if (isCacheFresh(cacheKey)) return;
       }
     }
 
-    setLoading(true);
+    if (force || !peekCache<ListResponse>(cacheKey)) setLoading(true);
     setError(null);
     try {
       const body = await cachedFetch<ListResponse>(
@@ -554,6 +566,8 @@ export function AdminAccounts({ currentUserId }: Props) {
               <option value="ACA">ACA</option>
               <option value="ACCOUNTANT">Kế toán</option>
               <option value="LEADER">Leader</option>
+              <option value="TEACHER">Teacher</option>
+              <option value="TA">TA</option>
             </select>
           </label>
           <div className="flex gap-2">
@@ -812,6 +826,8 @@ export function AdminAccounts({ currentUserId }: Props) {
                     <option value="ACA">ACA</option>
                     <option value="ACCOUNTANT">Kế toán</option>
                     <option value="LEADER">Leader</option>
+                    <option value="TEACHER">Teacher</option>
+                    <option value="TA">TA</option>
                     <option value="ADMIN">Admin</option>
                   </select>
                 </label>

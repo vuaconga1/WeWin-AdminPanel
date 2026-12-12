@@ -45,12 +45,21 @@ body {
 }
 
 .wewin-sidebar-rail {
+  position: relative;
+  z-index: 20;
   width: var(--wewin-sidebar-width);
+  overflow-x: hidden;
   transition: width 250ms ease;
 }
 
 .wewin-sidebar-rail[data-collapsed="true"] {
   width: var(--wewin-sidebar-collapsed-width);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wewin-sidebar-rail {
+    transition: none;
+  }
 }
 
 .wewin-sidebar-surface {

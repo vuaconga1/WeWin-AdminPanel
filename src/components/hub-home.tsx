@@ -18,7 +18,7 @@ import type {
   DashboardOverview,
   DashboardProductId,
 } from "@/lib/aggregate-dashboard";
-import { cachedFetch, peekCache } from "@/lib/client-cache";
+import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 import { CAMBRIDGE_PLACEMENT_ADMIN_HREF } from "@/lib/products";
 
 const DASHBOARD_CACHE_KEY = "/api/dashboard";
@@ -324,18 +324,23 @@ export function HubHome({
           setData(cached);
           setError(null);
           setLoading(false);
-          return;
+          if (isCacheFresh(DASHBOARD_CACHE_KEY)) return;
         }
       }
-      setLoading(true);
+      if (!peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY)) {
+        setLoading(true);
+      }
       setError(null);
       try {
         const body = await cachedFetch<DashboardOverview>(
           DASHBOARD_CACHE_KEY,
           async () => {
-            const res = await fetch(DASHBOARD_CACHE_KEY, {
-              cache: force ? "no-store" : "default",
-            });
+            const res = await fetch(
+              force ? "/api/dashboard?fresh=1" : "/api/dashboard",
+              {
+                cache: force ? "no-store" : "default",
+              },
+            );
             const json = (await res.json().catch(() => null)) as
               | DashboardOverview
               | { code?: string; error?: string }
@@ -359,7 +364,7 @@ export function HubHome({
             ? err.message
             : "Không tải được dashboard.",
         );
-        setData(null);
+        if (!peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY)) setData(null);
       } finally {
         setLoading(false);
       }

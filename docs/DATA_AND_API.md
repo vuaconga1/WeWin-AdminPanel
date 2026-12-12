@@ -91,7 +91,11 @@ Không trả stack, SQL, hay chi tiết hạ tầng. Map `code` ở UI.
 
 ## 5. Soft-nav & client cache
 
-File: `src/lib/client-cache.ts` (`peekCache` / `cachedFetch` / `invalidateCache` / `setCache`).
+File: `src/lib/client-cache.ts` (`peekCache` / `isCacheFresh` / `cachedFetch` / `invalidateCache` / `setCache` / `prefetchNavData`).
+
+`peekCache` trả dữ liệu còn trong cửa sổ stale (TTL + 30 phút). `isCacheFresh` chỉ đúng khi còn trong TTL. Hết TTL: vẽ bản cũ ngay, rồi `cachedFetch` tải lại. `prefetchNavData` gọi một JSON chính của đích khi hover sidebar.
+
+Ba key được ghi `sessionStorage` (`wewin-data-cache`, trần ~400KB/entry): `/api/dashboard`, `/api/workspace/board`, `zalo-desk:conv:{accountId}`.
 
 | Màn | TTL gợi ý | Force khi nào |
 |---|---|---|
@@ -129,10 +133,29 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ## 8. Zalo OA inbox + Socket.IO
 
-- REST: `GET/POST /api/zalo/conversations*`, webhook `POST /api/webhooks/zalo` — lean DTO (`customerName`, `avatarUrl`, preview, unread); không trả token OA.
+- REST: `GET/POST /api/zalo/conversations*`, `POST .../reply` (text), `POST .../send-media` (JPG/PNG ≤1MB → upload `v2.0/oa/upload/image` + `message/cs` media template), webhook `POST /api/webhooks/zalo` — lean DTO; không trả token OA.
+- Thread GET: latest page (`take`≤80), `before` ISO để load tin cũ hơn, `refreshProfile=1` force enrich `user/detail`. Response có `hasMore`.
 - Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + panel role on handshake (không tin role từ client).
 - Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
-- UI: Socket.IO push khi live; luôn có backup poll ≥30s (pause khi tab ẩn) vì webhook có thể land process/host khác (vd. local vs `admin.wewin.edu.vn`). List GET soft-backfill tối đa 5 profile thiếu tên/avatar (fire-and-forget). `GET /api/zalo/realtime-health` kiểm tra `ioAttached`.
+- UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` kiểm tra `ioAttached`.
+
+---
+
+## 8b. Zalo Desk (personal multi-nick, zca-js) — tách OA
+
+- **Không** dùng `/zalo`, `/api/zalo/*`, webhook OA, hay models `ZaloConversation` / `ZaloMessage` OA.
+- UI `/zalo?tab=desk` (sidebar item; `/zalo-desk` redirects) and `/zalo?tab=oa`; REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
+- Unofficial personal Zalo via `zca-js` (QR + encrypted session cipher). **Rủi ro ToS/ban nick** — rate limit gửi (`ZALO_DESK_SEND_PER_MINUTE` / `ZALO_DESK_SEND_PER_DAY`).
+- Roles V1: `ADMIN` | `OFFICE` | `LEADER`. `ADMIN` bypass grant; others need `ZaloDeskAccountGrant`.
+- Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Rooms `panel:zalo-desk`, `account:{id}`, `conversation:{id}`. Events `account:status`, `conversation:upsert`, `message:new`.
+- Session blob never returned to client; encrypt with `SESSION_SECRET` prefix `wewin-zalo-desk:`.
+- CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
+- Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
+- Package: `zca-js` npm-aliased → `@softtynet/zca-js` (preload + `requestOldMessages`).
+- History catch-up: **mỗi lần** nick CONNECTED → `preloadConversations` + WS `old_messages` (User+Group). Zalo chỉ trả hàng đợi offline ngắn (không export tùy ý 30 ngày cho DM). Desk lưu **vĩnh viễn** mọi tin đã ingest khi nick online. `historySyncedAt` ghi một lần sau catch-up đầu (banner UI). Nhóm: mở thread sparse → soft-pull `getGroupChatHistory`.
+- Kill-switch: `ZALO_DESK_HISTORY_SYNC=0` tắt backfill.
+- Conversation list: `GET .../conversations` đọc DB rồi trả ngay. `syncFriends=1` chỉ lần đầu mở nick — đồng bộ bạn + nhóm **nền** (batch), không chặn response. Poll gửi `since` (ISO) để lấy dòng `updatedAt` mới hơn; không gọi Zalo pin API trên poll. Response có `syncedAt`. Sort list đầy đủ: pin, rồi `lastMessageAt desc, id desc`.
+- Media: inbound parse `content` + `content.params` (hd/rawUrl/href/thumb) → `mediaUrl`; gửi `POST .../send-media` / `send-sticker`. Cron `GET /api/cron/cleanup-zalo-desk-media` (Bearer `CRON_SECRET`) xóa `mediaUrl` cũ hơn `ZALO_DESK_MEDIA_RETENTION_DAYS` (default **60** / ~2 tháng) — **giữ nguyên text**.
 
 ---
 

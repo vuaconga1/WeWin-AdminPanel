@@ -1,0 +1,500 @@
+import "server-only";
+import "@/lib/zalo-desk/ws-env";
+import { ZaloDeskAccountStatus, ZaloDeskThreadType } from "@prisma/client";
+import { LoginQRCallbackEventType, ThreadType, type API } from "zca-js";
+import { prisma } from "@/lib/db";
+import {
+  decryptSessionPayload,
+  encryptSessionPayload,
+  type ZaloDeskSessionPayload,
+} from "@/lib/zalo-desk/crypto";
+import { startConnectHistoryCatchUp } from "@/lib/zalo-desk/history-sync";
+import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
+import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
+import { leanAccountSelect, toAccountDto, upsertInboundMessage } from "@/lib/zalo-desk/store";
+import { createDeskZalo } from "@/lib/zalo-desk/zalo-factory";
+
+type LiveState = {
+  api: API | null;
+  qrImageBase64: string | null;
+  status: ZaloDeskAccountStatus;
+  error: string | null;
+  /** Bumps on each startQrLogin so stale timeouts/promises cannot clobber newer attempts. */
+  attempt: number;
+  /** Abort in-flight zca-js QR wait (from LoginQR actions.abort). */
+  abortQr: (() => void) | null;
+};
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __zaloDeskLive: Map<string, LiveState> | undefined;
+  // eslint-disable-next-line no-var
+  var __zaloDeskRestoreStarted: boolean | undefined;
+}
+
+function liveMap(): Map<string, LiveState> {
+  if (!globalThis.__zaloDeskLive) globalThis.__zaloDeskLive = new Map();
+  return globalThis.__zaloDeskLive;
+}
+
+function getLive(accountId: string): LiveState {
+  const map = liveMap();
+  let s = map.get(accountId);
+  if (!s) {
+    s = {
+      api: null,
+      qrImageBase64: null,
+      status: ZaloDeskAccountStatus.DISCONNECTED,
+      error: null,
+      attempt: 0,
+      abortQr: null,
+    };
+    map.set(accountId, s);
+  }
+  return s;
+}
+
+async function persistAccountStatus(
+  accountId: string,
+  patch: {
+    status: ZaloDeskAccountStatus;
+    lastError?: string | null;
+    displayName?: string | null;
+    zaloOwnId?: string | null;
+    avatarUrl?: string | null;
+    sessionCipher?: string | null;
+  },
+): Promise<void> {
+  const row = await prisma.zaloDeskAccount.update({
+    where: { id: accountId },
+    data: {
+      status: patch.status,
+      lastError: patch.lastError === undefined ? undefined : patch.lastError,
+      displayName: patch.displayName === undefined ? undefined : patch.displayName,
+      zaloOwnId: patch.zaloOwnId === undefined ? undefined : patch.zaloOwnId,
+      avatarUrl: patch.avatarUrl === undefined ? undefined : patch.avatarUrl,
+      sessionCipher:
+        patch.sessionCipher === undefined ? undefined : patch.sessionCipher,
+    },
+    select: leanAccountSelect,
+  });
+  const live = getLive(accountId);
+  live.status = row.status;
+  live.error = row.lastError;
+  publishDeskAccountStatus({
+    account: toAccountDto(row),
+    qrImageBase64: live.qrImageBase64,
+  });
+}
+
+function extractSession(api: API): ZaloDeskSessionPayload | null {
+  try {
+    const ctx = api.getContext();
+    const cookieJar = api.getCookie();
+    const cookies = (cookieJar.toJSON() as { cookies: unknown[] }).cookies;
+    return { imei: ctx.imei, userAgent: ctx.userAgent, cookies };
+  } catch {
+    return null;
+  }
+}
+
+function wireListener(api: API, accountId: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api.listener.on("message", async (message: any) => {
+    try {
+      const isGroup = message.type === ThreadType.Group;
+      const data = message.data ?? {};
+      const ownId = api.getOwnId() ?? "";
+      const fromId: string = String(data.uidFrom ?? data.senderId ?? ownId ?? "");
+      const fromName: string = String(data.dName ?? data.displayName ?? fromId);
+      const threadId: string = String(message.threadId ?? "");
+      if (!threadId) return;
+
+      const parsed = parseDeskMessageContent(data);
+      const isSelf = Boolean(message.isSelf);
+
+      // Prefer official sticker asset URLs when connected API can resolve them.
+      if (
+        parsed.mediaType === "sticker" &&
+        parsed.stickerId &&
+        (!parsed.mediaUrl || parsed.mediaUrl.includes("emoticon/sticker"))
+      ) {
+        try {
+          const details = await api.getStickersDetail(parsed.stickerId);
+          const detail = details?.[0];
+          const better =
+            (detail?.stickerWebpUrl || detail?.stickerUrl || "").trim() || null;
+          if (better) parsed.mediaUrl = better;
+        } catch {
+          /* keep CDN fallback */
+        }
+      }
+
+      // DM title must be the peer — never overwrite with own display name on OUT.
+      // Group title must be groupName only — never sender dName (that broke list labels).
+      let title: string;
+      if (isGroup) {
+        const groupName = String(data.groupName ?? "").trim();
+        title = groupName || threadId;
+      } else if (isSelf) {
+        title = threadId;
+      } else {
+        title = fromName || threadId;
+      }
+
+      await upsertInboundMessage({
+        accountId,
+        threadId,
+        threadType: isGroup ? ZaloDeskThreadType.GROUP : ZaloDeskThreadType.USER,
+        title,
+        fromId,
+        fromName,
+        body: parsed.body,
+        mediaUrl: parsed.mediaUrl,
+        mediaType: parsed.mediaType,
+        zaloMsgId: data.msgId ? String(data.msgId) : undefined,
+        cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
+        sentAt: new Date(Number(data.ts ?? Date.now())),
+        isSelf,
+      });
+
+      // Soft avatar enrich after first live message (fire-and-forget).
+      void prisma.zaloDeskConversation
+        .findUnique({
+          where: {
+            accountId_threadId: { accountId, threadId },
+          },
+          select: { id: true, avatarUrl: true },
+        })
+        .then((row) => {
+          if (row && !row.avatarUrl) {
+            return enrichDeskConversationProfile(api, row.id);
+          }
+        })
+        .catch(() => undefined);
+    } catch (err) {
+      console.error("[zalo-desk] message ingest error", accountId, err);
+    }
+  });
+}
+
+async function attachApi(accountId: string, api: API): Promise<void> {
+  const live = getLive(accountId);
+  if (live.api) {
+    try {
+      live.api.listener.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  live.api = api;
+  live.qrImageBase64 = null;
+  live.status = ZaloDeskAccountStatus.CONNECTED;
+  live.error = null;
+
+  const session = extractSession(api);
+  const cipher = session ? encryptSessionPayload(session) : undefined;
+  let displayName: string | null = null;
+  let zaloOwnId: string | null = null;
+  let avatarUrl: string | null = null;
+  try {
+    zaloOwnId = api.getOwnId() ?? null;
+    displayName = zaloOwnId;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const info = await api.fetchAccountInfo();
+    const profile = info?.profile;
+    if (profile) {
+      displayName =
+        String(profile.displayName || profile.zaloName || "").trim() ||
+        displayName;
+      avatarUrl = String(profile.avatar || "").trim() || null;
+      if (!zaloOwnId && profile.userId) {
+        zaloOwnId = String(profile.userId);
+      }
+    }
+  } catch {
+    /* profile enrich is best-effort */
+  }
+
+  wireListener(api, accountId);
+  api.listener.start({ retryOnClose: true });
+
+  await persistAccountStatus(accountId, {
+    status: ZaloDeskAccountStatus.CONNECTED,
+    lastError: null,
+    displayName,
+    zaloOwnId,
+    avatarUrl,
+    sessionCipher: cipher ?? null,
+  });
+
+  // Every connect: catch-up offline queue + preload. Desk keeps msgs forever after ingest.
+  void startConnectHistoryCatchUp(accountId, api).catch((err) => {
+    console.warn("[zalo-desk] history catch-up start failed", accountId, err);
+  });
+}
+
+export function getQrImage(accountId: string): string | null {
+  return getLive(accountId).qrImageBase64;
+}
+
+export function getLiveApi(accountId: string): API | null {
+  return getLive(accountId).api;
+}
+
+async function publishQrSnapshot(accountId: string, live: LiveState): Promise<void> {
+  const row = await prisma.zaloDeskAccount.findUnique({
+    where: { id: accountId },
+    select: leanAccountSelect,
+  });
+  if (!row) return;
+  publishDeskAccountStatus({
+    account: toAccountDto(row),
+    qrImageBase64: live.qrImageBase64,
+  });
+}
+
+function normalizeQrBase64(image: string): string {
+  const raw = String(image || "");
+  return raw.includes("base64,")
+    ? raw.slice(raw.indexOf("base64,") + 7)
+    : raw;
+}
+
+/**
+ * Start (or restart) QR login without blocking the HTTP request on scan wait.
+ * Returns as soon as the QR image is generated (or generation fails).
+ */
+export async function startQrLogin(
+  accountId: string,
+): Promise<{ qrImageBase64: string | null }> {
+  const live = getLive(accountId);
+  if (live.status === ZaloDeskAccountStatus.CONNECTED && live.api) {
+    return { qrImageBase64: null };
+  }
+
+  // Abort previous QR polling session (prevents hang / "Cannot get scan result").
+  try {
+    live.abortQr?.();
+  } catch {
+    /* ignore */
+  }
+  live.abortQr = null;
+
+  if (live.api) {
+    try {
+      live.api.listener.stop();
+    } catch {
+      /* ignore */
+    }
+    live.api = null;
+  }
+
+  const attempt = ++live.attempt;
+  live.status = ZaloDeskAccountStatus.PENDING_QR;
+  live.error = null;
+  live.qrImageBase64 = null;
+  await persistAccountStatus(accountId, {
+    status: ZaloDeskAccountStatus.PENDING_QR,
+    lastError: null,
+  });
+
+  const zalo = createDeskZalo({ logging: true });
+
+  const genTimeoutMs = Number(process.env.ZALO_DESK_QR_GEN_TIMEOUT_MS || "20000");
+  const waitMs =
+    Number.isFinite(genTimeoutMs) && genTimeoutMs > 0 ? genTimeoutMs : 20_000;
+
+  return await new Promise<{ qrImageBase64: string | null }>((resolve, reject) => {
+    let settled = false;
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(genTimer);
+      fn();
+    };
+
+    const genTimer = setTimeout(() => {
+      if (live.attempt !== attempt) return;
+      try {
+        live.abortQr?.();
+      } catch {
+        /* ignore */
+      }
+      settle(() => {
+        const message =
+          "Không tạo được QR kịp — kiểm tra mạng id.zalo.me rồi bấm QR đăng nhập lại";
+        live.status = ZaloDeskAccountStatus.ERROR;
+        live.error = message;
+        live.qrImageBase64 = null;
+        void persistAccountStatus(accountId, {
+          status: ZaloDeskAccountStatus.ERROR,
+          lastError: message,
+        }).catch(() => undefined);
+        reject(new Error(message));
+      });
+    }, waitMs);
+
+    const loginPromise = zalo
+      .loginQR({}, (event) => {
+        if (live.attempt !== attempt) return;
+
+        // Capture abort as soon as zca-js exposes it (generated / expired / declined).
+        const actions = (
+          event as { actions?: { abort?: () => void; retry?: () => void } }
+        ).actions;
+        if (actions?.abort) {
+          live.abortQr = () => {
+            try {
+              actions.abort?.();
+            } catch {
+              /* ignore */
+            }
+          };
+        }
+
+        if (event.type === LoginQRCallbackEventType.QRCodeGenerated) {
+          live.qrImageBase64 = normalizeQrBase64(event.data.image);
+          void publishQrSnapshot(accountId, live).catch(() => undefined);
+          settle(() => resolve({ qrImageBase64: live.qrImageBase64 }));
+          return;
+        }
+
+        if (event.type === LoginQRCallbackEventType.QRCodeExpired) {
+          live.qrImageBase64 = null;
+          live.error = "QR hết hạn — bấm QR đăng nhập để lấy mã mới";
+          void persistAccountStatus(accountId, {
+            status: ZaloDeskAccountStatus.ERROR,
+            lastError: live.error,
+          }).catch(() => undefined);
+          return;
+        }
+
+        if (event.type === LoginQRCallbackEventType.QRCodeDeclined) {
+          live.qrImageBase64 = null;
+          live.error = "Bạn đã từ chối đăng nhập trên điện thoại";
+          void persistAccountStatus(accountId, {
+            status: ZaloDeskAccountStatus.ERROR,
+            lastError: live.error,
+          }).catch(() => undefined);
+        }
+      })
+      .then(async (api) => {
+        if (live.attempt !== attempt) return;
+        await attachApi(accountId, api);
+      })
+      .catch(async (err: unknown) => {
+        if (live.attempt !== attempt) return;
+        // Abort from a newer attempt — ignore.
+        const name = err instanceof Error ? err.name : "";
+        const message = err instanceof Error ? err.message : "QR login failed";
+        if (/abort/i.test(name) || /abort/i.test(message)) return;
+        console.error("[zalo-desk] QR login failed", accountId, message);
+        // Only mark ERROR if we never delivered a QR (still pending) or scan failed after.
+        if (!live.qrImageBase64 || live.status === ZaloDeskAccountStatus.PENDING_QR) {
+          live.status = ZaloDeskAccountStatus.ERROR;
+          live.error = message;
+          live.qrImageBase64 = null;
+          await persistAccountStatus(accountId, {
+            status: ZaloDeskAccountStatus.ERROR,
+            lastError: message,
+          });
+        }
+      });
+
+    // Keep reference so GC doesn't drop the promise chain oddly.
+    void loginPromise;
+  });
+}
+
+export async function restoreAccount(accountId: string): Promise<boolean> {
+  const live = getLive(accountId);
+  if (live.api && live.status === ZaloDeskAccountStatus.CONNECTED) return true;
+
+  const row = await prisma.zaloDeskAccount.findUnique({
+    where: { id: accountId },
+    select: { sessionCipher: true },
+  });
+  if (!row?.sessionCipher) return false;
+
+  try {
+    const data = decryptSessionPayload(row.sessionCipher);
+    const zalo = createDeskZalo({ logging: false });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const api = await zalo.login({
+      cookie: data.cookies as any,
+      imei: data.imei,
+      userAgent: data.userAgent,
+    });
+    await attachApi(accountId, api);
+    return true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Restore failed";
+    await persistAccountStatus(accountId, {
+      status: ZaloDeskAccountStatus.DISCONNECTED,
+      lastError: message,
+    });
+    return false;
+  }
+}
+
+export async function disconnectAccount(
+  accountId: string,
+  clearSession: boolean,
+): Promise<void> {
+  const live = getLive(accountId);
+  if (live.api) {
+    try {
+      live.api.listener.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    live.abortQr?.();
+  } catch {
+    /* ignore */
+  }
+  live.abortQr = null;
+  live.attempt += 1;
+  live.api = null;
+  live.qrImageBase64 = null;
+  live.status = ZaloDeskAccountStatus.DISCONNECTED;
+  live.error = null;
+  await persistAccountStatus(accountId, {
+    status: ZaloDeskAccountStatus.DISCONNECTED,
+    lastError: null,
+    sessionCipher: clearSession ? null : undefined,
+  });
+}
+
+/** Best-effort restore of CONNECTED accounts that still have a cipher. */
+export async function restoreAllConnectedAccounts(): Promise<void> {
+  if (globalThis.__zaloDeskRestoreStarted) return;
+  globalThis.__zaloDeskRestoreStarted = true;
+  const rows = await prisma.zaloDeskAccount.findMany({
+    where: {
+      sessionCipher: { not: null },
+      status: {
+        in: [ZaloDeskAccountStatus.CONNECTED, ZaloDeskAccountStatus.DISCONNECTED],
+      },
+    },
+    select: { id: true },
+    take: 50,
+  });
+  for (const row of rows) {
+    try {
+      await restoreAccount(row.id);
+    } catch (err) {
+      console.error("[zalo-desk] restore failed", row.id, err);
+    }
+  }
+}
+
+export async function ensureRestoreStarted(): Promise<void> {
+  await restoreAllConnectedAccounts();
+}

@@ -1,0 +1,47 @@
+import "server-only";
+import { prisma } from "@/lib/db";
+
+/** Default: ~2 months — clear CDN pointers, keep message text forever. */
+const DEFAULT_MEDIA_RETENTION_DAYS = 60;
+
+function retentionDays(): number {
+  const n = Number(
+    process.env.ZALO_DESK_MEDIA_RETENTION_DAYS || DEFAULT_MEDIA_RETENTION_DAYS,
+  );
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_MEDIA_RETENTION_DAYS;
+  return Math.min(Math.floor(n), 365);
+}
+
+/**
+ * Drop stale mediaUrl pointers (Zalo CDN links) while keeping message text forever.
+ * Mimics Zalo's eventual media expiry without deleting chat history rows.
+ */
+export async function purgeExpiredDeskMediaUrls(opts?: {
+  olderThanDays?: number;
+  take?: number;
+}): Promise<{ cleared: number; olderThanDays: number }> {
+  const olderThanDays = opts?.olderThanDays ?? retentionDays();
+  const take = Math.min(Math.max(opts?.take ?? 500, 1), 2000);
+  const cutoff = new Date(Date.now() - olderThanDays * 86_400_000);
+
+  const rows = await prisma.zaloDeskMessage.findMany({
+    where: {
+      mediaUrl: { not: null },
+      sentAt: { lt: cutoff },
+    },
+    select: { id: true },
+    take,
+    orderBy: { sentAt: "asc" },
+  });
+
+  if (rows.length === 0) {
+    return { cleared: 0, olderThanDays };
+  }
+
+  const result = await prisma.zaloDeskMessage.updateMany({
+    where: { id: { in: rows.map((r) => r.id) } },
+    data: { mediaUrl: null },
+  });
+
+  return { cleared: result.count, olderThanDays };
+}

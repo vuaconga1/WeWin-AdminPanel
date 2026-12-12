@@ -12,13 +12,24 @@ export const adminRoleSchema = z.enum([
   "ACA",
   "ACCOUNTANT",
   "LEADER",
+  "TEACHER",
+  "TA",
 ]);
 
 export const listAdminUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(30),
   role: z
-    .enum(["ADMIN", "OFFICE", "ACA", "ACCOUNTANT", "LEADER", "ALL"])
+    .enum([
+      "ADMIN",
+      "OFFICE",
+      "ACA",
+      "ACCOUNTANT",
+      "LEADER",
+      "TEACHER",
+      "TA",
+      "ALL",
+    ])
     .default("ALL"),
   q: z.string().trim().max(128).optional(),
 });
