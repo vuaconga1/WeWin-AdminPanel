@@ -1,6 +1,8 @@
 import { ZaloDeskThreadType } from "@prisma/client";
+import { splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import { jsonResponse } from "@/lib/server-timing";
 import { BoardType } from "zca-js";
+import { groupAttachments } from "@/lib/zalo-desk/media-store";
 import { prisma } from "@/lib/db";
 import {
   ensureLiveApi,
@@ -86,6 +88,8 @@ export async function GET(_request: Request, ctx: Ctx) {
   const conversation = loaded.conversation;
   const api = await ensureLiveApi(conversation.accountId);
   const threadType = toZaloThreadType(conversation.threadType);
+  const store = api && conversation.threadType === ZaloDeskThreadType.GROUP
+    ? groupAttachments(api, conversation.threadId) : [];
 
   let title = conversation.title;
   let avatarUrl = conversation.avatarUrl;
@@ -287,7 +291,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 
   const files = fileRows.map((f) => ({
     id: f.id,
-    name: f.body.replace(/^\[File\]\s*/i, "").slice(0, 160) || "Tệp",
+    name: splitDeskFileBody(f.body).name.slice(0, 160),
     url: f.mediaUrl,
     sentAt: f.sentAt.toISOString(),
     sentAtLabel: formatRelDay(f.sentAt.toISOString()),
@@ -297,6 +301,23 @@ export async function GET(_request: Request, ctx: Ctx) {
     ...l,
     sentAtLabel: formatRelDay(l.sentAt),
   }));
+
+  for (const item of (await store).reverse()) {
+    const { url, title, mediaType } = item;
+    if (!url) continue;
+    const sentAt = item.sentAt?.toISOString() ?? "";
+    const meta = { id: "store:" + item.id, url, sentAt, sentAtLabel: sentAt ? formatRelDay(sentAt) : "" };
+    if (mediaType === "link") {
+      const existing = links.find(l => l.url === url);
+      if (existing && title) existing.title = title;
+      if (!existing) links.unshift({ ...meta, title: title || new URL(url).hostname });
+    } else if (mediaType === "file") {
+      if (!files.some(f => f.url === url)) files.unshift({ ...meta, name: title || "Tệp" });
+    } else if (!media.some(m => m.url === url)) {
+      media.unshift({ ...meta, mediaType });
+    }
+  }
+  for (const list of [media, files, links]) list.sort((a, b) => b.sentAt.localeCompare(a.sentAt));
 
   const isAdmin =
     ownId != null &&
@@ -335,9 +356,9 @@ export async function GET(_request: Request, ctx: Ctx) {
       boardCounts,
       relatedGroupCount,
       peer,
-      media,
-      files,
-      links,
+      media: media.slice(0, 24),
+      files: files.slice(0, 20),
+      links: links.slice(0, 20),
       online: Boolean(api),
     },
     started,

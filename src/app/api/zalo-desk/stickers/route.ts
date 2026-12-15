@@ -3,7 +3,7 @@ import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { stickerCdnUrl } from "@/lib/zalo-desk/media-parse";
 import { stickersQuerySchema } from "@/lib/zalo-desk/schemas";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,6 +51,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ ok: true, stickers }, { headers: NO_STORE });
   } catch (err) {
+    if (await retireRejectedSession(accountId, api, err)) {
+      return jsonError("ZALO_SESSION_EXPIRED", 409);
+    }
     const message = err instanceof Error ? err.message : "STICKERS_FAILED";
     return jsonError("STICKERS_FAILED", 502, { message });
   }

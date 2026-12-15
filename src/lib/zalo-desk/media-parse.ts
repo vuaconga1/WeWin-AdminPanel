@@ -27,7 +27,7 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 
 function pickUrl(...candidates: unknown[]): string | undefined {
   for (const c of candidates) {
-    if (typeof c === "string" && /^https?:\/\//i.test(c.trim())) {
+    if (typeof c === "string" && /^https?:\/\/[^\s<>"\x00-\x1f]+$/i.test(c.trim()) && URL.canParse(c.trim())) {
       return c.trim();
     }
   }
@@ -84,7 +84,8 @@ function parseStickerTuple(
       }
     }
   }
-  if (!parts || parts.length === 0) return null;
+  if (!parts || !parts.length || parts.length > 2) return null;
+  if (!parts.every(part => /^(?:\d+|\d+\s*,\s*\d+)$/.test(String(part).trim()))) return null;
 
   const first = parts[0];
   if (typeof first === "string" && first.includes(",")) {
@@ -113,41 +114,80 @@ function parseStickerTuple(
   return null;
 }
 
+// Keep the envelope (text/link layout) and the attached media separate when
+// looking for URLs. Some Zalo messages serialize either layer as JSON.
+function attachmentRecords(value: unknown, depth = 0): Record<string, unknown>[] {
+  if (depth > 4) return [];
+  if (typeof value === "string") {
+    if (!/^[{\[]/.test(value.trim())) return [];
+    try {
+      return attachmentRecords(JSON.parse(value), depth + 1);
+    } catch {
+      return [];
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 12).flatMap(item => attachmentRecords(item, depth + 1));
+  }
+  const record = asRecord(value);
+  if (!record) return [];
+  return [record, ...[
+    record.attachment, record.attach, record.attachments, record.content,
+    record.params, record.media, record.data, record.photo, record.image, record.video,
+  ].flatMap(value => attachmentRecords(value, depth + 1))];
+}
+
+function attachedVisualType(record: Record<string, unknown>): string | undefined {
+  const kind = [record.msgType, record.action, record.type, record.mimeType, record.mime_type]
+    .filter(value => typeof value === "string").join(" ");
+  if (/gif/i.test(kind)) return "chat.gif";
+  if (record.videoUrl || record.video_url || /video/i.test(kind)) return "chat.video.msg";
+  if (record.photoUrl || record.imageUrl || record.image_url || /photo|image/i.test(kind)) return "chat.photo";
+  const url = pickAttachmentUrl(record, false, false);
+  if (url && /\.(?:jpe?g|png|webp|avif|bmp)(?:[?#]|$)/i.test(url)) return "chat.photo";
+  if (url && /\.gif(?:[?#]|$)/i.test(url)) return "chat.gif";
+  if (url && /\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url)) return "chat.video.msg";
+}
+
+function fieldText(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() && !looksLikeProtocolGarbage(value)) {
+      return value.trim().slice(0, 8000);
+    }
+  }
+  return "";
+}
+
 function pickAttachmentUrl(
   obj: Record<string, unknown> | null,
+  allowThumbnail = true,
+  nested = true,
 ): string | undefined {
   if (!obj) return undefined;
-  const params = parseParamsJson(obj.params);
-  return pickUrl(
-    obj.hdUrl,
-    obj.normalUrl,
-    obj.oriUrl,
-    obj.fileUrl,
-    obj.href,
-    obj.thumbUrl,
-    obj.thumb,
-    obj.url,
-    obj.src,
-    obj.photoUrl,
-    obj.videoUrl,
-    obj.streamUrl,
-    obj.m3u8,
-    params?.hdUrl,
-    params?.hd,
-    params?.rawUrl,
-    params?.normalUrl,
-    params?.oriUrl,
-    params?.fileUrl,
-    params?.href,
-    params?.thumbUrl,
-    params?.thumb,
-    params?.url,
-    params?.src,
-    params?.photoUrl,
-    params?.videoUrl,
-    params?.streamUrl,
-    params?.m3u8,
-  );
+  const sources = nested ? attachmentRecords(obj) : [obj];
+  // A video or document thumbnail is never a playable/downloadable source.
+  for (const key of [
+    "videoUrl", "video_url", "fileUrl", "file_url", "downloadUrl", "originalUrl",
+    "oriUrl", "rawUrl", "hdUrl", "hd_url", "hd", "normalUrl", "photoUrl",
+    "imageUrl", "image_url", "original_url", "src_url",
+    "srcUrl", "streamUrl", "href", "url", "src", "m3u8",
+    ...(allowThumbnail ? ["thumbUrl", "thumb_url", "thumb"] : []),
+  ]) {
+    for (const source of sources) {
+      const url = pickUrl(source?.[key]);
+      if (url) return url;
+    }
+  }
+  return undefined;
+}
+
+export function linkContent(url: string, title?: unknown, message?: unknown): ParsedDeskMedia {
+  const text = fieldText(message);
+  const label = fieldText(title);
+  const lines = [text];
+  if (!text.includes(url)) lines.push(url);
+  if (label && label !== url && !text.split("\n").includes(label)) lines.push(label);
+  return { body: lines.filter(Boolean).join("\n"), mediaType: "link", mediaUrl: url };
 }
 
 function inferMsgTypeFromContent(
@@ -155,11 +195,15 @@ function inferMsgTypeFromContent(
   obj: Record<string, unknown> | null,
   content: unknown,
 ): string {
-  if (msgType) return msgType;
+  if (msgType && msgType !== "webchat") return msgType;
   if (parseStickerTuple(content)) return "chat.sticker";
   if (!obj) return "";
   const action = String(obj.action ?? "").toLowerCase();
   const type = String(obj.type ?? "").toLowerCase();
+  if (action.includes("link") || type.includes("link")) return "chat.link";
+  if (obj.stickerId || obj.sticker_id || action.includes("sticker") || type.includes("sticker")) {
+    return "chat.sticker";
+  }
   if (action.includes("video") || type.includes("video")) return "chat.video.msg";
   if (
     action.includes("photo") ||
@@ -188,7 +232,9 @@ function inferMsgTypeFromContent(
   ) {
     return "chat.recommended";
   }
-  if (pickAttachmentUrl(obj)) {
+  if (pickAttachmentUrl(obj, false)) {
+    if (obj.href && (obj.desc || obj.description || obj.title) && !obj.width && !obj.height &&
+        !/\.(?:jpe?g|gif|png|webp|mp4|webm)(?:[?#]|$)/i.test(String(obj.href))) return "chat.link";
     if (typeof obj.duration === "number" || paramsLooksVideo(obj)) {
       return "chat.video.msg";
     }
@@ -243,8 +289,35 @@ export function parseDeskMessageContent(data: {
 }): ParsedDeskMedia {
   const rawMsgType = data.msgType ?? "";
   const content = data.content;
-  const obj = normalizeContent(content);
-  const msgType = inferMsgTypeFromContent(rawMsgType, obj, content);
+  const outer = normalizeContent(content);
+  const records = attachmentRecords(outer ?? content);
+  // Explicit visual data can sit inside webchat and recommendation envelopes.
+  // Link previews can contain thumbnail images of the destination page.
+  // A link message only becomes visual if it carries an explicit attachment.
+  const isLink = rawMsgType === "chat.link" || rawMsgType === "share.link" ||
+    /link/i.test(String(outer?.action ?? outer?.type ?? ""));
+  const candidates = isLink
+    ? [outer?.attachment, outer?.attach, outer?.attachments, outer?.photo, outer?.image, outer?.video]
+        .flatMap(value => attachmentRecords(value))
+    : records.filter(record => record !== outer);
+  const attachment = candidates.find(record =>
+    attachedVisualType(record) && pickAttachmentUrl(record, false));
+  const visualRecord = attachment ?? outer;
+  const inferredVisual = visualRecord && attachedVisualType(visualRecord);
+  const generic = !rawMsgType || ["webchat", "chat.recommended", "chat.link", "share.link"].includes(rawMsgType);
+  const classified = generic && attachment ? inferredVisual : undefined;
+  const obj = outer && { ...parseParamsJson(outer.attachment), ...outer };
+  const fields = parseParamsJson(obj?.params);
+  const direct = typeof content === "string" && !/\s/.test(content.trim()) ? pickUrl(content) : undefined;
+  const caption = fieldText(outer?.caption, outer?.msg, outer?.text,
+    ...records.flatMap(record => [record.caption, record.msg, record.text]),
+    outer?.description, outer?.desc, fields?.description, obj?.title, fields?.title);
+  const msgType = classified || inferMsgTypeFromContent(rawMsgType, obj, content);
+  const mediaSource = classified || !outer ? attachment ?? obj : obj;
+  const envelopeLink = classified && pickUrl(outer?.link, outer?.href);
+  const visualCaption = envelopeLink && envelopeLink !== pickAttachmentUrl(mediaSource, false) &&
+    !caption.includes(envelopeLink)
+    ? [caption, envelopeLink].filter(Boolean).join("\n") : caption;
 
   // Missed / voice / video call (live recommended or phone ZDB dumps).
   if (
@@ -266,71 +339,64 @@ export function parseDeskMessageContent(data: {
     if (fromObj) return fromObj;
   }
 
+  if (["chat.link", "share.link", "chat.recommended"].includes(msgType)) {
+    const url = pickUrl(obj?.href, fields?.href, obj?.url, fields?.url, obj?.link, obj?.src_url, direct);
+    if (url) return linkContent(url, obj?.title ?? fields?.title, obj?.msg ?? fields?.msg ?? obj?.caption ?? obj?.description);
+  }
+
   if (msgType === "chat.sticker") {
-    const fromObj =
-      obj &&
-      Number(obj.id ?? obj.stickerId ?? obj.sticker_id);
-    if (Number.isFinite(fromObj) && (fromObj as number) > 0) {
+    const params = parseParamsJson(obj?.params);
+    const scalar = typeof content === "string" || typeof content === "number"
+      ? String(content).trim() : "";
+    const url = pickUrl(obj?.stickerWebpUrl, obj?.stickerUrl, params?.stickerWebpUrl,
+      params?.stickerUrl, pickAttachmentUrl(obj), scalar);
+    const fromObj = Number(obj?.stickerId ?? obj?.sticker_id ?? params?.stickerId ??
+      params?.sticker_id ?? obj?.id ?? params?.id ?? scalar);
+    if (Number.isSafeInteger(fromObj) && fromObj > 0) {
       const cateId = Number(obj?.cateId ?? obj?.catId ?? obj?.cate_id);
       const type = Number(obj?.type ?? 0);
       return stickerResult(
-        fromObj as number,
+        fromObj,
         Number.isFinite(cateId) ? cateId : undefined,
         Number.isFinite(type) ? type : undefined,
-        pickAttachmentUrl(obj),
+        url,
       );
     }
-    const tuple = parseStickerTuple(content);
+    const tuple = parseStickerTuple(/^\d+,\d+$/.test(scalar) ? [scalar] : content);
     if (tuple) {
       return stickerResult(tuple.stickerId, tuple.cateId);
     }
-    return { body: "[Sticker]", mediaType: "sticker" };
+    return { body: "[Sticker]", mediaType: "sticker", mediaUrl: url };
   }
 
   if (msgType === "chat.photo" || msgType === "chat.gif") {
-    const mediaUrl = pickAttachmentUrl(obj);
-    const title =
-      typeof obj?.title === "string" && obj.title.trim() ? obj.title.trim() : null;
     return {
-      body: title || (msgType === "chat.gif" ? "[GIF]" : "[Image]"),
+      body: visualCaption || (msgType === "chat.gif" ? "[GIF]" : "[Image]"),
       mediaType: msgType === "chat.gif" ? "gif" : "image",
-      mediaUrl,
+      mediaUrl: pickAttachmentUrl(mediaSource) || direct,
     };
   }
 
   if (msgType === "chat.video.msg" || msgType === "chat.video") {
-    const mediaUrl = pickAttachmentUrl(obj);
-    const title =
-      typeof obj?.title === "string" && obj.title.trim() ? obj.title.trim() : null;
     return {
-      body: title || "[Video]",
+      body: visualCaption || "[Video]",
       mediaType: "video",
-      mediaUrl,
+      mediaUrl: pickAttachmentUrl(mediaSource, false) || direct,
     };
   }
 
-  if (msgType === "share.file") {
-    const mediaUrl = pickAttachmentUrl(obj);
-    const title =
-      typeof obj?.title === "string" && obj.title.trim()
-        ? obj.title.trim()
-        : typeof obj?.fileName === "string" && obj.fileName.trim()
-          ? obj.fileName.trim()
-          : "[File]";
-    return {
-      body: title,
-      mediaType: "file",
-      mediaUrl,
-    };
+  if (msgType === "share.file" || msgType === "chat.file") {
+    const mediaUrl = pickAttachmentUrl(obj, false) || direct;
+    const name = fieldText(obj?.fileName, fields?.fileName, obj?.file_name, fields?.file_name,
+      obj?.name, fields?.name, obj?.title, fields?.title);
+    const note = fieldText(outer?.caption, outer?.msg, outer?.text, fields?.caption, fields?.msg);
+    const label = name || (note ? "[File]" : caption || "[File]");
+    const body = note && note !== label ? label + "\n" + note : label;
+    return { body, mediaType: "file", mediaUrl };
   }
 
   if (msgType === "chat.voice") {
-    const mediaUrl = pickAttachmentUrl(obj);
-    return {
-      body: "[Voice]",
-      mediaType: "voice",
-      mediaUrl,
-    };
+    return { body: "[Voice]", mediaType: "voice", mediaUrl: pickAttachmentUrl(obj, false) || direct };
   }
 
   // Bare sticker tuple without msgType (common in phone ZDB).
@@ -339,6 +405,7 @@ export function parseDeskMessageContent(data: {
     return stickerResult(bareSticker.stickerId, bareSticker.cateId);
   }
 
+  if (caption) return { body: caption };
   if (typeof content === "string") {
     const trimmed = content.trim();
     const callParsed = callMediaResult(trimmed, msgType);

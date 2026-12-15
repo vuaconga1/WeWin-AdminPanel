@@ -34,10 +34,19 @@ import { ChangePasswordDialog } from "@/components/change-password-dialog";
 import { SidebarAvatar } from "@/components/sidebar-avatar";
 import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
-import { canAccessZaloDesk } from "@/lib/zalo-desk/access-client";
+import {
+  canAccessZalo,
+  canAccessZaloCampusSlots,
+} from "@/lib/zalo-desk/access-client";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
 import { SIDEBAR_NOTICES_EVENT } from "@/lib/sidebar-notices-events";
-import { cachedFetch, invalidateCache, peekCache, prefetchNavData } from "@/lib/client-cache";
+import {
+  cachedFetch,
+  cancelPrefetchNav,
+  invalidateCache,
+  peekCache,
+  prefetchNavData,
+} from "@/lib/client-cache";
 
 const SIDEBAR_NOTICES_CACHE_KEY = "/api/sidebar-notices";
 const SIDEBAR_NOTICES_TTL_MS = 45_000;
@@ -186,7 +195,8 @@ export function AdminShell({
   const isTeacher = isTeacherRole(user.role);
   const isTa = isTaRole(user.role);
   const showContracts = canViewContracts(user.role);
-  const showZaloDesk = canAccessZaloDesk(user.role);
+  const showZalo = canAccessZalo(user.role);
+  const showZaloCampus = canAccessZaloCampusSlots(user.role);
   const homeHref = defaultHomePath(user.role);
   const roleLabel = isAdmin
     ? t(m, "roleAdmin")
@@ -223,38 +233,43 @@ export function AdminShell({
       .map((p) => p[0]?.toUpperCase() || "")
       .join("") || "A";
 
-  function SidebarBody() {
-    function item(opts: {
-      href: string;
-      itemActive: boolean;
-      title: string;
-      icon: ReactNode;
-      notice?: NoticeSlice;
-      noticeKind?: "workspace" | "tickets" | "zalo" | "product";
-      key?: string;
-    }) {
-      const hint = noticeHint(opts.notice, opts.noticeKind);
-      const count = noticeTotal(opts.notice);
-      const title = hint ? `${opts.title} · ${hint}` : opts.title;
-      return (
-        <Link
-          key={opts.key}
-          href={opts.href}
-          prefetch={false}
-          onMouseEnter={() => prefetchNavData(opts.href)}
-          onFocus={() => prefetchNavData(opts.href)}
-          onClick={() => setOpen(false)}
-          className={navItemClass(opts.itemActive)}
-          title={title}
-          aria-label={title}
-        >
-          <span className="relative shrink-0">{opts.icon}</span>
-          <span className="min-w-0 flex-1 truncate">{opts.title}</span>
-          <NoticeBadge count={count} />
-        </Link>
-      );
-    }
+  // Return JSX from a helper — do not declare a nested component here.
+  // Nested `function SidebarBody()` remounts the whole rail (and avatar
+  // meta fetch) on every notices/state update.
+  function renderNavItem(opts: {
+    href: string;
+    itemActive: boolean;
+    title: string;
+    icon: ReactNode;
+    notice?: NoticeSlice;
+    noticeKind?: "workspace" | "tickets" | "zalo" | "product";
+    key?: string;
+  }) {
+    const hint = noticeHint(opts.notice, opts.noticeKind);
+    const count = noticeTotal(opts.notice);
+    const title = hint ? `${opts.title} · ${hint}` : opts.title;
+    return (
+      <Link
+        key={opts.key}
+        href={opts.href}
+        prefetch={false}
+        onMouseEnter={() => prefetchNavData(opts.href)}
+        onMouseLeave={() => cancelPrefetchNav(opts.href)}
+        onFocus={() => prefetchNavData(opts.href)}
+        onBlur={() => cancelPrefetchNav(opts.href)}
+        onClick={() => setOpen(false)}
+        className={navItemClass(opts.itemActive)}
+        title={title}
+        aria-label={title}
+      >
+        <span className="relative shrink-0">{opts.icon}</span>
+        <span className="min-w-0 flex-1 truncate">{opts.title}</span>
+        <NoticeBadge count={count} />
+      </Link>
+    );
+  }
 
+  function renderSidebarBody() {
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="shrink-0 border-b border-wewin-border/70 px-1 pb-3 pt-2">
@@ -295,14 +310,14 @@ export function AdminShell({
         </div>
 
         <nav className="mt-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-3">
-          {item({
+          {renderNavItem({
             href: homeHref,
             itemActive: active === "home",
             title: isAccountant ? t(m, "navSalePipeline") : t(m, "navHome"),
             icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
           })}
           {!isAccountant
-            ? item({
+            ? renderNavItem({
                 href: "/workspace",
                 itemActive: active === "workspace",
                 title: t(m, "navWorkspace"),
@@ -312,7 +327,7 @@ export function AdminShell({
               })
             : null}
           {!isAccountant && (isAdmin || isAca || isLeader)
-            ? item({
+            ? renderNavItem({
                 href: "/academic",
                 itemActive: active === "academic",
                 title: t(m, "navAcademic"),
@@ -320,7 +335,7 @@ export function AdminShell({
               })
             : null}
           {showContracts
-            ? item({
+            ? renderNavItem({
                 href: "/contracts",
                 itemActive: active === "contracts",
                 title: t(m, "navContracts"),
@@ -328,7 +343,7 @@ export function AdminShell({
               })
             : null}
           {!isAccountant
-            ? item({
+            ? renderNavItem({
                 href: "/tickets",
                 itemActive: active === "tickets",
                 title: t(m, "navTickets"),
@@ -337,9 +352,9 @@ export function AdminShell({
                 noticeKind: "tickets",
               })
             : null}
-          {!isAccountant
-            ? item({
-                href: showZaloDesk ? "/zalo?tab=xvnt" : "/zalo?tab=oa",
+          {showZalo
+            ? renderNavItem({
+                href: showZaloCampus ? "/zalo?tab=xvnt" : "/zalo?tab=oa",
                 itemActive:
                   active === "zalo" ||
                   active === "zalo-oa" ||
@@ -351,8 +366,7 @@ export function AdminShell({
                 notice: notices
                   ? {
                       work: 0,
-                      news:
-                        (showZaloDesk ? notices.zaloDesk : 0) + notices.zaloOa,
+                      news: notices.zaloDesk + notices.zaloOa,
                     }
                   : undefined,
                 noticeKind: "zalo",
@@ -361,13 +375,13 @@ export function AdminShell({
 
           {isAdmin ? (
             <>
-              {item({
+              {renderNavItem({
                 href: "/admin/accounts",
                 itemActive: active === "admin-accounts",
                 title: t(m, "navAdminAccounts"),
                 icon: <Users className="h-4 w-4 shrink-0" aria-hidden />,
               })}
-              {item({
+              {renderNavItem({
                 href: "/admin",
                 itemActive: active === "admin",
                 title: t(m, "navAdminLogs"),
@@ -384,7 +398,7 @@ export function AdminShell({
 
           {navProducts.map((p) => {
             const label = locale === "en" ? p.nameEn : p.nameVi;
-            return item({
+            return renderNavItem({
               key: p.id,
               href: p.href,
               itemActive: active === p.id,
@@ -458,7 +472,7 @@ export function AdminShell({
       >
         <aside className="wewin-sidebar-rail wewin-sidebar-surface sticky top-16 z-30 hidden h-[calc(100vh-4rem)] shrink-0 flex-col lg:flex">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-3 pt-0">
-            <SidebarBody />
+            {renderSidebarBody()}
           </div>
         </aside>
 
@@ -482,7 +496,7 @@ export function AdminShell({
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                <SidebarBody />
+                {renderSidebarBody()}
               </div>
             </aside>
           </div>

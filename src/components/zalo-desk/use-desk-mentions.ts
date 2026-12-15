@@ -1,0 +1,102 @@
+"use client";
+
+import { useEffect, useMemo, useState, type RefObject } from "react";
+import { editMentions, readableName, type DeskMember, type DeskMention } from "@/lib/zalo-desk/mentions";
+
+function searchKey(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+}
+
+export function useDeskMentions(
+  groupId: string | null,
+  text: string,
+  setText: (value: string) => void,
+  composer: RefObject<HTMLTextAreaElement | null>,
+  needMemberNames: boolean,
+) {
+  const [members, setMembers] = useState<DeskMember[]>([]);
+  const [spans, setSpans] = useState<DeskMention[]>([]);
+  const [cursor, setCursor] = useState(-1);
+  const [active, setActive] = useState(0);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setMembers([]);
+    setSpans([]);
+    setCursor(-1);
+    setLoading(false);
+    setPage(0);
+    setHasMore(true);
+  }, [groupId]);
+
+  const match = groupId && cursor >= 0
+    ? text.slice(0, cursor).match(/(?:^|\s)@([^@\n]{0,60})$/u)
+    : null;
+  const start = match ? cursor - match[1].length - 1 : -1;
+  const open = Boolean(match) && !spans.some(span => span.pos === start);
+  const query = searchKey(match?.[1] ?? "");
+  const suggestions = members.filter(m => !m.isSelf && readableName(m.displayName) &&
+    searchKey(m.displayName).includes(query)).slice(0, 6);
+  const byId = useMemo(() => new Map(members.map(m => [m.id, m])), [members]);
+
+  useEffect(() => {
+    const preload = needMemberNames && page === 0;
+    if (!groupId || !hasMore || (!preload && (!open || suggestions.length >= 6))) return;
+    const controller = new AbortController();
+    setLoading(true);
+    void fetch(`/api/zalo-desk/conversations/${groupId}/members?page=${page + 1}&count=40`,
+      { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error("MEMBERS_FAILED");
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        const rows: DeskMember[] = data.members ?? [];
+        setMembers(prev => [...new Map([...prev, ...rows].map(m => [m.id, m])).values()]);
+        setPage(page + 1);
+        setHasMore(Boolean(data.hasMore && rows.length && page < 99));
+      })
+      .catch(() => { if (!controller.signal.aborted) setHasMore(false); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [groupId, open, page, hasMore, suggestions.length, needMemberNames]);
+
+  function change(value: string, caret: number) {
+    setSpans(editMentions(text, value, spans));
+    setText(value);
+    setCursor(caret);
+    setActive(0);
+  }
+
+  function choose(member: DeskMember) {
+    if (!match) return;
+    const pos = cursor - match[1].length - 1;
+    const label = "@" + member.displayName;
+    const next = text.slice(0, pos) + label + " " + text.slice(cursor);
+    const end = pos + label.length + 1;
+    setSpans([...editMentions(text, next, spans), { uid: member.id, pos, len: label.length }]
+      .sort((a,b) => a.pos - b.pos));
+    setText(next);
+    setCursor(-1);
+    requestAnimationFrame(() => {
+      composer.current?.focus();
+      composer.current?.setSelectionRange(end, end);
+    });
+  }
+
+  const offset = text.length - text.trimStart().length;
+  return {
+    byId, suggestions, open, loading, active, change, choose,
+    close: () => setCursor(-1),
+    clear: () => { setCursor(-1); setSpans([]); },
+    move: (step: number) => setActive((active + step + suggestions.length) % suggestions.length),
+    receiveMembers: (rows: DeskMember[], more: boolean) => {
+      if (page > 1) return;
+      setMembers(rows);
+      setPage(1);
+      setHasMore(more);
+    },
+    payload: groupId ? spans.map(span => ({ ...span, pos: span.pos - offset })) : [],
+  };
+}

@@ -5,7 +5,7 @@ import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { checkSendRateLimit } from "@/lib/zalo-desk/rate-limit";
 import { sendTextBodySchema } from "@/lib/zalo-desk/schemas";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { recordOutboundMessage } from "@/lib/zalo-desk/store";
 import { ZaloDeskThreadType } from "@prisma/client";
 
@@ -36,6 +36,10 @@ export async function POST(request: Request, ctx: Ctx) {
   const access = await assertAccountAccess(auth.user, conversation.accountId);
   if (!access.ok) return jsonError(access.code, access.status);
 
+  if (parsed.data.mentions?.length && conversation.threadType !== ZaloDeskThreadType.GROUP) {
+    return jsonError("GROUP_ONLY", 400);
+  }
+
   const rate = checkSendRateLimit(conversation.accountId);
   if (rate) return jsonError(rate, 429);
 
@@ -52,9 +56,33 @@ export async function POST(request: Request, ctx: Ctx) {
       : ThreadType.User;
 
   try {
+    const quote = parsed.data.quote
+      ? {
+          content: parsed.data.quote.body,
+          msgType: "webchat",
+          propertyExt: undefined,
+          uidFrom: parsed.data.quote.fromId,
+          msgId: parsed.data.quote.msgId,
+          cliMsgId: parsed.data.quote.cliMsgId,
+          ts: String(Date.parse(parsed.data.quote.sentAt) || Date.now()),
+          ttl: 0,
+        }
+      : undefined;
+
+    const messagePayload =
+      parsed.data.mentions?.length || quote
+        ? {
+            msg: parsed.data.text,
+            ...(parsed.data.mentions?.length
+              ? { mentions: parsed.data.mentions }
+              : {}),
+            ...(quote ? { quote } : {}),
+          }
+        : parsed.data.text;
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result: any = await api.sendMessage(
-      parsed.data.text,
+      messagePayload,
       conversation.threadId,
       threadType,
     );
@@ -64,6 +92,15 @@ export async function POST(request: Request, ctx: Ctx) {
         : result?.msgId != null
           ? String(result.msgId)
           : null;
+    const cliMsgIdRaw =
+      result?.message?.cliMsgId ??
+      result?.cliMsgId ??
+      result?.message?.clientId ??
+      null;
+    const cliMsgId =
+      cliMsgIdRaw != null && String(cliMsgIdRaw).trim()
+        ? String(cliMsgIdRaw).trim()
+        : null;
 
     const ownId = api.getOwnId() ?? "self";
     const recorded = await recordOutboundMessage({
@@ -72,10 +109,14 @@ export async function POST(request: Request, ctx: Ctx) {
       fromName: auth.user.fullName || auth.user.username,
       body: parsed.data.text,
       zaloMsgId,
+      cliMsgId,
     });
 
     return NextResponse.json({ ok: true, ...recorded }, { headers: NO_STORE });
   } catch (err) {
+    if (await retireRejectedSession(conversation.accountId, api, err)) {
+      return jsonError("ZALO_SESSION_EXPIRED", 409);
+    }
     const message = err instanceof Error ? err.message : "SEND_FAILED";
     return jsonError("SEND_FAILED", 502, { message });
   }

@@ -58,6 +58,8 @@ model AdminUser {
   passwordHash    String
   fullName        String?
   role            AdminRole @default(ADMIN)
+  /// Cơ sở làm việc (NTL / XVNT). Null = chưa gán (legacy rows).
+  campus          PlacementBranch?
   /// Profile photo bytes (JPEG/PNG/WebP); never selected on list/auth paths.
   avatarData      Bytes?
   avatarMimeType  String?
@@ -70,6 +72,7 @@ model AdminUser {
   @@index([email])
   @@index([username])
   @@index([role, createdAt])
+  @@index([campus])
   @@index([createdAt])
 }
 

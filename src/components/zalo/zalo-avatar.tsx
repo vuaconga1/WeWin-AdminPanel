@@ -31,6 +31,8 @@ export function ZaloAvatar({
         alt=""
         className={`${sizeClass} shrink-0 rounded-full object-cover ring-1 ring-wewin-border/80`}
         referrerPolicy="no-referrer"
+        loading="lazy"
+        decoding="async"
       />
     );
   }

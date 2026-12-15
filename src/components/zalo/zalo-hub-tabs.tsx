@@ -8,34 +8,51 @@ import {
   type ZaloHubTab,
 } from "@/lib/zalo-desk/branch-slot";
 
-const TAB_ITEMS: Array<{
+type TabItem = {
   id: ZaloHubTab;
   label: string;
-  desk?: boolean;
-}> = [
-  { id: "oa", label: "Zalo OA" },
-  { id: "xvnt", label: "Zalo XVNT", desk: true },
-  { id: "ntl", label: "Zalo NTL", desk: true },
+  kind: "oa" | "campus" | "personal";
+};
+
+const TAB_ITEMS: TabItem[] = [
+  { id: "oa", label: "Zalo OA", kind: "oa" },
+  { id: "xvnt", label: "Zalo XVNT", kind: "campus" },
+  { id: "ntl", label: "Zalo NTL", kind: "campus" },
+  { id: "desk", label: "Zalo cá nhân", kind: "personal" },
 ];
 
 type Props = {
-  canDesk: boolean;
+  canCampus: boolean;
+  canPersonalDesk: boolean;
   initialTab?: ZaloHubTab;
 };
 
-export function ZaloHubTabs({ canDesk, initialTab }: Props) {
+export function ZaloHubTabs({
+  canCampus,
+  canPersonalDesk,
+  initialTab,
+}: Props) {
   const searchParams = useSearchParams();
-  const defaultTab: ZaloHubTab = canDesk ? "xvnt" : "oa";
+  const defaultTab: ZaloHubTab = canCampus
+    ? "xvnt"
+    : canPersonalDesk
+      ? "oa"
+      : "oa";
   const tab = useMemo(
     () =>
-      parseZaloHubTab(
-        searchParams.get("tab") ?? initialTab ?? defaultTab,
-        canDesk,
-      ),
-    [searchParams, initialTab, canDesk, defaultTab],
+      parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
+        canCampus,
+        canPersonalDesk,
+      }),
+    [searchParams, initialTab, canCampus, canPersonalDesk, defaultTab],
   );
 
-  const visibleTabs = TAB_ITEMS.filter((item) => !item.desk || canDesk);
+  const visibleTabs = TAB_ITEMS.filter((item) => {
+    if (item.kind === "oa") return true;
+    if (item.kind === "campus") return canCampus;
+    if (item.kind === "personal") return canPersonalDesk;
+    return false;
+  });
 
   return (
     <nav

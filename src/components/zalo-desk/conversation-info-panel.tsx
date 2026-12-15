@@ -1,5 +1,6 @@
 "use client";
 
+import { splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import {
   ArrowLeft,
   Bell,
@@ -24,12 +25,13 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
 import { DeskThreadAvatar } from "@/components/zalo-desk/desk-thread-avatar";
 import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
-import type { ZaloDeskConversationDto } from "@/lib/zalo-desk/realtime-events";
+import type { ZaloDeskConversationDto, ZaloDeskMessageDto } from "@/lib/zalo-desk/realtime-events";
 
 type DeskProfile = {
   id: string;
@@ -168,6 +170,7 @@ type View =
   | "createGroup";
 
 type Props = {
+  messages: ZaloDeskMessageDto[];
   conversationId: string;
   fallback: ZaloDeskConversationDto;
   onClose: () => void;
@@ -175,6 +178,8 @@ type Props = {
   onConversationRemoved?: (id: string) => void;
   onOpenConversation?: (row: ZaloDeskConversationDto) => void;
   onMeta?: (meta: {
+    members: DeskProfile[];
+    hasMoreMembers: boolean;
     memberCount: number | null;
     memberAvatarSample: string[];
   }) => void;
@@ -319,6 +324,7 @@ async function postAction(
 }
 
 export function ConversationInfoPanel({
+  messages,
   conversationId,
   fallback,
   onClose,
@@ -379,6 +385,8 @@ export function ConversationInfoPanel({
       setGroupNameDraft(payload.conversation.title);
       onConversationPatch?.(payload.conversation);
       onMeta?.({
+        members: payload.members ?? [],
+        hasMoreMembers: Boolean(payload.hasMoreMembers),
         memberCount: payload.memberCount,
         memberAvatarSample:
           payload.memberAvatarSample?.length > 0
@@ -398,6 +406,41 @@ export function ConversationInfoPanel({
     // Parent often passes inline handlers — only re-bind on conversation change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
+
+  // Realtime and history repairs can arrive before or after the info request.
+  const previews = useMemo(() => {
+    const media = new Map(data?.media.map(item => [item.url, item]));
+    const files = new Map(data?.files.map(item => [item.url || item.id, item]));
+    const links = new Map(data?.links.map(item => [item.url, item]));
+    for (const message of messages) {
+      if (message.conversationId !== conversationId) continue;
+      const { id, sentAt, mediaUrl: url, mediaType, body } = message;
+      if (url && mediaType && ["image", "video", "gif"].includes(mediaType)) {
+        media.set(url, { id, sentAt, url, mediaType });
+      }
+      if (url && mediaType === "file") {
+        files.delete(id);
+        if (!files.has(url)) files.set(url, {
+          id, sentAt, url, name: splitDeskFileBody(body).name.slice(0, 160),
+          sentAtLabel: new Date(sentAt).toLocaleDateString("vi-VN"),
+        });
+      }
+      for (const raw of body.match(/https?:\/\/[^\s<>"']+/gi) ?? []) {
+        const href = raw.replace(/[),.;]+$/g, "");
+        if (links.has(href) || !URL.canParse(href)) continue;
+        links.set(href, {
+          id: id + href, sentAt, url: href, title: new URL(href).hostname,
+          sentAtLabel: new Date(sentAt).toLocaleDateString("vi-VN"),
+        });
+      }
+    }
+    const newest = (a: { sentAt: string }, b: { sentAt: string }) => b.sentAt.localeCompare(a.sentAt);
+    return {
+      media: [...media.values()].sort(newest),
+      files: [...files.values()].sort(newest),
+      links: [...links.values()].sort(newest),
+    };
+  }, [messages, conversationId, data]);
 
   useEffect(() => {
     setView("main");
@@ -613,7 +656,7 @@ export function ConversationInfoPanel({
                         : "Tạo nhóm trò chuyện";
 
   return (
-    <aside className="flex w-[320px] shrink-0 flex-col border-l border-[#e5e7eb] bg-white">
+    <aside className="absolute inset-y-0 right-0 z-20 flex w-[min(100%,300px)] max-w-[300px] shrink-0 overflow-hidden @min-[1000px]:static @min-[1000px]:relative flex-col border-l border-[#e5e7eb] bg-white">
       <header className="relative flex h-[52px] shrink-0 items-center justify-center border-b border-[#eef0f2] px-4">
         {view !== "main" ? (
           <button
@@ -796,10 +839,10 @@ export function ConversationInfoPanel({
             ) : null}
 
             <Section title="Ảnh/Video">
-              {(data?.media?.length ?? 0) > 0 ? (
+              {previews.media.length > 0 ? (
                 <>
                   <div className="grid grid-cols-4 gap-1">
-                    {data!.media.slice(0, 8).map((m) => (
+                    {previews.media.slice(0, 8).map((m) => (
                       <a
                         key={m.id}
                         href={m.url}
@@ -847,10 +890,10 @@ export function ConversationInfoPanel({
             </Section>
 
             <Section title="File">
-              {(data?.files?.length ?? 0) > 0 ? (
+              {previews.files.length > 0 ? (
                 <>
                   <ul className="space-y-1">
-                    {data!.files.slice(0, 6).map((f) => (
+                    {previews.files.slice(0, 6).map((f) => (
                       <li key={f.id}>
                         {f.url ? (
                           <a
@@ -898,10 +941,10 @@ export function ConversationInfoPanel({
             </Section>
 
             <Section title="Link">
-              {(data?.links?.length ?? 0) > 0 ? (
+              {previews.links.length > 0 ? (
                 <>
                   <ul className="space-y-1">
-                    {data!.links.slice(0, 8).map((l) => (
+                    {previews.links.slice(0, 8).map((l) => (
                       <li key={l.id}>
                         <a
                           href={l.url}

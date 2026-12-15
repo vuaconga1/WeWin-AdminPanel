@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePanelApi } from "@/lib/api-auth";
+import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
 import {
   zaloConversationIdSchema,
   zaloMessagesQuerySchema,
@@ -12,18 +12,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const NO_STORE = { "Cache-Control": "private, no-store" };
-
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, ctx: Ctx) {
-  const auth = await requirePanelApi();
-  if (!auth.ok) {
-    return NextResponse.json(
-      { code: auth.code },
-      { status: auth.status, headers: NO_STORE },
-    );
-  }
+  const auth = await requireZaloApi();
+  if (!auth.ok) return auth.response;
 
   const idParsed = zaloConversationIdSchema.safeParse((await ctx.params).id);
   if (!idParsed.success) {
@@ -62,13 +55,8 @@ export async function GET(request: Request, ctx: Ctx) {
 }
 
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requirePanelApi();
-  if (!auth.ok) {
-    return NextResponse.json(
-      { code: auth.code },
-      { status: auth.status, headers: NO_STORE },
-    );
-  }
+  const auth = await requireZaloApi();
+  if (!auth.ok) return auth.response;
 
   const idParsed = zaloConversationIdSchema.safeParse((await ctx.params).id);
   if (!idParsed.success) {

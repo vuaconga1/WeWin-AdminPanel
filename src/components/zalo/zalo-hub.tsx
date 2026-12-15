@@ -32,7 +32,8 @@ const ZaloDeskApp = nextDynamic(
 type Props = {
   zalo: ZaloPublicConfig;
   isAdmin: boolean;
-  canDesk: boolean;
+  canCampus: boolean;
+  canPersonalDesk: boolean;
   userRole: string;
   initialTab?: ZaloHubTab;
 };
@@ -40,33 +41,46 @@ type Props = {
 export function ZaloHub({
   zalo,
   isAdmin,
-  canDesk,
+  canCampus,
+  canPersonalDesk,
   userRole,
   initialTab,
 }: Props) {
   const searchParams = useSearchParams();
-  const defaultTab: ZaloHubTab = canDesk ? "xvnt" : "oa";
+  const defaultTab: ZaloHubTab = canCampus
+    ? "xvnt"
+    : canPersonalDesk
+      ? "oa"
+      : "oa";
   const tab = useMemo(
     () =>
-      parseZaloHubTab(
-        searchParams.get("tab") ?? initialTab ?? defaultTab,
-        canDesk,
-      ),
-    [searchParams, initialTab, canDesk, defaultTab],
+      parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
+        canCampus,
+        canPersonalDesk,
+      }),
+    [searchParams, initialTab, canCampus, canPersonalDesk, defaultTab],
   );
 
   const deskBranch: ZaloDeskBranchSlot | null =
-    tab === "ntl" ? "NTL" : tab === "xvnt" ? "XVNT" : null;
+    canCampus && tab === "ntl"
+      ? "NTL"
+      : canCampus && tab === "xvnt"
+        ? "XVNT"
+        : null;
+
+  const showPersonalDesk = canPersonalDesk && tab === "desk";
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white">
       <div className="min-h-0 flex-1 overflow-hidden">
-        {deskBranch && canDesk ? (
+        {deskBranch ? (
           <ZaloDeskApp
             key={deskBranch}
             userRole={userRole}
             branchSlot={deskBranch}
           />
+        ) : showPersonalDesk ? (
+          <ZaloDeskApp key="personal" userRole={userRole} />
         ) : (
           <ZaloApp zalo={zalo} isAdmin={isAdmin} />
         )}

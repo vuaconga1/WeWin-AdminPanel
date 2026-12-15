@@ -10,12 +10,41 @@ import {
   scheduleDeskAvatarBackfill,
 } from "@/lib/zalo-desk/profile";
 import { conversationsQuerySchema } from "@/lib/zalo-desk/schemas";
-import { getLiveApi } from "@/lib/zalo-desk/session-manager";
+import { getLiveApi, hasRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { toConversationDto } from "@/lib/zalo-desk/store";
 import { fetchPinnedThreadIdSet } from "@/lib/zalo-desk/thread-prefs";
+import type { API } from "zca-js";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/** Live pin flags must not hold the list. Past this, rows return with pinned false. */
+const PIN_WAIT_MS = 400;
+
+function pinsWithinBudget(api: API): Promise<Set<string> | "timeout"> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve("timeout");
+    }, PIN_WAIT_MS);
+    void fetchPinnedThreadIdSet(api).then(
+      (ids) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ids);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve("timeout");
+      },
+    );
+  });
+}
 
 const querySchema = conversationsQuerySchema.extend({
   /** Soft-pull friends + groups once — runs after the list is returned. */
@@ -73,12 +102,11 @@ export async function GET(request: Request) {
     take: parsed.data.take,
   });
 
-  const pinnedPromise =
-    since || !api
-      ? Promise.resolve(null)
-      : fetchPinnedThreadIdSet(api);
+  const pinnedPromise: Promise<Set<string> | "timeout" | null> =
+    since || !api ? Promise.resolve(null) : pinsWithinBudget(api);
 
-  let [rows, pinnedIds] = await Promise.all([rowsPromise, pinnedPromise]);
+  let rows = await rowsPromise;
+  const pinnedIds = await pinnedPromise;
 
   if (!since) {
     const titleCounts = new Map<string, number>();
@@ -90,30 +118,11 @@ export async function GET(request: Request) {
     }
     const hasDuplicateGroups = [...titleCounts.values()].some((n) => n > 1);
     if (hasDuplicateGroups) {
-      const merged = await collapseDuplicateGroupTitles(
-        parsed.data.accountId,
-      ).catch((err) => {
+      // Never await merge on the list path — it re-queried DB and delayed
+      // the JSON while soft-nav/API requests queued behind it.
+      void collapseDuplicateGroupTitles(parsed.data.accountId).catch((err) => {
         console.warn("[zalo-desk] collapse duplicate groups soft-fail", err);
-        return 0;
       });
-      if (merged > 0) {
-        rows = await prisma.zaloDeskConversation.findMany({
-          where: {
-            accountId: parsed.data.accountId,
-            ...(q
-              ? {
-                  OR: [
-                    { title: { contains: q, mode: "insensitive" } },
-                    { threadId: { contains: q } },
-                    { lastPreview: { contains: q, mode: "insensitive" } },
-                  ],
-                }
-              : {}),
-          },
-          orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-          take: parsed.data.take,
-        });
-      }
     }
   }
 
@@ -143,7 +152,8 @@ export async function GET(request: Request) {
 
   const conversations = rows.map((row) => {
     const dto = toConversationDto(row);
-    if (!pinnedIds) return dto;
+    if (pinnedIds == null) return dto;
+    if (pinnedIds === "timeout") return { ...dto, pinned: false };
     return { ...dto, pinned: pinnedIds.has(row.threadId) };
   });
 
@@ -163,7 +173,7 @@ export async function GET(request: Request) {
     : watermark.toISOString();
 
   return jsonResponse(
-    { ok: true, conversations, syncedAt },
+    { ok: true, conversations, syncedAt, sessionExpired: hasRejectedSession(parsed.data.accountId) },
     started,
     { headers: NO_STORE },
   );

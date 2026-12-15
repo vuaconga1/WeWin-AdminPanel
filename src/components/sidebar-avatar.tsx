@@ -15,6 +15,54 @@ const ERROR_MAP: Record<string, string> = {
   SERVER_ERROR: "Không cập nhật được ảnh đại diện. Thử lại sau.",
 };
 
+const META_TTL_MS = 5 * 60 * 1000;
+
+type MetaCache = {
+  updatedAt: string | null;
+  freshUntil: number;
+};
+
+/** Survives soft-nav remounts of AdminShell (each page owns its own shell). */
+let metaCache: MetaCache | null = null;
+let metaInflight: Promise<string | null> | null = null;
+
+function avatarSrcFromUpdatedAt(updatedAt: string | null): string | null {
+  return updatedAt
+    ? `/api/account/avatar?v=${encodeURIComponent(updatedAt)}`
+    : null;
+}
+
+function rememberMeta(updatedAt: string | null): string | null {
+  metaCache = {
+    updatedAt,
+    freshUntil: Date.now() + META_TTL_MS,
+  };
+  return updatedAt;
+}
+
+async function loadAvatarMeta(force = false): Promise<string | null> {
+  if (!force && metaCache && Date.now() < metaCache.freshUntil) {
+    return metaCache.updatedAt;
+  }
+  if (!force && metaInflight) return metaInflight;
+
+  const promise = (async () => {
+    const res = await fetch("/api/account/avatar?meta=1", {
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("AVATAR_META_FAILED");
+    const body = (await res.json().catch(() => null)) as {
+      avatarUpdatedAt?: string | null;
+    } | null;
+    return rememberMeta(body?.avatarUpdatedAt ?? null);
+  })().finally(() => {
+    if (metaInflight === promise) metaInflight = null;
+  });
+
+  metaInflight = promise;
+  return promise;
+}
+
 type Props = {
   initials: string;
   changeLabel: string;
@@ -23,7 +71,9 @@ type Props = {
 
 export function SidebarAvatar({ initials, changeLabel, compact }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [src, setSrc] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(() =>
+    avatarSrcFromUpdatedAt(metaCache?.updatedAt ?? null),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
@@ -33,21 +83,11 @@ export function SidebarAvatar({ initials, changeLabel, compact }: Props) {
   useEffect(() => {
     let cancelled = false;
 
-    async function loadExisting() {
+    async function loadExisting(force = false) {
       try {
-        const res = await fetch("/api/account/avatar?meta=1", {
-          cache: "no-store",
-        });
-        if (cancelled || !res.ok) return;
-        const body = (await res.json().catch(() => null)) as {
-          avatarUpdatedAt?: string | null;
-        } | null;
-        const v = body?.avatarUpdatedAt;
-        if (!v) {
-          setSrc(null);
-          return;
-        }
-        setSrc(`/api/account/avatar?v=${encodeURIComponent(v)}`);
+        const v = await loadAvatarMeta(force);
+        if (cancelled) return;
+        setSrc(avatarSrcFromUpdatedAt(v));
       } catch {
         /* keep initials */
       }
@@ -56,15 +96,14 @@ export function SidebarAvatar({ initials, changeLabel, compact }: Props) {
     function onAvatarUpdated(e: Event) {
       const detail = (e as CustomEvent<{ avatarUpdatedAt?: string }>).detail;
       if (detail?.avatarUpdatedAt) {
-        setSrc(
-          `/api/account/avatar?v=${encodeURIComponent(detail.avatarUpdatedAt)}`,
-        );
+        rememberMeta(detail.avatarUpdatedAt);
+        setSrc(avatarSrcFromUpdatedAt(detail.avatarUpdatedAt));
         return;
       }
-      void loadExisting();
+      void loadExisting(true);
     }
 
-    void loadExisting();
+    void loadExisting(false);
     window.addEventListener("wewin-avatar-updated", onAvatarUpdated);
     return () => {
       cancelled = true;
@@ -130,7 +169,8 @@ export function SidebarAvatar({ initials, changeLabel, compact }: Props) {
       }
 
       const v = json?.avatarUpdatedAt || String(Date.now());
-      setSrc(`/api/account/avatar?v=${encodeURIComponent(v)}`);
+      rememberMeta(v);
+      setSrc(avatarSrcFromUpdatedAt(v));
       window.dispatchEvent(
         new CustomEvent("wewin-avatar-updated", {
           detail: { avatarUpdatedAt: v },

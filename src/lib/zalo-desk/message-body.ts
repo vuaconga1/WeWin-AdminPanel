@@ -78,7 +78,7 @@ export function extractCallInfo(
     /recommene?d\.misscall/i.test(raw) ||
     /misscall/i.test(raw) ||
     /"callId"\s*:/i.test(raw) ||
-    /\bcuộc gọi(\s+nhỡ|\s+thoại|\s+video)?\b/i.test(raw) ||
+    /^cuộc gọi (?:nhỡ|thoại|video)(?: · \d+:\d+)?$/i.test(raw) ||
     ((msgType ?? "").toLowerCase().includes("recommended") &&
       /"calltype"\s*:/i.test(raw));
 
@@ -161,7 +161,7 @@ export function formatDeskMessageBody(
     return { display: "[Tin hệ thống]", call: null, isJunk: true };
   }
 
-  const cleaned = scrubDeskBody(raw);
+  const cleaned = raw.replace(CONTROL_OR_REPLACEMENT, "").trim();
   return {
     display: cleaned || raw.trim(),
     call: null,
@@ -196,4 +196,14 @@ export function isWeakOrGarbageDeskBody(body: string): boolean {
   if (t.startsWith("{") || t.startsWith("[")) return true;
   if (looksLikeProtocolGarbage(t)) return true;
   return false;
+}
+
+
+export function splitDeskFileBody(body: string) {
+  const newline = body.indexOf("\n");
+  const label = newline < 0 ? body : body.slice(0, newline);
+  return {
+    name: label.replace(/^\[File\]\s*/i, "").trim() || "Tệp",
+    caption: newline < 0 ? "" : body.slice(newline + 1),
+  };
 }

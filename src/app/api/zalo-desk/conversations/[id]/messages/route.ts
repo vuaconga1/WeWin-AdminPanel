@@ -14,7 +14,10 @@ import {
 } from "@/lib/zalo-desk/profile";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { messagesQuerySchema } from "@/lib/zalo-desk/schemas";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { findStoreAttachment, groupAttachments, storePatch } from "@/lib/zalo-desk/media-store";
+import { retentionDays } from "@/lib/zalo-desk/media-cleanup";
+import { readableName } from "@/lib/zalo-desk/mentions";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import {
   markConversationRead,
   toConversationDto,
@@ -65,7 +68,7 @@ export async function GET(request: Request, ctx: Ctx) {
   const access = await assertAccountAccess(auth.user, conversation.accountId);
   if (!access.ok) return jsonError(access.code, access.status);
 
-  const rows = await prisma.zaloDeskMessage.findMany({
+  const loadPage = () => prisma.zaloDeskMessage.findMany({
     where: {
       conversationId: id,
       ...(parsed.data.before
@@ -74,9 +77,19 @@ export async function GET(request: Request, ctx: Ctx) {
     },
     orderBy: { sentAt: "desc" },
     take: parsed.data.take,
+    select: {
+      id: true, conversationId: true, fromId: true, fromName: true, direction: true,
+      sentAt: true, body: true, mediaType: true, mediaUrl: true, cliMsgId: true, zaloMsgId: true,
+    },
   });
 
+  let rows = await loadPage();
   const api = await resolveLiveApi(conversation.accountId);
+  const cutoff = Date.now() - retentionDays() * 86_400_000;
+  const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
+  const store = api && isGroup && (!rows.length || rows[0].sentAt.getTime() >= cutoff)
+    ? groupAttachments(api, conversation.threadId, rows.at(-1)?.sentAt)
+    : null;
 
   // Always soft-pull recent cloud history for groups when opening the thread.
   // Phone sync may have filled the DB with older rows (>=10) which previously
@@ -99,6 +112,11 @@ export async function GET(request: Request, ctx: Ctx) {
           threadId: historyConversation.threadId,
           title: historyConversation.title,
           count: 50,
+          anchor: store?.then(items => items.find(item => item.globalId && item.clientId &&
+            rows.some(row => row.cliMsgId === item.clientId))?.globalId),
+          missingAttachmentIds: rows.flatMap(row =>
+            (row.mediaType || row.body === "[media]") && !row.mediaUrl && row.cliMsgId ? [row.cliMsgId] : []
+          ),
         });
         if (inserted <= 0 && updated <= 0) return;
         // Conversation upsert only — client soft-refetch merges the page.
@@ -129,10 +147,70 @@ export async function GET(request: Request, ctx: Ctx) {
 
   await markConversationRead(id).catch(() => undefined);
 
+  if (store && api) {
+    const items = await store;
+    const patches = [];
+    const matched = new Set<string>();
+    const otherIds = items.flatMap(item =>
+      item.clientId && !rows.some(row => row.cliMsgId === item.clientId) ? [item.clientId] : []);
+    const otherRows = otherIds.length && !parsed.data.before
+      ? await prisma.zaloDeskMessage.findMany({
+          where: { conversationId: id, cliMsgId: { in: otherIds }, mediaUrl: null,
+            sentAt: { gte: new Date(cutoff) } },
+          select: { id: true, body: true, mediaType: true, mediaUrl: true,
+            fromId: true, sentAt: true, cliMsgId: true, zaloMsgId: true },
+          take: otherIds.length,
+        })
+      : [];
+    for (const row of [...rows, ...otherRows]) {
+      if (row.sentAt.getTime() < cutoff) continue;
+      const item = findStoreAttachment(row, items);
+      if (!item) continue;
+      matched.add(item.id);
+      const patch = storePatch(row, item);
+      if (!patch || (row.mediaUrl === patch.mediaUrl && row.body === patch.body &&
+          row.mediaType === patch.mediaType)) continue;
+      // Don't overwrite a better caption arriving concurrently from live history.
+      patches.push(prisma.zaloDeskMessage.updateMany({
+        where: { id: row.id, conversationId: id, body: row.body, mediaUrl: row.mediaUrl },
+        data: patch,
+      }));
+      Object.assign(row, patch);
+    }
+    if (patches.length) await prisma.$transaction(patches).catch(() => undefined);
+
+    // A phone export can omit an entire link or attachment. Require stable
+    // identifiers and a known sender before adding a cloud-only message.
+    const ownId = api.getOwnId();
+    const before = parsed.data.before ? Date.parse(parsed.data.before) : Infinity;
+    const floor = rows.length >= parsed.data.take ? rows.at(-1)!.sentAt.getTime() : cutoff;
+    const missing = items.filter(item => !matched.has(item.id) && item.globalId &&
+      item.owner && item.sentAt && item.sentAt.getTime() >= Math.max(floor, cutoff) &&
+      item.sentAt.getTime() < before && !rows.some(row =>
+        row.zaloMsgId === item.globalId || (item.clientId && row.cliMsgId === item.clientId) ||
+        (row.fromId === item.owner && row.sentAt.getTime() === item.sentAt!.getTime())
+      ));
+    if (missing.length && ownId) {
+      const existing = await prisma.zaloDeskMessage.findMany({
+        where: { conversationId: id, cliMsgId: { in: missing.flatMap(i => i.clientId ? [i.clientId] : []) } },
+        select: { cliMsgId: true },
+      });
+      const known = new Set(existing.map(r => r.cliMsgId));
+      const data = missing.filter(i => !i.clientId || !known.has(i.clientId)).map(i => ({
+        conversationId: id, cliMsgId: i.clientId, zaloMsgId: i.globalId, sentAt: i.sentAt!,
+        fromId: i.owner!, fromName: i.owner!, direction: i.owner === ownId ? "OUT" as const : "IN" as const,
+        body: i.body, mediaType: i.mediaType, mediaUrl: i.url,
+      }));
+      if (data.length) {
+        const result = await prisma.zaloDeskMessage.createMany({ data, skipDuplicates: true });
+        if (result.count) rows = await loadPage();
+      }
+    }
+  }
   const messages = rows.reverse().map(toMessageDto);
 
   let senderAvatars: Record<string, string | null> = {};
-  if (api && conversation.threadType === ZaloDeskThreadType.GROUP) {
+  if (conversation.threadType === ZaloDeskThreadType.GROUP) {
     const fromIds = [
       ...new Set(
         messages
@@ -142,13 +220,30 @@ export async function GET(request: Request, ctx: Ctx) {
       ),
     ].slice(0, 40);
     if (fromIds.length > 0) {
-      try {
-        const profiles = await fetchMemberProfiles(api, fromIds);
-        senderAvatars = Object.fromEntries(
-          profiles.map((p) => [p.id, p.avatarUrl]),
-        );
-      } catch {
-        senderAvatars = {};
+      const [peers, profiles] = await Promise.all([
+        prisma.zaloDeskConversation.findMany({
+          where: {
+            accountId: conversation.accountId,
+            threadType: ZaloDeskThreadType.USER,
+            threadId: { in: fromIds },
+          },
+          select: { threadId: true, title: true, avatarUrl: true },
+          take: fromIds.length,
+        }),
+        api ? fetchMemberProfiles(api, fromIds, error =>
+          retireRejectedSession(conversation.accountId, api, error)
+        ).catch(() => []) : [],
+      ]);
+      const names = new Map(peers.map(peer => [peer.threadId, readableName(peer.title)]));
+      for (const peer of peers) senderAvatars[peer.threadId] = peer.avatarUrl;
+      for (const profile of profiles) {
+        const name = readableName(profile.displayName);
+        if (name) names.set(profile.id, name);
+        if (profile.avatarUrl) senderAvatars[profile.id] = profile.avatarUrl;
+      }
+      for (const message of messages) {
+        const name = names.get(message.fromId);
+        if (name && message.direction === "IN") message.fromName = name;
       }
     }
   } else if (

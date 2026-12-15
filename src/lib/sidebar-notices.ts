@@ -4,7 +4,10 @@ import { prisma } from "@/lib/db";
 import { PRODUCT_IDS, type ProductId } from "@/lib/products";
 import { isAdminRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
-import { canAccessZaloDesk } from "@/lib/zalo-desk/access-client";
+import {
+  canAccessZalo,
+  canAccessZaloDesk,
+} from "@/lib/zalo-desk/access-client";
 import { normalizeEmail, normalizeVi } from "@/lib/workspace/constants";
 import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
 
@@ -111,7 +114,7 @@ export async function getSidebarNotices(
         _count: { _all: true },
       }),
       countUnseenBugTickets(user.id),
-      sumZaloOaUnread(),
+      canAccessZalo(user.role) ? sumZaloOaUnread() : Promise.resolve(0),
       sumZaloDeskUnread(user),
     ]);
   const zaloUnread = zaloOa + zaloDesk;

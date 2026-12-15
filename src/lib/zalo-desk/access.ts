@@ -3,13 +3,22 @@ import { prisma } from "@/lib/db";
 import { isAdminRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
 import {
+  canAccessZalo,
+  canAccessZaloCampusSlots,
   canAccessZaloDesk,
+  canAccessZaloPersonalDesk,
   canManageZaloDeskGrants,
 } from "@/lib/zalo-desk/access-client";
 
-export { canAccessZaloDesk, canManageZaloDeskGrants };
+export {
+  canAccessZalo,
+  canAccessZaloCampusSlots,
+  canAccessZaloDesk,
+  canAccessZaloPersonalDesk,
+  canManageZaloDeskGrants,
+};
 
-/** Create nick slots: ADMIN always; OFFICE/LEADER may create for their team. */
+/** Create nick slots: ADMIN always; OFFICE may create personal nicks only. */
 export function canCreateZaloDeskAccount(role: string | null | undefined): boolean {
   return canAccessZaloDesk(role);
 }

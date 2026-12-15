@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Server as SocketServer } from "socket.io";
-import { requirePanelApi } from "@/lib/api-auth";
+import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
 import {
   publishConversationUpsert,
   publishMessageNew,
@@ -9,8 +9,6 @@ import { ZALO_ROOM_PANEL } from "@/lib/zalo/realtime-events";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const NO_STORE = { "Cache-Control": "private, no-store" };
 
 type GlobalZaloIo = typeof globalThis & {
   __wewinZaloIo?: SocketServer | null;
@@ -24,8 +22,8 @@ function readIo(): SocketServer | null {
  * Diagnostic: confirms Socket.IO from `server.mjs` is visible to App Router.
  */
 export async function GET() {
-  const auth = await requirePanelApi();
-  if (auth instanceof NextResponse) return auth;
+  const auth = await requireZaloApi();
+  if (!auth.ok) return auth.response;
 
   const io = readIo();
   let panelSize = 0;
@@ -65,8 +63,8 @@ export async function GET() {
  * should update without reload. Disabled in production.
  */
 export async function POST() {
-  const auth = await requirePanelApi();
-  if (auth instanceof NextResponse) return auth;
+  const auth = await requireZaloApi();
+  if (!auth.ok) return auth.response;
 
   if (process.env.NODE_ENV === "production") {
     return NextResponse.json(

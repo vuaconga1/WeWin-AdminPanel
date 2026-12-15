@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 /** Default: ~2 months — clear CDN pointers, keep message text forever. */
 const DEFAULT_MEDIA_RETENTION_DAYS = 60;
 
-function retentionDays(): number {
+export function retentionDays(): number {
   const n = Number(
     process.env.ZALO_DESK_MEDIA_RETENTION_DAYS || DEFAULT_MEDIA_RETENTION_DAYS,
   );

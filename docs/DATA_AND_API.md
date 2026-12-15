@@ -93,7 +93,7 @@ Không trả stack, SQL, hay chi tiết hạ tầng. Map `code` ở UI.
 
 File: `src/lib/client-cache.ts` (`peekCache` / `isCacheFresh` / `cachedFetch` / `invalidateCache` / `setCache` / `prefetchNavData`).
 
-`peekCache` trả dữ liệu còn trong cửa sổ stale (TTL + 30 phút). `isCacheFresh` chỉ đúng khi còn trong TTL. Hết TTL: vẽ bản cũ ngay, rồi `cachedFetch` tải lại. `prefetchNavData` gọi một JSON chính của đích khi hover sidebar.
+`peekCache` trả dữ liệu còn trong cửa sổ stale (TTL + 30 phút). `isCacheFresh` chỉ đúng khi còn trong TTL. Hết TTL: vẽ bản cũ ngay, rồi `cachedFetch` tải lại. `prefetchNavData` chỉ warm `/api/dashboard` và `/api/workspace/board` sau ~250ms hover/focus, tối đa 1 request, và hủy khi chuột hoặc focus rời. Tickets / hub ngoài / Zalo không prefetch (Tickets dùng query có `month` nên warm `bugs?page=1` vô ích).
 
 Ba key được ghi `sessionStorage` (`wewin-data-cache`, trần ~400KB/entry): `/api/dashboard`, `/api/workspace/board`, `zalo-desk:conv:{accountId}`.
 
@@ -135,7 +135,8 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 - REST: `GET/POST /api/zalo/conversations*`, `POST .../reply` (text), `POST .../send-media` (JPG/PNG ≤1MB → upload `v2.0/oa/upload/image` + `message/cs` media template), webhook `POST /api/webhooks/zalo` — lean DTO; không trả token OA.
 - Thread GET: latest page (`take`≤80), `before` ISO để load tin cũ hơn, `refreshProfile=1` force enrich `user/detail`. Response có `hasMore`.
-- Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + panel role on handshake (không tin role từ client).
+- Access: **ADMIN + OFFICE** only (`requireZaloApi` / Socket allowlist). Other panel roles: no sidebar, `/zalo` redirects home, OA REST 403.
+- Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + ADMIN/OFFICE on handshake (không tin role từ client).
 - Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
 - UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn; poll lại khi focus/visible). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `entrypointHint` (`node server.mjs`). Webhook + Socket.IO phải cùng process; nếu `ioAttached=false` UI chỉ bắt kịp qua poll.
 
@@ -144,14 +145,15 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 ## 8b. Zalo Desk (personal multi-nick, zca-js) — tách OA
 
 - **Không** dùng `/zalo`, `/api/zalo/*`, webhook OA, hay models `ZaloConversation` / `ZaloMessage` OA.
-- UI `/zalo?tab=desk` (sidebar item; `/zalo-desk` redirects) and `/zalo?tab=oa`; REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
+- UI: ADMIN → `/zalo?tab=oa|xvnt|ntl` (campus shared slots); OFFICE → `/zalo?tab=oa|desk` (personal nicks only). `/zalo-desk` redirects by role. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
 - Unofficial personal Zalo via `zca-js` (QR + encrypted session cipher). **Rủi ro ToS/ban nick** — rate limit gửi (`ZALO_DESK_SEND_PER_MINUTE` / `ZALO_DESK_SEND_PER_DAY`).
-- Roles V1: `ADMIN` | `OFFICE` | `LEADER`. `ADMIN` bypass grant; others need `ZaloDeskAccountGrant`.
+- Roles: `ADMIN` | `OFFICE` only (LEADER removed). `ADMIN` bypass grant + campus XVNT/NTL slots; `OFFICE` only granted/own nicks (auto-grant on create); campus labels XVNT/NTL create = ADMIN-only.
 - Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Rooms `panel:zalo-desk`, `account:{id}`, `conversation:{id}`. Events `account:status`, `conversation:upsert`, `message:new`.
 - Session blob never returned to client; encrypt with `SESSION_SECRET` prefix `wewin-zalo-desk:`.
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
 - Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
 - Package: `zca-js` npm-aliased → `@softtynet/zca-js` (preload + `requestOldMessages`).
+- Thả cảm xúc: `POST /api/zalo-desk/conversations/:id/message-actions` với `action: "react"`, ID bản ghi và emoji. Server lấy cặp `msgId` / `cliMsgId` đã lưu của tin nhắn trong hội thoại được cấp quyền, rồi gọi `addReaction` của Zalo Web bằng phiên của nick đang kết nối. Desk chỉ hiện emoji khi Zalo trả về ID xác nhận. Tin nhập từ điện thoại còn thiếu một trong hai ID gốc cần được đồng bộ bổ sung trước khi thả cảm xúc.
 - Sync model (“Always-on mirror”): tin mới web↔ĐT khi nick CONNECTED. Lịch sử cũ trên điện thoại đi theo luồng Zalo PC: mở Desk (nick online) → `POST /api/zalo-desk/accounts/:id/phone-sync` → điện thoại xác nhận (hoặc `tempKey` nếu lúc quét QR đã chọn đồng bộ) → tải ZDB4.0, giải mã, nhập tin trong `ZALO_DESK_HISTORY_DAYS` (mặc định 30). Cooldown tự kích hoạt `ZALO_DESK_PHONE_SYNC_COOLDOWN_MIN` (mặc định 30). `force: true` bỏ cooldown. Tắt bằng `ZALO_DESK_PHONE_SYNC=0`. Giới hạn file `ZALO_DESK_PHONE_SYNC_MAX_MB` (mặc định 80).
 - History catch-up: **mỗi lần** nick CONNECTED → `preloadConversations` + WS `old_messages` (User+Group). Cooldown ~20s sau empty-queue/timeout để tránh spam kick. `historySyncedAt` ghi một lần sau catch-up đầu; `lastCatchUpAt` / `lastCatchUpInserted` cập nhật mỗi lần catch-up xong. `lastPhoneSyncAt` / `lastPhoneSyncInserted` ghi khi nhập backup điện thoại xong. DTO có `phoneSyncPhase` ephemeral (`awaiting_confirm` | `packaging` | `importing` | `done` | `declined` | `error`). Nhóm: mở thread sparse → soft-pull `getGroupChatHistory`.
 - Dedup: unique `zaloMsgId`; fallback `(accountId, cliMsgId)` khi thiếu/late `zaloMsgId` (outbound trước echo / self từ ĐT). Listener: `removeAllListeners` trước khi wire; `closed` → DISCONNECTED + lastError.

@@ -49,22 +49,26 @@ export async function POST(request: Request, ctx: Ctx) {
   });
   if (!exists) return jsonError("NOT_FOUND", 404);
 
-  let api = getLiveApi(id);
+  const api = getLiveApi(id);
   if (!api) {
-    await restoreAccount(id).catch(() => false);
-    api = getLiveApi(id);
+    // Never await restore on this POST — zca-js login can block the Node
+    // process for seconds and stall every other soft-nav/API.
+    void restoreAccount(id).catch(() => false);
+    return jsonError("NOT_CONNECTED", 409);
   }
-  if (!api) return jsonError("NOT_CONNECTED", 409);
 
-  const result = await requestPhoneMessageSync(id, api, {
+  // Kick pull in the background; do not await requestSyncFromPhone here.
+  void requestPhoneMessageSync(id, api, {
     force: parsed.data.force,
-  });
-
-  // Repair names/avatars for threads already imported with short mobile ids.
-  // Runs even when a full phone pull is skipped (cooldown / in-flight).
-  void repairPhoneSyncProfiles(api, id).catch((err) => {
-    console.warn("[zalo-desk] phone sync profile repair soft-fail", id, err);
-  });
+  })
+    .then(() =>
+      repairPhoneSyncProfiles(api, id).catch((err) => {
+        console.warn("[zalo-desk] phone sync profile repair soft-fail", id, err);
+      }),
+    )
+    .catch((err) => {
+      console.warn("[zalo-desk] phone sync kick soft-fail", id, err);
+    });
 
   const row = await prisma.zaloDeskAccount.findUnique({
     where: { id },
@@ -75,9 +79,9 @@ export async function POST(request: Request, ctx: Ctx) {
   return NextResponse.json(
     {
       ok: true,
-      started: result.started,
-      skipped: Boolean(result.skipped),
-      reason: result.reason ?? null,
+      started: true,
+      skipped: false,
+      reason: null,
       account: toAccountDto(row, {
         historyCatchUpRunning: isHistorySyncRunning(id),
         ...phoneSyncExtras(id),

@@ -3,7 +3,8 @@ import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { isDeskSessionExpired } from "./session-error";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { toConversationDto } from "@/lib/zalo-desk/store";
 
 /** Directory rows without Desk messages sink below real chats (stable epoch). */
@@ -59,8 +60,13 @@ async function runDirectorySync(accountId: string): Promise<void> {
   if (!api) return;
 
   const incoming: DirectoryRow[] = [];
-  incoming.push(...(await collectFriends(api)));
-  incoming.push(...(await collectGroups(api)));
+  try {
+    incoming.push(...(await collectFriends(api)));
+    incoming.push(...(await collectGroups(api)));
+  } catch (error) {
+    if (await retireRejectedSession(accountId, api, error)) return;
+    throw error;
+  }
   if (incoming.length === 0) return;
 
   const existing = await prisma.zaloDeskConversation.findMany({
@@ -190,6 +196,7 @@ async function collectFriends(api: API): Promise<DirectoryRow[]> {
     }
     return rows;
   } catch (err) {
+    if (isDeskSessionExpired(err)) throw err;
     console.warn("[zalo-desk] friend directory sync soft-fail", err);
     return [];
   }
@@ -214,6 +221,7 @@ async function collectGroups(api: API): Promise<DirectoryRow[]> {
         groups = groupRes.groups as GroupDirRow[];
       }
     } catch (err) {
+      if (isDeskSessionExpired(err)) throw err;
       console.warn("[zalo-desk] getGroupListV3 soft-fail, trying getAllGroups", err);
     }
 
@@ -254,6 +262,7 @@ async function collectGroups(api: API): Promise<DirectoryRow[]> {
       ];
     });
   } catch (err) {
+    if (isDeskSessionExpired(err)) throw err;
     console.warn("[zalo-desk] group directory sync soft-fail", err);
     return [];
   }

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePanelApi } from "@/lib/api-auth";
+import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
 import { zaloConversationsQuerySchema } from "@/lib/zalo/schemas";
 import {
   listZaloConversations,
@@ -9,16 +9,9 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const NO_STORE = { "Cache-Control": "private, no-store" };
-
 export async function GET(request: Request) {
-  const auth = await requirePanelApi();
-  if (!auth.ok) {
-    return NextResponse.json(
-      { code: auth.code },
-      { status: auth.status, headers: NO_STORE },
-    );
-  }
+  const auth = await requireZaloApi();
+  if (!auth.ok) return auth.response;
 
   const url = new URL(request.url);
   const parsed = zaloConversationsQuerySchema.safeParse({

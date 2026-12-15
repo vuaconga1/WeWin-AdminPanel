@@ -58,6 +58,7 @@ export function toAccountDto(
     phoneSyncPhase?: ZaloDeskAccountDto["phoneSyncPhase"];
     phoneSyncDetail?: string | null;
     phoneSyncInserted?: number | null;
+    phoneSyncUpdated?: number | null;
   },
 ): ZaloDeskAccountDto {
   return {
@@ -87,6 +88,7 @@ export function toAccountDto(
     phoneSyncPhase: extras?.phoneSyncPhase,
     phoneSyncDetail: extras?.phoneSyncDetail,
     phoneSyncInserted: extras?.phoneSyncInserted,
+    phoneSyncUpdated: extras?.phoneSyncUpdated,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -105,7 +107,12 @@ export function toConversationDto(row: ZaloDeskConversation): ZaloDeskConversati
   };
 }
 
-export function toMessageDto(row: ZaloDeskMessage): ZaloDeskMessageDto {
+export function toMessageDto(
+  row: Omit<ZaloDeskMessage, "createdAt"> & {
+    zaloMsgId?: string | null;
+    cliMsgId?: string | null;
+  },
+): ZaloDeskMessageDto {
   return {
     id: row.id,
     conversationId: row.conversationId,
@@ -116,6 +123,8 @@ export function toMessageDto(row: ZaloDeskMessage): ZaloDeskMessageDto {
     mediaUrl: row.mediaUrl,
     mediaType: row.mediaType,
     sentAt: row.sentAt.toISOString(),
+    zaloMsgId: row.zaloMsgId ?? null,
+    cliMsgId: row.cliMsgId ?? null,
   };
 }
 
@@ -143,6 +152,7 @@ const existingMessageSelect = {
   mediaUrl: true,
   mediaType: true,
   zaloMsgId: true,
+  cliMsgId: true,
   direction: true,
   body: true,
   fromName: true,
@@ -192,6 +202,7 @@ async function backfillExistingMessage(
     mediaUrl: string | null;
     mediaType: string | null;
     zaloMsgId: string | null;
+    cliMsgId?: string | null;
     direction?: ZaloDeskMsgDirection;
     body?: string;
     fromName?: string;
@@ -200,6 +211,7 @@ async function backfillExistingMessage(
     mediaUrl?: string;
     mediaType?: string;
     zaloMsgId?: string;
+    cliMsgId?: string;
     body?: string;
     fromName?: string;
     isSelf?: boolean;
@@ -209,22 +221,30 @@ async function backfillExistingMessage(
     mediaUrl?: string;
     mediaType?: string;
     zaloMsgId?: string;
+    cliMsgId?: string;
     direction?: ZaloDeskMsgDirection;
     body?: string;
     fromName?: string;
   } = {};
-  if (!existing.mediaUrl && input.mediaUrl) {
+  if (input.mediaUrl && (!existing.mediaUrl || (input.zaloMsgId &&
+      input.mediaType === existing.mediaType && input.mediaUrl !== existing.mediaUrl))) {
     patch.mediaUrl = input.mediaUrl;
     patch.mediaType = input.mediaType || existing.mediaType || undefined;
   } else if (
     input.mediaType &&
-    (!existing.mediaType || existing.mediaType === "file") &&
+    !existing.mediaUrl && (!existing.mediaType || isWeakDeskBody(existing.body ?? "")) &&
     input.mediaType !== existing.mediaType
   ) {
     patch.mediaType = input.mediaType;
   }
   if (!existing.zaloMsgId && input.zaloMsgId) {
     patch.zaloMsgId = input.zaloMsgId;
+  }
+  const canReplaceBackupId = existing.cliMsgId?.startsWith("bak:") &&
+    existing.zaloMsgId && existing.zaloMsgId === input.zaloMsgId &&
+    input.cliMsgId && /^[1-9]\d*$/.test(input.cliMsgId);
+  if ((!existing.cliMsgId || canReplaceBackupId) && input.cliMsgId) {
+    patch.cliMsgId = input.cliMsgId;
   }
   if (typeof input.isSelf === "boolean") {
     const nextDir = input.isSelf
@@ -244,12 +264,13 @@ async function backfillExistingMessage(
         nextBody.length > existing.body.length))
   ) {
     // Prefer human text / media labels over raw JSON / id dumps.
-    if (isWeakDeskBody(existing.body) && !isWeakDeskBody(nextBody)) {
+    if (!isWeakDeskBody(nextBody) && (isWeakDeskBody(existing.body) ||
+        (input.mediaType === "link" && nextBody.includes(existing.body)))) {
       patch.body = nextBody.slice(0, 8_000);
     } else if (
       isWeakDeskBody(existing.body) &&
       isWeakDeskBody(nextBody) &&
-      nextBody !== existing.body
+      nextBody !== existing.body && !existing.mediaUrl
     ) {
       patch.body = nextBody.slice(0, 8_000);
     }
@@ -258,6 +279,8 @@ async function backfillExistingMessage(
     input.fromName &&
     existing.fromName != null &&
     input.fromName.trim() &&
+    input.fromName.trim() !== existing.fromName &&
+    !/^\d{6,20}$/.test(input.fromName.trim()) &&
     (existing.fromName === "me" ||
       existing.fromName === existing.id ||
       /^\d{6,20}$/.test(existing.fromName))
@@ -318,10 +341,25 @@ export async function upsertInboundMessage(input: {
       mediaUrl: input.mediaUrl,
       mediaType: input.mediaType,
       zaloMsgId: input.zaloMsgId,
+      cliMsgId: input.cliMsgId,
       body: input.body,
       fromName: input.fromName,
       isSelf: input.isSelf,
     });
+    if (updated && !silent && input.mediaUrl) {
+      const fresh = await prisma.zaloDeskMessage.findUnique({
+        where: { id: existing.id },
+        include: { conversation: true },
+      });
+      if (fresh && fresh.conversation.accountId === input.accountId &&
+          fresh.conversation.threadId === input.threadId) {
+        publishDeskMessageNew({
+          conversationId: fresh.conversationId,
+          conversation: toConversationDto(fresh.conversation),
+          message: toMessageDto(fresh),
+        });
+      }
+    }
     return updated ? "updated" : "unchanged";
   }
 
@@ -541,7 +579,8 @@ export async function recordOutboundMessage(input: {
       await backfillExistingMessage(existing, {
         mediaUrl: input.mediaUrl || undefined,
         mediaType: input.mediaType || undefined,
-        zaloMsgId: input.zaloMsgId,
+        zaloMsgId: input.zaloMsgId || undefined,
+        cliMsgId: input.cliMsgId || undefined,
         body: input.body,
         isSelf: true,
       });
@@ -574,6 +613,7 @@ export async function recordOutboundMessage(input: {
         mediaUrl: input.mediaUrl || undefined,
         mediaType: input.mediaType || undefined,
         zaloMsgId: input.zaloMsgId || undefined,
+        cliMsgId: input.cliMsgId || undefined,
         body: input.body,
         isSelf: true,
       });

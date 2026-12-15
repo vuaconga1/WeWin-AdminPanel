@@ -16,6 +16,7 @@ type Runtime = {
   phase: PhoneSyncPhase | "idle";
   detail: string | null;
   inserted: number;
+  updated?: number;
   privateKey: string;
   publicKeyBase64: string;
   pcName: string;
@@ -103,6 +104,7 @@ export function phoneSyncExtras(accountId: string): {
   phoneSyncPhase?: PhoneSyncPhase;
   phoneSyncDetail?: string | null;
   phoneSyncInserted?: number | null;
+  phoneSyncUpdated?: number | null;
 } {
   const rt = runtimes().get(accountId);
   if (!rt || rt.phase === "idle") return {};
@@ -110,6 +112,7 @@ export function phoneSyncExtras(accountId: string): {
     phoneSyncPhase: rt.phase,
     phoneSyncDetail: rt.detail,
     phoneSyncInserted: rt.inserted,
+    phoneSyncUpdated: rt.updated ?? 0,
   };
 }
 
@@ -233,6 +236,7 @@ async function beginPull(
   rt.publicKeyBase64 = session.publicKeyBase64;
   rt.pcName = session.pcName || PC_NAME;
   rt.inserted = 0;
+  rt.updated = 0;
   if (opts.tempKey) {
     rt.phase = "packaging";
     rt.detail = "Điện thoại đang gửi tin nhắn cũ…";
@@ -331,7 +335,7 @@ async function importFromEvent(
     }
     const cryptBytes = await fs.readFile(resolved);
     const privateKey = rt.privateKey;
-    const inserted = await importPhoneBackup({
+    const { inserted, updated } = await importPhoneBackup({
       api,
       accountId,
       cryptBytes,
@@ -346,11 +350,14 @@ async function importFromEvent(
       },
     });
     rt.inserted = inserted;
+    rt.updated = updated;
     rt.phase = "done";
     rt.detail =
-      inserted > 0
-        ? `Đã đồng bộ ${inserted} tin nhắn cũ từ điện thoại.`
-        : "Đã nhận gói tin từ điện thoại nhưng không có tin mới để nhập (đã có sẵn, quá cũ hơn 30 ngày, hoặc chưa map được hội thoại).";
+      updated > 0
+        ? `Đã thêm ${inserted} tin và cập nhật ${updated} tin từ điện thoại.`
+        : inserted > 0
+          ? `Đã đồng bộ ${inserted} tin nhắn cũ từ điện thoại.`
+          : "Đã nhận gói sao lưu từ điện thoại. Desk nhập được 0 tin nhắn.";
     rt.privateKey = "";
     await markFinished(accountId, inserted);
     await publishPhoneState(accountId);

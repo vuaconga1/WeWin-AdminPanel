@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  Camera,
   KeyRound,
   Pencil,
   Plus,
@@ -12,7 +11,6 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { AvatarCropDialog } from "@/components/avatar-crop-dialog";
 import {
   cachedFetch,
   invalidateCachePrefix,
@@ -32,12 +30,15 @@ type AdminRole =
   | "TEACHER"
   | "TA";
 
+type AdminCampus = "NTL" | "XVNT";
+
 type AccountRow = {
   id: string;
   email: string;
   username: string;
   fullName: string | null;
   role: AdminRole;
+  campus: AdminCampus | null;
   avatarUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -58,6 +59,7 @@ type FormState = {
   username: string;
   fullName: string;
   role: AdminRole;
+  campus: AdminCampus | "";
   password: string;
 };
 
@@ -66,6 +68,7 @@ const EMPTY_FORM: FormState = {
   username: "",
   fullName: "",
   role: "OFFICE",
+  campus: "",
   password: "",
 };
 
@@ -99,26 +102,8 @@ const FIELD_ERROR: Record<string, string> = {
   LAST_ADMIN: "Không thể hạ/xoá admin cuối cùng.",
   CANNOT_DELETE_SELF: "Không thể xoá tài khoản đang đăng nhập.",
   EMPTY_UPDATE: "Không có thay đổi để lưu.",
-  AVATAR_REQUIRED: "Vui lòng chọn ảnh đại diện.",
-  AVATAR_TOO_LARGE: "Ảnh đại diện tối đa 1MB.",
-  AVATAR_TYPE_INVALID: "Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.",
+  INVALID_CAMPUS: "Vui lòng chọn cơ sở NTL hoặc XVNT.",
 };
-
-function rowInitials(row: AccountRow) {
-  const name = row.fullName || row.username;
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(-2)
-      .map((p) => p[0]?.toUpperCase() || "")
-      .join("") || "?"
-  );
-}
-
-function avatarSrc(userId: string, updatedAt: string) {
-  return `/api/admin/users/${userId}/avatar?v=${encodeURIComponent(updatedAt)}`;
-}
 
 function formatWhen(iso: string) {
   return new Date(iso).toLocaleString("vi-VN", {
@@ -153,12 +138,7 @@ export function AdminAccounts({ currentUserId }: Props) {
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [avatarTarget, setAvatarTarget] = useState<AccountRow | null>(null);
-  const [cropOpen, setCropOpen] = useState(false);
-  const [cropUrl, setCropUrl] = useState<string | null>(null);
-  const [cropError, setCropError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const avatarInputRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function showToast(text: string, isError = false) {
@@ -231,12 +211,6 @@ export function AdminAccounts({ currentUserId }: Props) {
   }, []);
 
   useEffect(() => {
-    return () => {
-      if (cropUrl) URL.revokeObjectURL(cropUrl);
-    };
-  }, [cropUrl]);
-
-  useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (mode) {
@@ -266,6 +240,7 @@ export function AdminAccounts({ currentUserId }: Props) {
       username: row.username,
       fullName: row.fullName || "",
       role: row.role,
+      campus: row.campus ?? "",
       password: "",
     });
     setFieldError(null);
@@ -286,93 +261,6 @@ export function AdminAccounts({ currentUserId }: Props) {
     setFieldError(null);
   }
 
-  function openAvatarPicker(row: AccountRow) {
-    if (busy) return;
-    setAvatarTarget(row);
-    setCropError(null);
-    avatarInputRef.current?.click();
-  }
-
-  function onAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || !avatarTarget) return;
-    if (cropUrl) URL.revokeObjectURL(cropUrl);
-    setCropUrl(URL.createObjectURL(file));
-    setCropError(null);
-    setCropOpen(true);
-  }
-
-  function closeCrop() {
-    if (busy) return;
-    setCropOpen(false);
-    setCropError(null);
-    setAvatarTarget(null);
-    if (cropUrl) {
-      URL.revokeObjectURL(cropUrl);
-      setCropUrl(null);
-    }
-  }
-
-  async function saveCroppedAvatar(file: File) {
-    if (!avatarTarget) return;
-    setBusy(true);
-    setCropError(null);
-    try {
-      const body = new FormData();
-      body.append("avatar", file);
-      const res = await fetch(`/api/admin/users/${avatarTarget.id}/avatar`, {
-        method: "POST",
-        body,
-      });
-      const json = (await res.json().catch(() => null)) as {
-        code?: string;
-        message?: string;
-        avatarUpdatedAt?: string;
-      } | null;
-      if (!res.ok) {
-        setCropError(messageFromBody(json));
-        return;
-      }
-      const updatedAt = json?.avatarUpdatedAt || new Date().toISOString();
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((row) =>
-                row.id === avatarTarget.id
-                  ? { ...row, avatarUpdatedAt: updatedAt }
-                  : row,
-              ),
-            }
-          : prev,
-      );
-      invalidateCachePrefix(USERS_CACHE_PREFIX);
-      if (avatarTarget.id === currentUserId) {
-        window.dispatchEvent(
-          new CustomEvent("wewin-avatar-updated", {
-            detail: { avatarUpdatedAt: updatedAt },
-          }),
-        );
-      }
-      showToast(
-        avatarTarget.id === currentUserId
-          ? "Đã cập nhật ảnh đại diện."
-          : `Đã cập nhật ảnh đại diện cho ${avatarTarget.username}.`,
-      );
-      setCropOpen(false);
-      setAvatarTarget(null);
-      if (cropUrl) {
-        URL.revokeObjectURL(cropUrl);
-        setCropUrl(null);
-      }
-    } catch {
-      setCropError("Không kết nối được máy chủ.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function submitForm(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !mode) return;
@@ -381,6 +269,10 @@ export function AdminAccounts({ currentUserId }: Props) {
 
     try {
       if (mode === "create") {
+        if (form.campus !== "NTL" && form.campus !== "XVNT") {
+          setFieldError(FIELD_ERROR.INVALID_CAMPUS);
+          return;
+        }
         const res = await fetch("/api/admin/users", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -389,6 +281,7 @@ export function AdminAccounts({ currentUserId }: Props) {
             username: form.username,
             fullName: form.fullName,
             role: form.role,
+            campus: form.campus,
             password: form.password,
           }),
         });
@@ -429,6 +322,11 @@ export function AdminAccounts({ currentUserId }: Props) {
         return;
       }
 
+      if (form.campus !== "NTL" && form.campus !== "XVNT") {
+        setFieldError(FIELD_ERROR.INVALID_CAMPUS);
+        return;
+      }
+
       const res = await fetch(`/api/admin/users/${editing.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -437,6 +335,7 @@ export function AdminAccounts({ currentUserId }: Props) {
           username: form.username,
           fullName: form.fullName,
           role: form.role,
+          campus: form.campus,
         }),
       });
       const body = (await res.json().catch(() => null)) as {
@@ -614,9 +513,9 @@ export function AdminAccounts({ currentUserId }: Props) {
             <table className="min-w-full text-left text-sm">
               <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Avatar</th>
                   <th className="px-4 py-3 font-semibold">Tài khoản</th>
                   <th className="px-4 py-3 font-semibold">Role</th>
+                  <th className="px-4 py-3 font-semibold">Cơ sở</th>
                   <th className="px-4 py-3 font-semibold">Tạo lúc</th>
                   <th className="px-4 py-3 font-semibold text-right">Thao tác</th>
                 </tr>
@@ -624,43 +523,11 @@ export function AdminAccounts({ currentUserId }: Props) {
               <tbody>
                 {data.items.map((row) => {
                   const isSelf = row.id === currentUserId;
-                  const initials = rowInitials(row);
                   return (
                     <tr
                       key={row.id}
                       className="border-t border-wewin-border/80 align-middle"
                     >
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => openAvatarPicker(row)}
-                          className="group relative grid h-11 w-11 place-items-center overflow-hidden rounded-full bg-wewin-navy text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wewin-gold disabled:opacity-40"
-                          title="Đổi ảnh đại diện"
-                          aria-label={`Đổi ảnh đại diện ${row.username}`}
-                        >
-                          {row.avatarUpdatedAt ? (
-                            // eslint-disable-next-line @next/next/no-img-element -- authenticated admin avatar API
-                            <img
-                              src={avatarSrc(row.id, row.avatarUpdatedAt)}
-                              alt=""
-                              className="h-full w-full object-cover"
-                              draggable={false}
-                            />
-                          ) : (
-                            <span aria-hidden>{initials}</span>
-                          )}
-                          <span className="absolute inset-0 grid place-items-center bg-black/0 transition group-hover:bg-black/40">
-                            <Camera
-                              className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100"
-                              aria-hidden
-                            />
-                          </span>
-                          <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full border-2 border-white bg-wewin-navy text-white shadow-sm">
-                            <Camera className="h-2.5 w-2.5" aria-hidden />
-                          </span>
-                        </button>
-                      </td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-zinc-900">
                           {row.fullName || row.username}
@@ -680,6 +547,11 @@ export function AdminAccounts({ currentUserId }: Props) {
                         >
                           {ROLE_LABEL[row.role]}
                         </span>
+                      </td>
+                      <td className="px-4 py-3 text-zinc-700">
+                        {row.campus ?? (
+                          <span className="text-zinc-400">—</span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-zinc-600">
                         {formatWhen(row.createdAt)}
@@ -831,6 +703,27 @@ export function AdminAccounts({ currentUserId }: Props) {
                     <option value="ADMIN">Admin</option>
                   </select>
                 </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-zinc-500">Cơ sở</span>
+                  <select
+                    value={form.campus}
+                    onChange={(e) => {
+                      setForm((f) => ({
+                        ...f,
+                        campus: e.target.value as AdminCampus | "",
+                      }));
+                      setFieldError(null);
+                    }}
+                    className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
+                    required
+                  >
+                    <option value="" disabled>
+                      Chọn cơ sở
+                    </option>
+                    <option value="NTL">NTL</option>
+                    <option value="XVNT">XVNT</option>
+                  </select>
+                </label>
               </>
             ) : null}
 
@@ -880,30 +773,6 @@ export function AdminAccounts({ currentUserId }: Props) {
           </div>
         </form>
       </dialog>
-
-      <input
-        ref={avatarInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-        className="sr-only"
-        tabIndex={-1}
-        onChange={onAvatarFileChange}
-      />
-
-      <AvatarCropDialog
-        open={cropOpen}
-        imageUrl={cropUrl}
-        busy={busy}
-        error={cropError}
-        title="Chọn ảnh đại diện"
-        hint={
-          avatarTarget
-            ? `Ảnh đại diện của ${avatarTarget.fullName || avatarTarget.username} hiển thị trong panel WeWIN.`
-            : "Ảnh đại diện hiển thị trong panel WeWIN."
-        }
-        onClose={closeCrop}
-        onSave={saveCroppedAvatar}
-      />
 
       {toast ? (
         <div

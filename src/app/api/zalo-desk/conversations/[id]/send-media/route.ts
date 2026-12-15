@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
+import { sendTextBodySchema } from "@/lib/zalo-desk/schemas";
 import { NextResponse } from "next/server";
 import { ThreadType } from "zca-js";
 import { ZaloDeskThreadType } from "@prisma/client";
@@ -16,7 +17,7 @@ import {
   ZALO_DESK_MAX_MEDIA_BYTES,
   ZALO_DESK_MAX_VIDEO_BYTES,
 } from "@/lib/zalo-desk/schemas";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { recordOutboundMessage } from "@/lib/zalo-desk/store";
 
 export const runtime = "nodejs";
@@ -99,6 +100,17 @@ export async function POST(request: Request, ctx: Ctx) {
   const caption =
     typeof captionRaw === "string" ? captionRaw.trim().slice(0, 1000) : "";
 
+  const rawMentions = form.get("mentions");
+  let mentions;
+  if (typeof rawMentions === "string") {
+    if (conversation.threadType !== ZaloDeskThreadType.GROUP) return jsonError("GROUP_ONLY", 400);
+    try {
+      mentions = sendTextBodySchema.parse({ text: caption, mentions: JSON.parse(rawMentions) }).mentions;
+    } catch {
+      return jsonError("INVALID_MENTIONS", 400);
+    }
+  }
+
   let api = getLiveApi(conversation.accountId);
   if (!api) {
     await restoreAccount(conversation.accountId);
@@ -124,6 +136,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const result: any = await api.sendMessage(
       {
         msg: caption || "",
+        mentions,
         attachments: [tmpPath],
       },
       conversation.threadId,
@@ -153,6 +166,9 @@ export async function POST(request: Request, ctx: Ctx) {
 
     return NextResponse.json({ ok: true, ...recorded }, { headers: NO_STORE });
   } catch (err) {
+    if (await retireRejectedSession(conversation.accountId, api, err)) {
+      return jsonError("ZALO_SESSION_EXPIRED", 409);
+    }
     const message = err instanceof Error ? err.message : "SEND_MEDIA_FAILED";
     return jsonError("SEND_MEDIA_FAILED", 502, { message });
   } finally {

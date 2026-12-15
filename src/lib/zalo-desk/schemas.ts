@@ -29,9 +29,60 @@ export const messagesQuerySchema = z.object({
   before: z.string().datetime().optional(),
 });
 
+const sendQuoteSchema = z.object({
+  msgId: z.string().trim().min(1).max(64),
+  cliMsgId: z.string().trim().min(1).max(64),
+  fromId: z.string().trim().min(1).max(64),
+  body: z.string().trim().min(1).max(4000),
+  sentAt: z.string().datetime(),
+});
+
 export const sendTextBodySchema = z.object({
   text: z.string().trim().min(1).max(4000),
+  mentions: z.array(z.object({
+    uid: z.string().regex(/^[1-9]\d{0,19}$/),
+    pos: z.number().int().nonnegative(),
+    len: z.number().int().min(2).max(121),
+  })).max(50).optional(),
+  quote: sendQuoteSchema.optional(),
+}).refine(({ text, mentions }) => mentions?.every(({ pos, len }, index) =>
+  text[pos] === "@" && pos + len <= text.length &&
+  (index === 0 || pos >= mentions[index - 1].pos + mentions[index - 1].len)
+) ?? true);
+
+const messageActionBaseSchema = z.object({
+  messageId: z.string().cuid(),
+  /** Optional — server resolves/merges from DB when omitted or partial. */
+  msgId: z.string().trim().min(1).max(64).optional().nullable(),
+  cliMsgId: z.string().trim().min(1).max(64).optional().nullable(),
 });
+
+export const messageActionBodySchema = z.discriminatedUnion("action", [
+  messageActionBaseSchema.pick({ messageId: true }).extend({
+    action: z.literal("react"),
+    icon: z.enum(["LIKE", "HEART", "HAHA", "WOW", "CRY", "ANGRY"]),
+  }),
+  messageActionBaseSchema.extend({
+    action: z.literal("delete"),
+    fromId: z.string().trim().min(1).max(64).optional(),
+    onlyMe: z.boolean().optional().default(true),
+  }),
+  messageActionBaseSchema.extend({
+    action: z.literal("undo"),
+  }),
+  messageActionBaseSchema.extend({
+    action: z.literal("pin"),
+    fromId: z.string().trim().min(1).max(64).optional(),
+    fromName: z.string().trim().min(1).max(120),
+    body: z.string().trim().min(1).max(4000),
+  }),
+  messageActionBaseSchema.extend({
+    action: z.literal("forward"),
+    body: z.string().trim().min(1).max(4000),
+    sentAt: z.string().datetime(),
+    targetConversationIds: z.array(z.string().cuid()).min(1).max(20),
+  }),
+]);
 
 export const sendStickerBodySchema = z.object({
   id: z.number().int().positive(),

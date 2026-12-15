@@ -16,6 +16,8 @@ export const adminRoleSchema = z.enum([
   "TA",
 ]);
 
+export const adminCampusSchema = z.enum(["NTL", "XVNT"]);
+
 export const listAdminUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(30),
@@ -44,6 +46,7 @@ export const createAdminUserSchema = z.object({
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null)),
   role: adminRoleSchema.default("OFFICE"),
+  campus: adminCampusSchema,
   password: strongPasswordSchema,
 });
 
@@ -63,6 +66,7 @@ export const updateAdminUserSchema = z
         return v.length > 0 ? v : null;
       }),
     role: adminRoleSchema.optional(),
+    campus: adminCampusSchema.nullable().optional(),
     password: strongPasswordSchema.optional(),
   })
   .refine(
@@ -71,6 +75,7 @@ export const updateAdminUserSchema = z
       body.username !== undefined ||
       body.fullName !== undefined ||
       body.role !== undefined ||
+      body.campus !== undefined ||
       body.password !== undefined,
     { message: "EMPTY_UPDATE" },
   );
@@ -109,6 +114,7 @@ const CODE_MESSAGE: Record<string, string> = {
   WEAK_PASSWORD: "Mật khẩu không hợp lệ (tối đa 128 ký tự).",
   EMPTY_UPDATE: "Không có thay đổi để lưu.",
   INVALID_INPUT: "Dữ liệu không hợp lệ.",
+  INVALID_CAMPUS: "Cơ sở phải là NTL hoặc XVNT.",
   SAME_PASSWORD: "Mật khẩu mới phải khác mật khẩu hiện tại.",
   BAD_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
   AVATAR_REQUIRED: "Vui lòng chọn ảnh đại diện.",

@@ -6,7 +6,7 @@ import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
 import { getHistoryDays } from "@/lib/zalo-desk/history-sync";
-import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { parseBackupMedia } from "@/lib/zalo-desk/backup-media";
 import {
   mapMobileIdsToWeb,
   repairPhoneSyncProfiles,
@@ -20,6 +20,7 @@ import {
 type SqliteStatement = {
   all: (...args: unknown[]) => Array<Record<string, unknown>>;
   get: (...args: unknown[]) => Record<string, unknown> | undefined;
+  setReadBigInts: (enabled: boolean) => void;
 };
 
 type SqliteDatabase = {
@@ -238,75 +239,6 @@ function toSentAt(raw: unknown): Date | null {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return null;
   return date;
-}
-
-function msgTypeName(msgTypeNum: number, content: unknown): string {
-  const obj =
-    content && typeof content === "object" && !Array.isArray(content)
-      ? (content as Record<string, unknown>)
-      : null;
-  const action = typeof obj?.action === "string" ? obj.action.toLowerCase() : "";
-  const type = typeof obj?.type === "string" ? obj.type.toLowerCase() : "";
-  // Phone ZDB often stores stickers as `["cateId,stickerId"]` with msgType 0.
-  if (
-    Array.isArray(content) ||
-    (typeof content === "string" &&
-      content.trim().startsWith("[") &&
-      /^\s*\[\s*"?\d/.test(content))
-  ) {
-    return "chat.sticker";
-  }
-  if (msgTypeNum === 10) return "chat.sticker";
-  if (msgTypeNum === 6) return "chat.voice";
-  // Client type 38 = chat.recommended (missed call / contact card).
-  if (
-    msgTypeNum === 38 ||
-    action.includes("misscall") ||
-    action.includes("recommended") ||
-    type.includes("misscall")
-  ) {
-    return "chat.recommended";
-  }
-  if (msgTypeNum === 22 || action.includes("file") || type.includes("file")) {
-    return "share.file";
-  }
-  if (
-    msgTypeNum === 4 ||
-    action.includes("video") ||
-    type.includes("video")
-  ) {
-    return "chat.video.msg";
-  }
-  if (
-    msgTypeNum === 1 ||
-    msgTypeNum === 2 ||
-    msgTypeNum === 3 ||
-    msgTypeNum === 19 ||
-    msgTypeNum === 23 ||
-    action.includes("photo") ||
-    action.includes("image") ||
-    type.includes("photo")
-  ) {
-    return "chat.photo";
-  }
-  return "";
-}
-
-function parseBackupBody(msgTypeNum: number, raw: string) {
-  const trimmed = raw.trim();
-  if (!trimmed) return parseDeskMessageContent({ content: "" });
-  let content: unknown = trimmed;
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    try {
-      content = JSON.parse(trimmed) as unknown;
-    } catch {
-      content = trimmed;
-    }
-  }
-  return parseDeskMessageContent({
-    msgType: msgTypeName(msgTypeNum, content),
-    content,
-  });
 }
 
 async function openSqlite(filePath: string): Promise<SqliteDatabase> {
@@ -592,30 +524,32 @@ async function ingestSqliteFile(opts: {
   fileName: string;
   cutoffMs: number;
   remaining: number;
-}): Promise<{ inserted: number; threadId: string | null }> {
+}): Promise<{ inserted: number; updated: number; threadId: string | null }> {
   const db = await openSqlite(opts.filePath);
   let inserted = 0;
+  let updated = 0;
   let threadId = opts.thread?.threadId ?? null;
   let title = opts.thread?.title || threadId || opts.fileName;
   const kind = opts.thread?.kind || opts.kind;
   const toWeb = (id: string) => opts.idMap.get(id) || id;
   try {
     const table = findMessageTable(db);
-    if (!table) return { inserted: 0, threadId };
+    if (!table) return { inserted: 0, updated: 0, threadId };
     const columns = db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all();
     const timeColumn = columns
       .map((col) => String(col.name ?? ""))
       .find((name) => /timestamp|^ts$|sendtime|^time$/i.test(name));
     const orderBy = timeColumn ? quoteIdent(timeColumn) : "rowid";
     const take = Math.min(MAX_PER_THREAD, opts.remaining);
-    const rows = db
-      .prepare(
-        `SELECT * FROM ${quoteIdent(table)} ORDER BY ${orderBy} DESC LIMIT ${take}`,
-      )
-      .all();
+    const messages = db.prepare(
+      `SELECT * FROM ${quoteIdent(table)} ORDER BY ${orderBy} DESC LIMIT ${take}`,
+    );
+    // SQLite INTEGER can hold Zalo IDs beyond JavaScript's safe integer range.
+    messages.setReadBigInts(true);
+    const rows = messages.all();
     if (!threadId) {
       const inferred = inferThreadIdFromRows(rows, opts.ownId, kind);
-      if (!inferred) return { inserted: 0, threadId: null };
+      if (!inferred) return { inserted: 0, updated: 0, threadId: null };
       threadId = toWeb(inferred);
       title = threadId;
     } else {
@@ -649,17 +583,21 @@ async function ingestSqliteFile(opts: {
         column(row, "SenderID", "SenderId", "senderId", "uidFrom", "FromUid"),
       );
       const sender = rawSender ? toWeb(rawSender) : "";
-      const contentRaw =
-        cellText(
-          column(row, "MsgContent", "Content", "message", "Msg"),
-        ) ||
-        cellText(column(row, "BinNet", "Attach"));
-      const msgTypeNum = Number(
-        cellText(column(row, "MsgType", "msgType")) || "0",
-      );
-      const parsed = parseBackupBody(
-        Number.isFinite(msgTypeNum) ? msgTypeNum : 0,
-        contentRaw,
+      const read = (...names: string[]) => cellText(column(row, ...names));
+      const parsed = parseBackupMedia(
+        Number(read("MsgType", "cliMsgType")) || 0,
+        read("MsgContent", "Content", "message", "Msg"),
+        ["BinNet", "Attach", "Attachment", "Params", "MsgParams", "Extra"]
+          .map(key => read(key)).filter(Boolean),
+        {
+          url: read("MediaUrl", "Url", "SrcUrl", "Href"),
+          fileUrl: read("FileUrl", "DownloadUrl"),
+          videoUrl: read("VideoUrl"),
+          thumb: read("ThumbUrl"),
+          caption: read("Caption", "Description"),
+          fileName: read("FileName"),
+          stickerId: read("StickerId"),
+        },
       );
       const body = sanitizeText(parsed.body || "").slice(0, 8_000);
       if (!body && !parsed.mediaUrl) continue;
@@ -688,7 +626,7 @@ async function ingestSqliteFile(opts: {
             ? opts.ownId || "me"
             : kind === "user"
               ? title || sender || threadId
-              : sender || threadId,
+              : cellText(column(row, "SenderName", "dName")) || sender || threadId,
         ).slice(0, 120),
         body,
         mediaUrl: parsed.mediaUrl,
@@ -703,6 +641,7 @@ async function ingestSqliteFile(opts: {
         silent: true,
       });
       if (result === "inserted") inserted += 1;
+      if (result === "updated") updated += 1;
     }
   } finally {
     try {
@@ -711,7 +650,7 @@ async function ingestSqliteFile(opts: {
       /* ignore */
     }
   }
-  return { inserted, threadId };
+  return { inserted, updated, threadId };
 }
 
 /**
@@ -726,7 +665,7 @@ export async function importPhoneBackup(opts: {
   encryptedKey: string;
   maxPlainBytes: number;
   onProgress?: (detail: string) => void;
-}): Promise<number> {
+}): Promise<{ inserted: number; updated: number }> {
   const {
     decryptWithPrivateKey,
     deriveZdbAesKey,
@@ -856,6 +795,7 @@ export async function importPhoneBackup(opts: {
   const cutoffMs = Date.now() - getHistoryDays() * 86_400_000;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wewin-zalo-zdb-"));
   let inserted = 0;
+  let updated = 0;
   let filesUsed = 0;
   try {
     for (let index = 0; index < work.length; index += 1) {
@@ -883,7 +823,8 @@ export async function importPhoneBackup(opts: {
         });
         if (result.threadId) filesUsed += 1;
         inserted += result.inserted;
-        if (result.inserted > 0 && result.threadId) {
+        updated += result.updated;
+        if ((result.inserted || result.updated) && result.threadId) {
           const fresh = await prisma.zaloDeskConversation.findUnique({
             where: {
               accountId_threadId: {
@@ -921,5 +862,5 @@ export async function importPhoneBackup(opts: {
   console.info(
     `[zalo-desk] phone backup imported account=${opts.accountId} files=${filesUsed}/${work.length} inserted=${inserted}`,
   );
-  return inserted;
+  return { inserted, updated };
 }

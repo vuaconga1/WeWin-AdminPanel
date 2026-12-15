@@ -96,6 +96,7 @@ function memVerToUid(raw: string): string {
 export async function fetchMemberProfiles(
   api: API,
   memberIds: string[],
+  onFailure?: (error: unknown) => Promise<boolean>,
 ): Promise<DeskProfile[]> {
   const unique = [
     ...new Set(memberIds.map((id) => String(id || "").trim()).filter(Boolean)),
@@ -117,7 +118,8 @@ export async function fetchMemberProfiles(
           avatarUrl: String(p.avatar || "").trim() || null,
         });
       }
-    } catch {
+    } catch (error) {
+      if (await onFailure?.(error)) break;
       try {
         const info = await api.getUserInfo(batch);
         for (const id of batch) {
@@ -129,8 +131,8 @@ export async function fetchMemberProfiles(
             avatarUrl: picked.avatarUrl,
           });
         }
-      } catch {
-        /* soft-fail batch */
+      } catch (error) {
+        if (await onFailure?.(error)) break;
       }
     }
   }

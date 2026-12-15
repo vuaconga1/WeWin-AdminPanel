@@ -1,12 +1,17 @@
 import nextDynamic from "next/dynamic";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { ZaloHubTabs } from "@/components/zalo/zalo-hub-tabs";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { isAdminRole } from "@/lib/session";
-import { canAccessZaloDesk } from "@/lib/zalo-desk/access";
+import { defaultHomePath, isAdminRole } from "@/lib/session";
+import {
+  canAccessZalo,
+  canAccessZaloCampusSlots,
+  canAccessZaloPersonalDesk,
+} from "@/lib/zalo-desk/access";
 import { parseZaloHubTab } from "@/lib/zalo-desk/branch-slot";
 import { getZaloEnvConfig } from "@/lib/zalo/config";
 import {
@@ -32,6 +37,10 @@ type PageProps = {
 
 export default async function ZaloPage({ searchParams }: PageProps) {
   const user = await requirePanelPage("/zalo");
+  if (!canAccessZalo(user.role)) {
+    redirect(defaultHomePath(user.role));
+  }
+
   const products = listProducts();
   const env = getZaloEnvConfig();
   const authorized = await hasStoredOAuthTokens().catch(() => false);
@@ -42,9 +51,10 @@ export default async function ZaloPage({ searchParams }: PageProps) {
     oauthCallbackUrl: zaloOAuthCallbackUrl(),
     webhookUrl: zaloWebhookUrl(),
   };
-  const canDesk = canAccessZaloDesk(user.role);
+  const canCampus = canAccessZaloCampusSlots(user.role);
+  const canPersonalDesk = canAccessZaloPersonalDesk(user.role);
   const sp = await searchParams;
-  const initialTab = parseZaloHubTab(sp.tab, canDesk);
+  const initialTab = parseZaloHubTab(sp.tab, { canCampus, canPersonalDesk });
 
   return (
     <AdminShell
@@ -54,7 +64,11 @@ export default async function ZaloPage({ searchParams }: PageProps) {
       flush
       headerCenter={
         <Suspense fallback={null}>
-          <ZaloHubTabs canDesk={canDesk} initialTab={initialTab} />
+          <ZaloHubTabs
+            canCampus={canCampus}
+            canPersonalDesk={canPersonalDesk}
+            initialTab={initialTab}
+          />
         </Suspense>
       }
     >
@@ -64,7 +78,8 @@ export default async function ZaloPage({ searchParams }: PageProps) {
         <ZaloHub
           zalo={zalo}
           isAdmin={isAdminRole(user.role)}
-          canDesk={canDesk}
+          canCampus={canCampus}
+          canPersonalDesk={canPersonalDesk}
           userRole={user.role}
           initialTab={initialTab}
         />

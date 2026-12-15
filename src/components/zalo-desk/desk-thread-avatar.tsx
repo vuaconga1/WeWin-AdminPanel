@@ -50,6 +50,8 @@ export function DeskThreadAvatar({
               faces.length === 3 && i === 0 ? "row-span-2" : ""
             }`}
             referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
           />
         ))}
       </span>

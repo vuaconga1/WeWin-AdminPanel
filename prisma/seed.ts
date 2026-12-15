@@ -36,6 +36,7 @@ async function main() {
       passwordHash,
       fullName: "WeWIN Admin",
       role: AdminRole.ADMIN,
+      campus: "XVNT",
     },
     create: {
       email,
@@ -43,6 +44,7 @@ async function main() {
       passwordHash,
       fullName: "WeWIN Admin",
       role: AdminRole.ADMIN,
+      campus: "XVNT",
     },
   });
 
@@ -65,6 +67,7 @@ async function main() {
         passwordHash: staffHash,
         fullName: "WeWIN Office",
         role: AdminRole.OFFICE,
+        campus: "NTL",
       },
       create: {
         email: staffEmail,
@@ -72,6 +75,7 @@ async function main() {
         passwordHash: staffHash,
         fullName: "WeWIN Office",
         role: AdminRole.OFFICE,
+        campus: "NTL",
       },
     });
   }

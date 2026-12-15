@@ -149,7 +149,18 @@ export async function cachedFetch<T>(
 
 type PrefetchTarget = { url: string; ttlMs: number };
 
-/** One primary JSON request per sidebar destination. Keys match panel cache keys. */
+const PREFETCH_DWELL_MS = 250;
+
+let dwellTimer: ReturnType<typeof setTimeout> | null = null;
+let dwellHref: string | null = null;
+let activeAbort: AbortController | null = null;
+let activeHref: string | null = null;
+
+/**
+ * Cheap local JSON only. Remote hubs and Zalo stay on the page that opens
+ * them so a sidebar sweep cannot pile 10–30s upstream calls onto one Node
+ * process.
+ */
 function prefetchTarget(href: string): PrefetchTarget | null {
   const url = new URL(href, "http://wewin.local");
   const path = url.pathname;
@@ -159,55 +170,66 @@ function prefetchTarget(href: string): PrefetchTarget | null {
     return { url: "/api/dashboard", ttlMs: 45_000 };
   }
   if (path === "/workspace") return { url: "/api/workspace/board", ttlMs: 30_000 };
-  if (path === "/tickets") return { url: "/api/tickets/bugs?page=1", ttlMs: 30_000 };
-  if (path === "/academic") return { url: "/api/admin/academic", ttlMs: 30_000 };
-  if (path === "/zalo") {
-    const tab = url.searchParams.get("tab");
-    if (tab === "oa") {
-      return { url: "/api/zalo/conversations?take=50", ttlMs: 30_000 };
-    }
-    // xvnt / ntl / legacy desk — warm desk accounts list
-    return { url: "/api/zalo-desk/accounts", ttlMs: 30_000 };
-  }
-  if (path === "/admin/accounts") {
-    return { url: "/api/admin/users?page=1&pageSize=30&role=ALL", ttlMs: 30_000 };
-  }
-  if (path === "/admin") {
-    return {
-      url: "/api/admin/auth-events?page=1&pageSize=30&event=ALL",
-      ttlMs: 30_000,
-    };
-  }
-  if (path === "/p/ielts") {
-    const source = url.searchParams.get("tab") === "cambridge" ? "cambridge" : "ielts";
-    return { url: `/api/placement?source=${source}&take=50`, ttlMs: 45_000 };
-  }
-  if (path === "/p/exam") return { url: "/api/exam-attempts?take=50", ttlMs: 45_000 };
-  if (path === "/p/toeic") return { url: "/api/toeic-attempts?take=50", ttlMs: 45_000 };
-  if (path === "/p/vstep") return { url: "/api/vstep-attempts?take=50", ttlMs: 45_000 };
-  if (path === "/p/dailytalk") {
-    return { url: "/api/dailytalk-admin?section=overview", ttlMs: 30_000 };
-  }
-  if (path === "/p/chinese") {
-    return { url: "/api/placement?source=chinese&take=50", ttlMs: 45_000 };
-  }
+  // Tickets list keys include month/filters — prefetching bugs?page=1 never hits
+  // the panel cache and only congests soft-nav RSC.
   return null;
 }
 
-/** Warm the destination JSON on sidebar hover. Deduped; ignores failures. */
-export function prefetchNavData(href: string): void {
-  const target = prefetchTarget(href);
-  if (!target || isCacheFresh(target.url)) return;
+function clearDwell(): void {
+  if (dwellTimer != null) clearTimeout(dwellTimer);
+  dwellTimer = null;
+  dwellHref = null;
+}
+
+function abortActive(): void {
+  activeAbort?.abort();
+  activeAbort = null;
+  activeHref = null;
+}
+
+function beginPrefetch(href: string, target: PrefetchTarget): void {
+  if (isCacheFresh(target.url)) return;
+  if (activeAbort) abortActive();
+  const controller = new AbortController();
+  activeAbort = controller;
+  activeHref = href;
   void cachedFetch(
     target.url,
     async () => {
       const res = await fetch(target.url, {
         credentials: "include",
         cache: "no-store",
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error("PREFETCH_FAILED");
       return res.json();
     },
     target.ttlMs,
-  ).catch(() => undefined);
+  )
+    .catch(() => undefined)
+    .finally(() => {
+      if (activeAbort === controller) {
+        activeAbort = null;
+        activeHref = null;
+      }
+    });
+}
+
+/** Warm one cheap local JSON after a short hover/focus dwell. */
+export function prefetchNavData(href: string): void {
+  const target = prefetchTarget(href);
+  if (!target || isCacheFresh(target.url)) return;
+  clearDwell();
+  dwellHref = href;
+  dwellTimer = setTimeout(() => {
+    dwellTimer = null;
+    dwellHref = null;
+    beginPrefetch(href, target);
+  }, PREFETCH_DWELL_MS);
+}
+
+/** Drop a scheduled or in-flight prefetch when the pointer or focus leaves. */
+export function cancelPrefetchNav(href: string): void {
+  if (dwellHref === href) clearDwell();
+  if (activeHref === href) abortActive();
 }

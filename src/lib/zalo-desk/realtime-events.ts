@@ -62,6 +62,7 @@ export type ZaloDeskAccountDto = {
   phoneSyncDetail?: string | null;
   /** Rows inserted by the in-flight or just-finished phone backup. */
   phoneSyncInserted?: number | null;
+  phoneSyncUpdated?: number | null;
   updatedAt: string;
 };
 
@@ -94,6 +95,10 @@ export type ZaloDeskMessageDto = {
   mediaUrl: string | null;
   mediaType: string | null;
   sentAt: string;
+  /** Zalo global msg id — required for react / delete / quote / pin. */
+  zaloMsgId: string | null;
+  /** Zalo client msg id — required for react / delete / quote / pin. */
+  cliMsgId: string | null;
 };
 
 export type ZaloDeskMessageNewPayload = {

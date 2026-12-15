@@ -8,7 +8,7 @@ Adoption checklist (current repo status): [`docs/EPES-CHECKLIST.md`](docs/EPES-C
 
 Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products (IELTS, Cambridge, TOEIC, VSTEP, DailyTalk, Chinese) plus internal modules:
 - **SSO & Hub BFF:** Issues `wewin_session` and mints short-lived embed SSO tokens (`/api/sso/embed`, `/api/cambridge-sso`, `/api/sso/attempt`) — see [`docs/SSO.md`](docs/SSO.md).
-- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Zalo at `/zalo?tab=oa` (OA) and `/zalo?tab=desk` (Desk sidebar items; Desk = personal multi-nick via Softtynet `zca-js` alias; offline catch-up + phone ZDB sync on desk open + live store; media URL purge ~60d; ToS risk; `/zalo-desk` redirects to `?tab=desk`), Academic / Sale Pipeline / Working Schedule sync & views.
+- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Zalo (sidebar **ADMIN + OFFICE only**): `/zalo?tab=oa` (OA); ADMIN campus Desk `/zalo?tab=xvnt|ntl`; OFFICE personal Desk `/zalo?tab=desk` (own nicks via grants / Softtynet `zca-js`; offline catch-up + phone ZDB sync; media URL purge ~60d; ToS risk; `/zalo-desk` redirects by role). AdminUser has optional `campus` (NTL/XVNT). Academic / Sale Pipeline / Working Schedule sync & views.
 - **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: ticket photos + `/api/cron/cleanup-zalo-desk-media` (default media retention 60 days).
 
 ## Stack

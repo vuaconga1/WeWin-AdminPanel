@@ -1,5 +1,5 @@
 import { compare, hashSync } from "bcryptjs";
-import { Prisma, type AdminRole } from "@prisma/client";
+import { Prisma, type AdminRole, type PlacementBranch } from "@prisma/client";
 import {
   AVATAR_MIME_TYPES,
   MAX_AVATAR_BYTES,
@@ -22,6 +22,7 @@ const leanUserSelect = {
   username: true,
   fullName: true,
   role: true,
+  campus: true,
   avatarUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -33,6 +34,7 @@ export type LeanAdminUser = {
   username: string;
   fullName: string | null;
   role: AdminRole;
+  campus: PlacementBranch | null;
   /** ISO timestamp when an avatar exists; null = initials fallback. */
   avatarUpdatedAt: string | null;
   createdAt: string;
@@ -55,6 +57,7 @@ function toLean(row: {
   username: string;
   fullName: string | null;
   role: AdminRole;
+  campus: PlacementBranch | null;
   avatarUpdatedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -65,6 +68,7 @@ function toLean(row: {
     username: row.username,
     fullName: row.fullName,
     role: row.role,
+    campus: row.campus,
     avatarUpdatedAt: row.avatarUpdatedAt
       ? row.avatarUpdatedAt.toISOString()
       : null,
@@ -147,6 +151,7 @@ export async function createAdminUser(
         username: input.username,
         fullName: input.fullName,
         role: input.role,
+        campus: input.campus,
         passwordHash: hashSync(input.password, 12),
       },
       select: leanUserSelect,
@@ -211,6 +216,7 @@ export async function updateAdminUser(
         ...(input.username !== undefined ? { username: input.username } : {}),
         ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
         ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.campus !== undefined ? { campus: input.campus } : {}),
         ...(input.password !== undefined
           ? { passwordHash: hashSync(input.password, 12) }
           : {}),

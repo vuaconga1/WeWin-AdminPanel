@@ -27,10 +27,12 @@ import {
   toAccountDto,
   upsertInboundMessage,
 } from "@/lib/zalo-desk/store";
+import { DESK_SESSION_EXPIRED, isDeskSessionExpired } from "./session-error";
 import { createDeskZalo } from "@/lib/zalo-desk/zalo-factory";
 
 type LiveState = {
   api: API | null;
+  restoring?: Promise<boolean>;
   qrImageBase64: string | null;
   status: ZaloDeskAccountStatus;
   error: string | null;
@@ -319,6 +321,10 @@ export function getQrImage(accountId: string): string | null {
   return getLive(accountId).qrImageBase64;
 }
 
+export function hasRejectedSession(accountId: string): boolean {
+  return getLive(accountId).error === DESK_SESSION_EXPIRED;
+}
+
 export function getLiveApi(accountId: string): API | null {
   return getLive(accountId).api;
 }
@@ -493,15 +499,48 @@ export async function startQrLogin(
   });
 }
 
+/** Only the rejected API instance may retire its session. A newer QR login wins. */
+export async function retireRejectedSession(accountId: string, api: API, error: unknown) {
+  if (!isDeskSessionExpired(error)) return false;
+  const live = getLive(accountId);
+  if (live.api !== api) return true;
+  live.api = null;
+  live.status = ZaloDeskAccountStatus.ERROR;
+  live.error = DESK_SESSION_EXPIRED;
+  live.attempt++;
+  cancelHistorySync(accountId);
+  cancelPhoneSync(accountId);
+  try {
+    api.listener.stop();
+  } catch {
+    // The socket may already be closed.
+  }
+  await persistAccountStatus(accountId, {
+    status: ZaloDeskAccountStatus.ERROR,
+    lastError: DESK_SESSION_EXPIRED,
+  });
+  return true;
+}
+
 export async function restoreAccount(accountId: string): Promise<boolean> {
   const live = getLive(accountId);
   if (live.api && live.status === ZaloDeskAccountStatus.CONNECTED) return true;
 
+  if (live.status === ZaloDeskAccountStatus.PENDING_QR || live.error === DESK_SESSION_EXPIRED) return false;
+  if (live.restoring) return live.restoring;
+  live.restoring = restoreStoredAccount(accountId, live, live.attempt).finally(() => {
+    live.restoring = undefined;
+  });
+  return live.restoring;
+}
+
+async function restoreStoredAccount(accountId: string, live: LiveState, attempt: number) {
   const row = await prisma.zaloDeskAccount.findUnique({
     where: { id: accountId },
-    select: { sessionCipher: true },
+    select: { sessionCipher: true, lastError: true, status: true },
   });
-  if (!row?.sessionCipher) return false;
+  if (!row?.sessionCipher || row.lastError === DESK_SESSION_EXPIRED ||
+      row.status === ZaloDeskAccountStatus.PENDING_QR || live.attempt !== attempt) return false;
 
   try {
     const data = decryptSessionPayload(row.sessionCipher);
@@ -512,13 +551,16 @@ export async function restoreAccount(accountId: string): Promise<boolean> {
       imei: data.imei,
       userAgent: data.userAgent,
     });
+    if (live.attempt !== attempt) return false;
     await attachApi(accountId, api);
     return true;
   } catch (err) {
+    if (live.attempt !== attempt) return false;
+    const expired = isDeskSessionExpired(err);
     const message = err instanceof Error ? err.message : "Restore failed";
     await persistAccountStatus(accountId, {
-      status: ZaloDeskAccountStatus.DISCONNECTED,
-      lastError: message,
+      status: expired ? ZaloDeskAccountStatus.ERROR : ZaloDeskAccountStatus.DISCONNECTED,
+      lastError: expired ? DESK_SESSION_EXPIRED : message,
     });
     return false;
   }
@@ -560,14 +602,12 @@ export async function disconnectAccount(
 
 /** Best-effort restore of CONNECTED accounts that still have a cipher. */
 export async function restoreAllConnectedAccounts(): Promise<void> {
-  if (globalThis.__zaloDeskRestoreStarted) return;
-  globalThis.__zaloDeskRestoreStarted = true;
+  // Only CONNECTED — DISCONNECTED with leftover cipher used to login every
+  // nick on first /accounts hit and freeze the whole admin panel for 30s+.
   const rows = await prisma.zaloDeskAccount.findMany({
     where: {
       sessionCipher: { not: null },
-      status: {
-        in: [ZaloDeskAccountStatus.CONNECTED, ZaloDeskAccountStatus.DISCONNECTED],
-      },
+      status: ZaloDeskAccountStatus.CONNECTED,
     },
     select: { id: true },
     take: 50,
@@ -578,9 +618,21 @@ export async function restoreAllConnectedAccounts(): Promise<void> {
     } catch (err) {
       console.error("[zalo-desk] restore failed", row.id, err);
     }
+    // Give HTTP handlers breathing room between zca-js logins.
+    await new Promise<void>((resolve) => setTimeout(resolve, 750));
   }
 }
 
-export async function ensureRestoreStarted(): Promise<void> {
-  await restoreAllConnectedAccounts();
+/**
+ * Kick session restore once per process. Delayed so the accounts list and
+ * soft-nav RSC can finish before zca-js login floods the event loop.
+ */
+export function ensureRestoreStarted(): void {
+  if (globalThis.__zaloDeskRestoreStarted) return;
+  globalThis.__zaloDeskRestoreStarted = true;
+  setTimeout(() => {
+    void restoreAllConnectedAccounts().catch((err) => {
+      console.error("[zalo-desk] restoreAll failed", err);
+    });
+  }, 3_000);
 }

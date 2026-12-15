@@ -7,7 +7,7 @@ import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { stickerCdnUrl } from "@/lib/zalo-desk/media-parse";
 import { checkSendRateLimit } from "@/lib/zalo-desk/rate-limit";
 import { sendStickerBodySchema } from "@/lib/zalo-desk/schemas";
-import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
+import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { recordOutboundMessage } from "@/lib/zalo-desk/store";
 
 export const runtime = "nodejs";
@@ -87,6 +87,9 @@ export async function POST(request: Request, ctx: Ctx) {
 
     return NextResponse.json({ ok: true, ...recorded }, { headers: NO_STORE });
   } catch (err) {
+    if (await retireRejectedSession(conversation.accountId, api, err)) {
+      return jsonError("ZALO_SESSION_EXPIRED", 409);
+    }
     const message = err instanceof Error ? err.message : "SEND_STICKER_FAILED";
     return jsonError("SEND_STICKER_FAILED", 502, { message });
   }

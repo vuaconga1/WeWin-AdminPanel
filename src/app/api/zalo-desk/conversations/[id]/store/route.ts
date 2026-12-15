@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import { ZaloDeskThreadType } from "@prisma/client";
+import { fetchStorePage, normalizeStoreItem } from "@/lib/zalo-desk/media-store";
 import { prisma } from "@/lib/db";
 import {
   ensureLiveApi,
@@ -27,38 +29,6 @@ function formatRelDay(iso: string): string {
   return d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
 }
 
-function mapStoreItem(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  item: any,
-  mediaType: "media" | "file" | "link",
-) {
-  const created =
-    typeof item.created_time === "number" && item.created_time > 0
-      ? new Date(item.created_time).toISOString()
-      : new Date().toISOString();
-  const url = String(item.src_url || item.thumb_url || "").trim() || null;
-  const title = String(item.title || "").trim();
-  const id = String(item.id ?? item.global_msg_id ?? `${created}:${title}`);
-  const subType = Number(item.sub_type ?? 0);
-  const kind =
-    mediaType === "media"
-      ? subType === 2 || /video/i.test(String(item.type || ""))
-        ? "video"
-        : "image"
-      : mediaType;
-
-  return {
-    id,
-    url,
-    thumbUrl: String(item.thumb_url || item.previewThumb || "").trim() || url,
-    title: title || (mediaType === "file" ? "Tệp" : mediaType === "link" ? url || "Link" : ""),
-    mediaType: kind,
-    sentAt: created,
-    sentAtLabel: formatRelDay(created),
-    fileSize: typeof item.file_size === "number" ? item.file_size : null,
-  };
-}
-
 export async function GET(request: Request, ctx: Ctx) {
   const auth = await requireZaloDeskApi();
   if (!auth.ok) return auth.response;
@@ -82,15 +52,17 @@ export async function GET(request: Request, ctx: Ctx) {
   // Zalo media store is group-only in zca-js; 1-1 falls back to Desk DB.
   if (api && conversation.threadType === ZaloDeskThreadType.GROUP) {
     try {
-      const res = await api.getConversationMedia({
-        groupId: conversation.threadId,
-        mediaType,
-        limit,
-        ...(lastId != null ? { lastId } : {}),
+      const res = await fetchStorePage(api, conversation.threadId, mediaType, limit, lastId);
+      if (!res?.items?.length) throw new Error("No cloud items");
+      const items = res.items.map(raw => {
+        const item = normalizeStoreItem(raw, mediaType);
+        const sentAt = item.sentAt?.toISOString() ?? "";
+        return {
+          id: item.id, title: item.title || (mediaType === "file" ? "Tệp" : item.url),
+          url: item.url, thumbUrl: item.thumbUrl || item.url, mediaType: item.mediaType,
+          fileSize: item.fileSize, sentAt, sentAtLabel: sentAt ? formatRelDay(sentAt) : "",
+        };
       });
-      const items = (res.items ?? []).map((item) =>
-        mapStoreItem(item, mediaType),
-      );
       return NextResponse.json(
         {
           ok: true,
@@ -104,7 +76,8 @@ export async function GET(request: Request, ctx: Ctx) {
         { headers: NO_STORE },
       );
     } catch (err) {
-      console.warn("[zalo-desk] getConversationMedia soft-fail", err);
+      if (lastId != null) return jsonError("STORE_PAGE_UNAVAILABLE", 502);
+      if (err instanceof Error && err.message !== "No cloud items") console.warn("[zalo-desk] media store unavailable");
     }
   }
 
@@ -167,7 +140,7 @@ export async function GET(request: Request, ctx: Ctx) {
           id: r.id,
           url: r.mediaUrl,
           thumbUrl: null,
-          title: r.body.replace(/^\[File\]\s*/i, "").slice(0, 160) || "Tệp",
+          title: splitDeskFileBody(r.body).name.slice(0, 160),
           mediaType: "file",
           sentAt: r.sentAt.toISOString(),
           sentAtLabel: formatRelDay(r.sentAt.toISOString()),

@@ -31,7 +31,8 @@ const PANEL_ROLES = new Set([
   "TA",
 ]);
 
-const ZALO_DESK_ROLES = new Set(["ADMIN", "OFFICE", "LEADER"]);
+const ZALO_ROLES = new Set(["ADMIN", "OFFICE"]);
+const ZALO_DESK_ROLES = new Set(["ADMIN", "OFFICE"]);
 
 const dev = process.env.NODE_ENV !== "production";
 const hostname = process.env.HOSTNAME || "0.0.0.0";
@@ -105,7 +106,7 @@ function attachAuth(io, roleAllowlist) {
 
 function attachZaloRealtime(io) {
   globalThis.__wewinZaloIo = io;
-  attachAuth(io, null);
+  attachAuth(io, ZALO_ROLES);
 
   io.on("connection", (socket) => {
     void socket.join(ZALO_ROOM_PANEL);
