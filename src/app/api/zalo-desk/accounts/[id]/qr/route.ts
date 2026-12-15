@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { zaloDeskAccountIdSchema } from "@/lib/zalo-desk/schemas";
+import { isHistorySyncRunning } from "@/lib/zalo-desk/history-sync";
+import { phoneSyncExtras } from "@/lib/zalo-desk/phone-sync";
 import { getQrImage } from "@/lib/zalo-desk/session-manager";
 import { leanAccountSelect, toAccountDto } from "@/lib/zalo-desk/store";
 
@@ -32,7 +34,10 @@ export async function GET(_request: Request, ctx: Ctx) {
   return NextResponse.json(
     {
       ok: true,
-      account: toAccountDto(row),
+      account: toAccountDto(row, {
+        historyCatchUpRunning: isHistorySyncRunning(id),
+        ...phoneSyncExtras(id),
+      }),
       qrImageBase64: getQrImage(id),
     },
     { headers: NO_STORE },

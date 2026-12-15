@@ -98,7 +98,10 @@ function formatListTime(iso: string): string {
 function RealtimeChip({ status }: { status: ZaloSocketStatus }) {
   if (status === "live") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+      <span
+        title="Socket.IO live — webhook fan-out"
+        className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+      >
         <Radio className="h-3 w-3" aria-hidden />
         Live
       </span>
@@ -106,16 +109,22 @@ function RealtimeChip({ status }: { status: ZaloSocketStatus }) {
   }
   if (status === "connecting") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+      <span
+        title="Đang kết nối Socket.IO"
+        className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800"
+      >
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
         …
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+    <span
+      title="Realtime offline — inbox vẫn cập nhật qua poll 10s khi tab hiện"
+      className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
+    >
       <WifiOff className="h-3 w-3" aria-hidden />
-      Offline
+      Poll
     </span>
   );
 }
@@ -223,6 +232,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       const res = await fetch("/api/zalo/conversations?take=50", {
         cache: "no-store",
         credentials: "same-origin",
+        signal: AbortSignal.timeout(12_000),
       });
       if (res.status === 401) {
         window.location.href = "/login?reason=session";
@@ -239,8 +249,14 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       }
       setListError(null);
       setList(json.conversations);
-    } catch {
-      if (!opts?.silent) setListError("NETWORK_ERROR");
+    } catch (err) {
+      // Silent backup poll must not wipe the inbox or flash errors.
+      if (opts?.silent) return;
+      if (err instanceof DOMException && err.name === "TimeoutError") {
+        setListError("NETWORK_TIMEOUT");
+        return;
+      }
+      setListError("NETWORK_ERROR");
     } finally {
       if (!opts?.silent) setListLoading(false);
     }
@@ -385,10 +401,16 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
     const onVis = () => {
       if (document.visibilityState === "visible") tick();
     };
+    // Faster catch-up when Socket.IO drops: poll on focus + when tab becomes visible.
+    const onFocus = () => {
+      if (document.visibilityState === "visible") tick();
+    };
     document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onFocus);
     };
   }, [loadList, loadThread, selectedId]);
 
@@ -676,19 +698,19 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
 
   return (
     <div
-      className="flex h-full min-h-0 overflow-hidden bg-white"
+      className="flex h-full max-h-full min-h-0 overflow-hidden bg-white"
       style={
         {
           "--zd-blue": "#0068ff",
           "--zd-blue-soft": "#e8f3ff",
           "--zd-blue-bubble": "#dbebff",
-          "--zd-rail": "#0091ff",
+          "--zd-rail": "#001a33",
           "--zd-chat-bg": "#eef0f1",
         } as CSSProperties
       }
     >
-      <aside className="flex w-[64px] shrink-0 flex-col items-center bg-[var(--zd-rail)] py-3 text-white">
-        <div className="mb-4 grid h-10 w-10 place-items-center rounded-full bg-white/15 text-sm font-bold tracking-tight">
+      <aside className="relative z-10 flex h-full min-h-0 w-[64px] shrink-0 flex-col items-center overflow-hidden bg-[var(--zd-rail)] py-3 text-white">
+        <div className="mb-5 grid h-10 w-10 place-items-center rounded-full bg-[var(--zd-blue)] text-sm font-bold tracking-tight shadow-sm">
           OA
         </div>
         <nav className="flex flex-1 flex-col items-center gap-1">
@@ -718,7 +740,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       </aside>
 
       <section
-        className={`flex w-[min(100%,340px)] shrink-0 flex-col border-r border-[#e5e7eb] bg-white ${
+        className={`h-full min-h-0 w-[min(100%,340px)] shrink-0 flex-col overflow-hidden border-r border-[#e5e7eb] bg-white ${
           mobilePane === "thread" ? "hidden lg:flex" : "flex"
         }`}
       >
@@ -755,8 +777,17 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
             ) : (
               <span className="text-amber-600"> · chờ ủy quyền</span>
             )}
+            {socketStatus !== "live" && zalo.authorized ? (
+              <span className="text-amber-700"> · poll 10s</span>
+            ) : null}
             {listLoading ? " · đang tải…" : ""}
           </p>
+          {socketStatus === "offline" && zalo.authorized ? (
+            <p className="mt-1 px-1 text-[11px] text-amber-800">
+              Realtime chưa gắn — inbox vẫn cập nhật qua poll (cần{" "}
+              <code className="text-[10px]">node server.mjs</code>).
+            </p>
+          ) : null}
         </div>
 
         {listError ? (
@@ -860,7 +891,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       </section>
 
       <section
-        className={`relative min-h-0 min-w-0 flex-1 flex-col ${
+        className={`relative h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
           mobilePane === "inbox" ? "hidden lg:flex" : "flex"
         }`}
         onDragEnter={onDragEnter}

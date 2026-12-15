@@ -4,7 +4,11 @@ import { jsonResponse } from "@/lib/server-timing";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { scheduleDirectorySync } from "@/lib/zalo-desk/directory-sync";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
-import { scheduleDeskAvatarBackfill } from "@/lib/zalo-desk/profile";
+import {
+  collapseDuplicateGroupTitles,
+  repairPhoneSyncProfiles,
+  scheduleDeskAvatarBackfill,
+} from "@/lib/zalo-desk/profile";
 import { conversationsQuerySchema } from "@/lib/zalo-desk/schemas";
 import { getLiveApi } from "@/lib/zalo-desk/session-manager";
 import { toConversationDto } from "@/lib/zalo-desk/store";
@@ -74,19 +78,67 @@ export async function GET(request: Request) {
       ? Promise.resolve(null)
       : fetchPinnedThreadIdSet(api);
 
-  const [rows, pinnedIds] = await Promise.all([rowsPromise, pinnedPromise]);
+  let [rows, pinnedIds] = await Promise.all([rowsPromise, pinnedPromise]);
+
+  if (!since) {
+    const titleCounts = new Map<string, number>();
+    for (const row of rows) {
+      if (row.threadType !== "GROUP" || !row.title?.trim()) continue;
+      const key = row.title.trim().toLowerCase();
+      if (!key || key === row.threadId.trim().toLowerCase()) continue;
+      titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+    }
+    const hasDuplicateGroups = [...titleCounts.values()].some((n) => n > 1);
+    if (hasDuplicateGroups) {
+      const merged = await collapseDuplicateGroupTitles(
+        parsed.data.accountId,
+      ).catch((err) => {
+        console.warn("[zalo-desk] collapse duplicate groups soft-fail", err);
+        return 0;
+      });
+      if (merged > 0) {
+        rows = await prisma.zaloDeskConversation.findMany({
+          where: {
+            accountId: parsed.data.accountId,
+            ...(q
+              ? {
+                  OR: [
+                    { title: { contains: q, mode: "insensitive" } },
+                    { threadId: { contains: q } },
+                    { lastPreview: { contains: q, mode: "insensitive" } },
+                  ],
+                }
+              : {}),
+          },
+          orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+          take: parsed.data.take,
+        });
+      }
+    }
+  }
 
   if (api && !since) {
-    scheduleDeskAvatarBackfill(
-      api,
-      rows.map((row) => ({
-        id: row.id,
-        avatarUrl: row.avatarUrl,
-        title: row.title,
-        threadId: row.threadId,
-        threadType: row.threadType,
-      })),
+    const needsPhoneRepair = rows.some(
+      (row) =>
+        /^\d{6,14}$/.test(row.threadId) &&
+        (row.title === row.threadId || !row.avatarUrl),
     );
+    if (needsPhoneRepair) {
+      void repairPhoneSyncProfiles(api, parsed.data.accountId).catch((err) => {
+        console.warn("[zalo-desk] list phone profile repair soft-fail", err);
+      });
+    } else {
+      scheduleDeskAvatarBackfill(
+        api,
+        rows.map((row) => ({
+          id: row.id,
+          avatarUrl: row.avatarUrl,
+          title: row.title,
+          threadId: row.threadId,
+          threadType: row.threadType,
+        })),
+      );
+    }
   }
 
   const conversations = rows.map((row) => {

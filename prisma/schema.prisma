@@ -600,6 +600,14 @@ model ZaloDeskAccount {
   lastError     String?
   /// Set after first-login history backfill (last N days). Null = not synced yet.
   historySyncedAt DateTime?
+  /// Last connect catch-up finish (every successful connect, not only first).
+  lastCatchUpAt DateTime?
+  /// Rows inserted during the last catch-up run (preload + old_messages).
+  lastCatchUpInserted Int?
+  /// Last successful phone backup import (ZDB). Null = never imported.
+  lastPhoneSyncAt DateTime?
+  /// Rows inserted by the last phone backup import.
+  lastPhoneSyncInserted Int?
   createdById   String?
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
@@ -611,6 +619,7 @@ model ZaloDeskAccount {
   @@index([zaloOwnId])
   @@index([updatedAt])
   @@index([historySyncedAt])
+  @@index([lastCatchUpAt])
 }
 
 /// Which AdminUser may use a nick (ADMIN bypasses grants).
@@ -683,4 +692,6 @@ model ZaloDeskMessage {
   @@unique([zaloMsgId])
   @@index([conversationId, sentAt])
   @@index([sentAt])
+  /// Fallback dedup when zaloMsgId is missing (outbound-before-echo / self from phone).
+  @@index([cliMsgId])
 }

@@ -166,6 +166,7 @@ function prefetchTarget(href: string): PrefetchTarget | null {
     if (tab === "oa") {
       return { url: "/api/zalo/conversations?take=50", ttlMs: 30_000 };
     }
+    // xvnt / ntl / legacy desk — warm desk accounts list
     return { url: "/api/zalo-desk/accounts", ttlMs: 30_000 };
   }
   if (path === "/admin/accounts") {

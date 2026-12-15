@@ -2,10 +2,12 @@ import nextDynamic from "next/dynamic";
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
+import { ZaloHubTabs } from "@/components/zalo/zalo-hub-tabs";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import { isAdminRole } from "@/lib/session";
 import { canAccessZaloDesk } from "@/lib/zalo-desk/access";
+import { parseZaloHubTab } from "@/lib/zalo-desk/branch-slot";
 import { getZaloEnvConfig } from "@/lib/zalo/config";
 import {
   hasStoredOAuthTokens,
@@ -42,15 +44,19 @@ export default async function ZaloPage({ searchParams }: PageProps) {
   };
   const canDesk = canAccessZaloDesk(user.role);
   const sp = await searchParams;
-  const initialTab =
-    sp.tab === "oa" ? "oa" : canDesk ? "desk" : "oa";
+  const initialTab = parseZaloHubTab(sp.tab, canDesk);
 
   return (
     <AdminShell
       user={user}
       products={products}
-      active={initialTab === "desk" ? "zalo-desk" : "zalo-oa"}
+      active="zalo"
       flush
+      headerCenter={
+        <Suspense fallback={null}>
+          <ZaloHubTabs canDesk={canDesk} initialTab={initialTab} />
+        </Suspense>
+      }
     >
       <Suspense
         fallback={<PanelLoadingFallback label="Đang tải Zalo…" />}

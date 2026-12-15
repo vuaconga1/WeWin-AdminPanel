@@ -3,11 +3,18 @@ import { ZaloDeskThreadType } from "@prisma/client";
 import { ThreadType, type API, type Message } from "zca-js";
 import { prisma } from "@/lib/db";
 import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
-import { upsertInboundMessage } from "@/lib/zalo-desk/store";
+import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
+import {
+  leanAccountSelect,
+  toAccountDto,
+  upsertInboundMessage,
+} from "@/lib/zalo-desk/store";
 
 declare global {
   // eslint-disable-next-line no-var
   var __zaloDeskHistorySync: Map<string, HistorySyncState> | undefined;
+  // eslint-disable-next-line no-var
+  var __zaloDeskCatchUpCooldown: Map<string, number> | undefined;
 }
 
 type HistorySyncState = {
@@ -24,6 +31,8 @@ type HistorySyncState = {
 
 const DEFAULT_HISTORY_DAYS = 30;
 const MAX_PAGES_PER_TYPE = 40;
+/** Skip re-kick when a prior empty-queue/timeout left a short cooldown. */
+const EMPTY_QUEUE_COOLDOWN_MS = 20_000;
 
 function historyDays(): number {
   const n = Number(process.env.ZALO_DESK_HISTORY_DAYS || DEFAULT_HISTORY_DAYS);
@@ -36,6 +45,18 @@ function syncMap(): Map<string, HistorySyncState> {
     globalThis.__zaloDeskHistorySync = new Map();
   }
   return globalThis.__zaloDeskHistorySync;
+}
+
+function cooldownMap(): Map<string, number> {
+  if (!globalThis.__zaloDeskCatchUpCooldown) {
+    globalThis.__zaloDeskCatchUpCooldown = new Map();
+  }
+  return globalThis.__zaloDeskCatchUpCooldown;
+}
+
+/** Drop in-flight catch-up so a nick identity switch cannot keep writing old state. */
+export function cancelHistorySync(accountId: string): void {
+  syncMap().delete(accountId);
 }
 
 function cutoffDate(): Date {
@@ -72,7 +93,7 @@ async function ingestHistoryMessage(
     title = fromName || threadId;
   }
 
-  const ok = await upsertInboundMessage({
+  const result = await upsertInboundMessage({
     accountId,
     threadId,
     threadType: isGroup ? ZaloDeskThreadType.GROUP : ZaloDeskThreadType.USER,
@@ -89,37 +110,60 @@ async function ingestHistoryMessage(
     countAsUnread: false,
     silent: true,
   });
-  return ok ? "ok" : "skip";
+  return result === "inserted" || result === "updated" ? "ok" : "skip";
 }
 
-async function markHistorySynced(accountId: string): Promise<void> {
+async function publishCatchUpAccount(accountId: string): Promise<void> {
+  const row = await prisma.zaloDeskAccount.findUnique({
+    where: { id: accountId },
+    select: leanAccountSelect,
+  });
+  if (!row) return;
+  const { phoneSyncExtras } = await import("@/lib/zalo-desk/phone-sync");
+  publishDeskAccountStatus({
+    account: toAccountDto(row, {
+      historyCatchUpRunning: isHistorySyncRunning(accountId),
+      ...phoneSyncExtras(accountId),
+    }),
+    // Catch-up status push does not change QR; omit to avoid session-manager cycle.
+    qrImageBase64: null,
+  });
+}
+
+async function markCatchUpFinished(
+  accountId: string,
+  state: HistorySyncState,
+): Promise<void> {
   await prisma.zaloDeskAccount.update({
     where: { id: accountId },
-    data: { historySyncedAt: new Date() },
+    data: {
+      lastCatchUpAt: new Date(),
+      lastCatchUpInserted: state.inserted,
+      ...(state.markFirstSync ? { historySyncedAt: new Date() } : {}),
+    },
   });
+  await publishCatchUpAccount(accountId);
 }
 
 function maybeFinish(accountId: string, state: HistorySyncState): void {
   if (!state.userDone || !state.groupDone) return;
   if (!state.running) return;
   state.running = false;
+  cooldownMap().delete(accountId);
 
-  if (!state.markFirstSync) {
-    console.info(
-      `[zalo-desk] catch-up done account=${accountId} inserted=${state.inserted}`,
-    );
-    return;
-  }
-
-  void markHistorySynced(accountId)
+  void markCatchUpFinished(accountId, state)
     .then(() => {
       console.info(
-        `[zalo-desk] history sync done account=${accountId} inserted=${state.inserted} days=${historyDays()}`,
+        `[zalo-desk] catch-up done account=${accountId} inserted=${state.inserted} first=${state.markFirstSync}`,
       );
     })
     .catch((err) => {
-      console.warn("[zalo-desk] mark historySyncedAt failed", accountId, err);
+      console.warn("[zalo-desk] mark catch-up finished failed", accountId, err);
     });
+}
+
+function markEmptyQueueCooldown(accountId: string): void {
+  cooldownMap().set(accountId, Date.now() + EMPTY_QUEUE_COOLDOWN_MS);
 }
 
 /**
@@ -130,6 +174,7 @@ function maybeFinish(accountId: string, state: HistorySyncState): void {
  * soft-pull via getGroupChatHistory when a thread is opened.
  *
  * `historySyncedAt` is set once after the first catch-up finishes (UI banner).
+ * `lastCatchUpAt` / `lastCatchUpInserted` update on every successful catch-up.
  */
 export async function startConnectHistoryCatchUp(
   accountId: string,
@@ -151,6 +196,15 @@ export async function startConnectHistoryCatchUp(
   const existing = map.get(accountId);
   if (existing?.running) return;
 
+  const cooldownUntil = cooldownMap().get(accountId) ?? 0;
+  const now = Date.now();
+  if (cooldownUntil > now && row.historySyncedAt) {
+    console.info(
+      `[zalo-desk] catch-up cooldown account=${accountId} waitMs=${cooldownUntil - now}`,
+    );
+    return;
+  }
+
   const markFirstSync = !row.historySyncedAt;
   const cutoff = cutoffDate();
   const state: HistorySyncState = {
@@ -167,6 +221,8 @@ export async function startConnectHistoryCatchUp(
   console.info(
     `[zalo-desk] history catch-up start account=${accountId} first=${markFirstSync} cutoff=${cutoff.toISOString()}`,
   );
+
+  void publishCatchUpAccount(accountId).catch(() => undefined);
 
   try {
     const preload = await api.preloadConversations({});
@@ -241,9 +297,11 @@ export async function startConnectHistoryCatchUp(
       if (st.userDone && st.groupDone) {
         st.running = false;
         syncMap().delete(accountId);
+        markEmptyQueueCooldown(accountId);
         console.warn(
           `[zalo-desk] history sync got empty queue — will retry next connect account=${accountId}`,
         );
+        void publishCatchUpAccount(accountId).catch(() => undefined);
       }
       return;
     }
@@ -252,6 +310,12 @@ export async function startConnectHistoryCatchUp(
     else st.groupDone = true;
     maybeFinish(accountId, st);
   };
+
+  try {
+    api.listener.removeAllListeners("old_messages");
+  } catch {
+    /* ignore */
+  }
 
   api.listener.on("old_messages", (messages, type, hasMore) => {
     void onOld(messages, type, hasMore);
@@ -266,6 +330,8 @@ export async function startConnectHistoryCatchUp(
       console.warn("[zalo-desk] requestOldMessages kick fail", accountId, err);
       state.running = false;
       syncMap().delete(accountId);
+      markEmptyQueueCooldown(accountId);
+      void publishCatchUpAccount(accountId).catch(() => undefined);
     }
   };
 
@@ -273,7 +339,12 @@ export async function startConnectHistoryCatchUp(
   const safeKick = () => {
     if (kicked) return;
     kicked = true;
-    kick();
+    const delay = Math.max(0, (cooldownMap().get(accountId) ?? 0) - Date.now());
+    if (delay > 0) {
+      setTimeout(kick, delay);
+    } else {
+      kick();
+    }
   };
 
   // cipher_key may already have fired before this registers — also kick on connected + timeout.
@@ -295,6 +366,8 @@ export async function startConnectHistoryCatchUp(
     } else {
       st.running = false;
       syncMap().delete(accountId);
+      markEmptyQueueCooldown(accountId);
+      void publishCatchUpAccount(accountId).catch(() => undefined);
     }
   }, 90_000);
 }

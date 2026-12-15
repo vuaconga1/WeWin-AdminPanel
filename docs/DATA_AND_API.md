@@ -137,7 +137,7 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - Thread GET: latest page (`take`≤80), `before` ISO để load tin cũ hơn, `refreshProfile=1` force enrich `user/detail`. Response có `hasMore`.
 - Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + panel role on handshake (không tin role từ client).
 - Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
-- UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` kiểm tra `ioAttached`.
+- UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn; poll lại khi focus/visible). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `entrypointHint` (`node server.mjs`). Webhook + Socket.IO phải cùng process; nếu `ioAttached=false` UI chỉ bắt kịp qua poll.
 
 ---
 
@@ -152,8 +152,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
 - Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
 - Package: `zca-js` npm-aliased → `@softtynet/zca-js` (preload + `requestOldMessages`).
-- History catch-up: **mỗi lần** nick CONNECTED → `preloadConversations` + WS `old_messages` (User+Group). Zalo chỉ trả hàng đợi offline ngắn (không export tùy ý 30 ngày cho DM). Desk lưu **vĩnh viễn** mọi tin đã ingest khi nick online. `historySyncedAt` ghi một lần sau catch-up đầu (banner UI). Nhóm: mở thread sparse → soft-pull `getGroupChatHistory`.
-- Kill-switch: `ZALO_DESK_HISTORY_SYNC=0` tắt backfill.
+- Sync model (“Always-on mirror”): tin mới web↔ĐT khi nick CONNECTED. Lịch sử cũ trên điện thoại đi theo luồng Zalo PC: mở Desk (nick online) → `POST /api/zalo-desk/accounts/:id/phone-sync` → điện thoại xác nhận (hoặc `tempKey` nếu lúc quét QR đã chọn đồng bộ) → tải ZDB4.0, giải mã, nhập tin trong `ZALO_DESK_HISTORY_DAYS` (mặc định 30). Cooldown tự kích hoạt `ZALO_DESK_PHONE_SYNC_COOLDOWN_MIN` (mặc định 30). `force: true` bỏ cooldown. Tắt bằng `ZALO_DESK_PHONE_SYNC=0`. Giới hạn file `ZALO_DESK_PHONE_SYNC_MAX_MB` (mặc định 80).
+- History catch-up: **mỗi lần** nick CONNECTED → `preloadConversations` + WS `old_messages` (User+Group). Cooldown ~20s sau empty-queue/timeout để tránh spam kick. `historySyncedAt` ghi một lần sau catch-up đầu; `lastCatchUpAt` / `lastCatchUpInserted` cập nhật mỗi lần catch-up xong. `lastPhoneSyncAt` / `lastPhoneSyncInserted` ghi khi nhập backup điện thoại xong. DTO có `phoneSyncPhase` ephemeral (`awaiting_confirm` | `packaging` | `importing` | `done` | `declined` | `error`). Nhóm: mở thread sparse → soft-pull `getGroupChatHistory`.
+- Dedup: unique `zaloMsgId`; fallback `(accountId, cliMsgId)` khi thiếu/late `zaloMsgId` (outbound trước echo / self từ ĐT). Listener: `removeAllListeners` trước khi wire; `closed` → DISCONNECTED + lastError.
+- Kill-switch: `ZALO_DESK_HISTORY_SYNC=0` tắt backfill. `GET /api/zalo-desk/realtime-health` → `ioAttached` + `entrypointHint`.
 - Conversation list: `GET .../conversations` đọc DB rồi trả ngay. `syncFriends=1` chỉ lần đầu mở nick — đồng bộ bạn + nhóm **nền** (batch), không chặn response. Poll gửi `since` (ISO) để lấy dòng `updatedAt` mới hơn; không gọi Zalo pin API trên poll. Response có `syncedAt`. Sort list đầy đủ: pin, rồi `lastMessageAt desc, id desc`.
 - Media: inbound parse `content` + `content.params` (hd/rawUrl/href/thumb) → `mediaUrl`; gửi `POST .../send-media` / `send-sticker`. Cron `GET /api/cron/cleanup-zalo-desk-media` (Bearer `CRON_SECRET`) xóa `mediaUrl` cũ hơn `ZALO_DESK_MEDIA_RETENTION_DAYS` (default **60** / ~2 tháng) — **giữ nguyên text**.
 

@@ -5,11 +5,11 @@ import { defaultHomePath } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-/** Legacy URL — Desk now lives under `/zalo?tab=desk`. */
+/** Legacy URL — Desk campus slots live under `/zalo?tab=xvnt|ntl`. */
 export default async function ZaloDeskPage() {
   const user = await requirePanelPage("/zalo");
   if (!canAccessZaloDesk(user.role)) {
     redirect(defaultHomePath(user.role));
   }
-  redirect("/zalo?tab=desk");
+  redirect("/zalo?tab=xvnt");
 }

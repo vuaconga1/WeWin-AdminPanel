@@ -7,6 +7,7 @@ import {
   ZALO_DESK_SOCKET_PATH,
   type ZaloDeskAccountStatusPayload,
   type ZaloDeskConversationDto,
+  type ZaloDeskConversationRemovedPayload,
   type ZaloDeskMessageNewPayload,
 } from "@/lib/zalo-desk/realtime-events";
 
@@ -15,6 +16,7 @@ export type ZaloDeskSocketStatus = "connecting" | "live" | "offline";
 type Handlers = {
   onAccountStatus?: (payload: ZaloDeskAccountStatusPayload) => void;
   onConversationUpsert?: (row: ZaloDeskConversationDto) => void;
+  onConversationRemoved?: (payload: ZaloDeskConversationRemovedPayload) => void;
   onMessageNew?: (payload: ZaloDeskMessageNewPayload) => void;
 };
 
@@ -75,6 +77,12 @@ export function useZaloDeskSocket(
       ZALO_DESK_SOCKET_EVENTS.conversationUpsert,
       (row: ZaloDeskConversationDto) => {
         handlersRef.current.onConversationUpsert?.(row);
+      },
+    );
+    socket.on(
+      ZALO_DESK_SOCKET_EVENTS.conversationRemoved,
+      (payload: ZaloDeskConversationRemovedPayload) => {
+        handlersRef.current.onConversationRemoved?.(payload);
       },
     );
     socket.on(

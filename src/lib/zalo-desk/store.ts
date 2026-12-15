@@ -13,6 +13,7 @@ import {
   publishDeskConversationUpsert,
   publishDeskMessageNew,
 } from "@/lib/zalo-desk/realtime";
+import { isWeakOrGarbageDeskBody } from "@/lib/zalo-desk/message-body";
 import type {
   ZaloDeskAccountDto,
   ZaloDeskConversationDto,
@@ -28,6 +29,10 @@ export const leanAccountSelect = {
   status: true,
   lastError: true,
   historySyncedAt: true,
+  lastCatchUpAt: true,
+  lastCatchUpInserted: true,
+  lastPhoneSyncAt: true,
+  lastPhoneSyncInserted: true,
   updatedAt: true,
 } as const;
 
@@ -42,8 +47,18 @@ export function toAccountDto(
     | "status"
     | "lastError"
     | "historySyncedAt"
+    | "lastCatchUpAt"
+    | "lastCatchUpInserted"
+    | "lastPhoneSyncAt"
+    | "lastPhoneSyncInserted"
     | "updatedAt"
   >,
+  extras?: {
+    historyCatchUpRunning?: boolean;
+    phoneSyncPhase?: ZaloDeskAccountDto["phoneSyncPhase"];
+    phoneSyncDetail?: string | null;
+    phoneSyncInserted?: number | null;
+  },
 ): ZaloDeskAccountDto {
   return {
     id: row.id,
@@ -56,6 +71,22 @@ export function toAccountDto(
     historySyncedAt: row.historySyncedAt
       ? row.historySyncedAt.toISOString()
       : null,
+    lastCatchUpAt: row.lastCatchUpAt ? row.lastCatchUpAt.toISOString() : null,
+    lastCatchUpInserted:
+      typeof row.lastCatchUpInserted === "number"
+        ? row.lastCatchUpInserted
+        : null,
+    historyCatchUpRunning: extras?.historyCatchUpRunning,
+    lastPhoneSyncAt: row.lastPhoneSyncAt
+      ? row.lastPhoneSyncAt.toISOString()
+      : null,
+    lastPhoneSyncInserted:
+      typeof row.lastPhoneSyncInserted === "number"
+        ? row.lastPhoneSyncInserted
+        : null,
+    phoneSyncPhase: extras?.phoneSyncPhase,
+    phoneSyncDetail: extras?.phoneSyncDetail,
+    phoneSyncInserted: extras?.phoneSyncInserted,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -91,13 +122,163 @@ export function toMessageDto(row: ZaloDeskMessage): ZaloDeskMessageDto {
 export async function listAccountsForAccess(
   access: string[] | "all",
 ): Promise<ZaloDeskAccountDto[]> {
+  const { isHistorySyncRunning } = await import("@/lib/zalo-desk/history-sync");
+  const { phoneSyncExtras } = await import("@/lib/zalo-desk/phone-sync");
   const rows = await prisma.zaloDeskAccount.findMany({
     where: access === "all" ? undefined : { id: { in: access } },
     select: leanAccountSelect,
     orderBy: { updatedAt: "desc" },
     take: 100,
   });
-  return rows.map(toAccountDto);
+  return rows.map((row) =>
+    toAccountDto(row, {
+      historyCatchUpRunning: isHistorySyncRunning(row.id),
+      ...phoneSyncExtras(row.id),
+    }),
+  );
+}
+
+const existingMessageSelect = {
+  id: true,
+  mediaUrl: true,
+  mediaType: true,
+  zaloMsgId: true,
+  direction: true,
+  body: true,
+  fromName: true,
+} as const;
+
+async function findExistingByZaloMsgId(zaloMsgId: string) {
+  return prisma.zaloDeskMessage.findUnique({
+    where: { zaloMsgId },
+    select: existingMessageSelect,
+  });
+}
+
+/** Account-scoped cliMsgId lookup (outbound before echo / self from phone). */
+async function findExistingByCliMsgId(accountId: string, cliMsgId: string) {
+  return prisma.zaloDeskMessage.findFirst({
+    where: {
+      cliMsgId,
+      conversation: { accountId },
+    },
+    select: existingMessageSelect,
+    orderBy: { sentAt: "desc" },
+  });
+}
+
+async function findExistingMessageRow(opts: {
+  zaloMsgId?: string;
+  accountId: string;
+  cliMsgId?: string;
+}) {
+  if (opts.zaloMsgId) {
+    const byZalo = await findExistingByZaloMsgId(opts.zaloMsgId);
+    if (byZalo) return byZalo;
+  }
+  if (opts.cliMsgId) {
+    return findExistingByCliMsgId(opts.accountId, opts.cliMsgId);
+  }
+  return null;
+}
+
+/**
+ * Enrich a row already stored from phone sync / catch-up when live or cloud
+ * history later provides media URLs, correct isSelf direction, or better text.
+ */
+async function backfillExistingMessage(
+  existing: {
+    id: string;
+    mediaUrl: string | null;
+    mediaType: string | null;
+    zaloMsgId: string | null;
+    direction?: ZaloDeskMsgDirection;
+    body?: string;
+    fromName?: string;
+  },
+  input: {
+    mediaUrl?: string;
+    mediaType?: string;
+    zaloMsgId?: string;
+    body?: string;
+    fromName?: string;
+    isSelf?: boolean;
+  },
+): Promise<boolean> {
+  const patch: {
+    mediaUrl?: string;
+    mediaType?: string;
+    zaloMsgId?: string;
+    direction?: ZaloDeskMsgDirection;
+    body?: string;
+    fromName?: string;
+  } = {};
+  if (!existing.mediaUrl && input.mediaUrl) {
+    patch.mediaUrl = input.mediaUrl;
+    patch.mediaType = input.mediaType || existing.mediaType || undefined;
+  } else if (
+    input.mediaType &&
+    (!existing.mediaType || existing.mediaType === "file") &&
+    input.mediaType !== existing.mediaType
+  ) {
+    patch.mediaType = input.mediaType;
+  }
+  if (!existing.zaloMsgId && input.zaloMsgId) {
+    patch.zaloMsgId = input.zaloMsgId;
+  }
+  if (typeof input.isSelf === "boolean") {
+    const nextDir = input.isSelf
+      ? ZaloDeskMsgDirection.OUT
+      : ZaloDeskMsgDirection.IN;
+    if (existing.direction && existing.direction !== nextDir) {
+      patch.direction = nextDir;
+    }
+  }
+  const nextBody = input.body?.trim();
+  if (
+    nextBody &&
+    existing.body != null &&
+    (isWeakDeskBody(existing.body) ||
+      (isWeakDeskBody(nextBody) === false &&
+        existing.body !== nextBody &&
+        nextBody.length > existing.body.length))
+  ) {
+    // Prefer human text / media labels over raw JSON / id dumps.
+    if (isWeakDeskBody(existing.body) && !isWeakDeskBody(nextBody)) {
+      patch.body = nextBody.slice(0, 8_000);
+    } else if (
+      isWeakDeskBody(existing.body) &&
+      isWeakDeskBody(nextBody) &&
+      nextBody !== existing.body
+    ) {
+      patch.body = nextBody.slice(0, 8_000);
+    }
+  }
+  if (
+    input.fromName &&
+    existing.fromName != null &&
+    input.fromName.trim() &&
+    (existing.fromName === "me" ||
+      existing.fromName === existing.id ||
+      /^\d{6,20}$/.test(existing.fromName))
+  ) {
+    patch.fromName = input.fromName.trim().slice(0, 120);
+  }
+  if (Object.keys(patch).length === 0) return false;
+  try {
+    await prisma.zaloDeskMessage.update({
+      where: { id: existing.id },
+      data: patch,
+    });
+    return true;
+  } catch {
+    /* unique zaloMsgId race — keep existing row */
+    return false;
+  }
+}
+
+function isWeakDeskBody(body: string): boolean {
+  return isWeakOrGarbageDeskBody(body);
 }
 
 export async function upsertInboundMessage(input: {
@@ -119,7 +300,7 @@ export async function upsertInboundMessage(input: {
   countAsUnread?: boolean;
   /** Skip Socket.IO fan-out (bulk history). Default false. */
   silent?: boolean;
-}): Promise<boolean> {
+}): Promise<"inserted" | "updated" | "unchanged"> {
   const direction = input.isSelf
     ? ZaloDeskMsgDirection.OUT
     : ZaloDeskMsgDirection.IN;
@@ -127,24 +308,21 @@ export async function upsertInboundMessage(input: {
   const countAsUnread = input.countAsUnread !== false;
   const silent = Boolean(input.silent);
 
-  if (input.zaloMsgId) {
-    const existing = await prisma.zaloDeskMessage.findUnique({
-      where: { zaloMsgId: input.zaloMsgId },
-      select: { id: true, mediaUrl: true, mediaType: true },
+  const existing = await findExistingMessageRow({
+    zaloMsgId: input.zaloMsgId,
+    accountId: input.accountId,
+    cliMsgId: input.cliMsgId,
+  });
+  if (existing) {
+    const updated = await backfillExistingMessage(existing, {
+      mediaUrl: input.mediaUrl,
+      mediaType: input.mediaType,
+      zaloMsgId: input.zaloMsgId,
+      body: input.body,
+      fromName: input.fromName,
+      isSelf: input.isSelf,
     });
-    if (existing) {
-      // Backfill media URL if an earlier parse missed content.params.
-      if (!existing.mediaUrl && input.mediaUrl) {
-        await prisma.zaloDeskMessage.update({
-          where: { id: existing.id },
-          data: {
-            mediaUrl: input.mediaUrl,
-            mediaType: input.mediaType || existing.mediaType || undefined,
-          },
-        });
-      }
-      return false;
-    }
+    return updated ? "updated" : "unchanged";
   }
 
   const avatarUrl = input.avatarUrl?.trim() || undefined;
@@ -175,6 +353,60 @@ export async function upsertInboundMessage(input: {
     },
     select: { id: true, lastMessageAt: true, title: true },
   });
+
+  // Same group often arrives under another numeric id (phone ZDB vs web).
+  // Attach to the row that already has this title instead of creating a twin.
+  if (!existingConv && isGroup && meaningfulTitle) {
+    const sibling = await prisma.zaloDeskConversation.findFirst({
+      where: {
+        accountId: input.accountId,
+        threadType: ZaloDeskThreadType.GROUP,
+        title: { equals: meaningfulTitle, mode: "insensitive" },
+      },
+      orderBy: { lastMessageAt: "desc" },
+      select: { id: true, lastMessageAt: true },
+    });
+    if (sibling) {
+      const newer = input.sentAt.getTime() >= sibling.lastMessageAt.getTime();
+      const conversation = await prisma.zaloDeskConversation.update({
+        where: { id: sibling.id },
+        data: {
+          ...(newer
+            ? { lastMessageAt: input.sentAt, lastPreview: preview }
+            : {}),
+          unreadCount:
+            direction === ZaloDeskMsgDirection.IN && countAsUnread
+              ? { increment: 1 }
+              : undefined,
+        },
+      });
+      const message = await prisma.zaloDeskMessage.create({
+        data: {
+          conversationId: conversation.id,
+          zaloMsgId: input.zaloMsgId || null,
+          cliMsgId: input.cliMsgId || null,
+          direction,
+          fromId: input.fromId,
+          fromName: input.fromName,
+          body: input.body,
+          mediaUrl: input.mediaUrl || null,
+          mediaType: input.mediaType || null,
+          sentAt: input.sentAt,
+        },
+      });
+      if (!silent) {
+        const convDto = toConversationDto(conversation);
+        publishDeskConversationUpsert(convDto);
+        publishDeskMessageNew({
+          conversationId: conversation.id,
+          message: toMessageDto(message),
+          conversation: convDto,
+        });
+      }
+      return "inserted";
+    }
+  }
+
   const isNewer =
     !existingConv || input.sentAt.getTime() >= existingConv.lastMessageAt.getTime();
 
@@ -249,7 +481,7 @@ export async function upsertInboundMessage(input: {
     });
   }
 
-  if (silent) return true;
+  if (silent) return "inserted";
 
   const fresh = await prisma.zaloDeskConversation.findUniqueOrThrow({
     where: { id: conversation.id },
@@ -261,7 +493,7 @@ export async function upsertInboundMessage(input: {
     message: toMessageDto(message),
     conversation: convDto,
   });
-  return true;
+  return "inserted";
 }
 
 export async function upsertContactFromInbound(input: {
@@ -297,6 +529,72 @@ export async function recordOutboundMessage(input: {
 }): Promise<{ message: ZaloDeskMessageDto; conversation: ZaloDeskConversationDto }> {
   const sentAt = input.sentAt ?? new Date();
   const preview = input.body.slice(0, 500);
+
+  const convMeta = await prisma.zaloDeskConversation.findUnique({
+    where: { id: input.conversationId },
+    select: { accountId: true },
+  });
+
+  if (input.zaloMsgId) {
+    const existing = await findExistingByZaloMsgId(input.zaloMsgId);
+    if (existing) {
+      await backfillExistingMessage(existing, {
+        mediaUrl: input.mediaUrl || undefined,
+        mediaType: input.mediaType || undefined,
+        zaloMsgId: input.zaloMsgId,
+        body: input.body,
+        isSelf: true,
+      });
+      const conversation = await prisma.zaloDeskConversation.update({
+        where: { id: input.conversationId },
+        data: { lastMessageAt: sentAt, lastPreview: preview },
+      });
+      const message = await prisma.zaloDeskMessage.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+      const convDto = toConversationDto(conversation);
+      const msgDto = toMessageDto(message);
+      publishDeskConversationUpsert(convDto);
+      publishDeskMessageNew({
+        conversationId: conversation.id,
+        message: msgDto,
+        conversation: convDto,
+      });
+      return { message: msgDto, conversation: convDto };
+    }
+  }
+
+  if (input.cliMsgId && convMeta?.accountId) {
+    const existing = await findExistingByCliMsgId(
+      convMeta.accountId,
+      input.cliMsgId,
+    );
+    if (existing) {
+      await backfillExistingMessage(existing, {
+        mediaUrl: input.mediaUrl || undefined,
+        mediaType: input.mediaType || undefined,
+        zaloMsgId: input.zaloMsgId || undefined,
+        body: input.body,
+        isSelf: true,
+      });
+      const conversation = await prisma.zaloDeskConversation.update({
+        where: { id: input.conversationId },
+        data: { lastMessageAt: sentAt, lastPreview: preview },
+      });
+      const message = await prisma.zaloDeskMessage.findUniqueOrThrow({
+        where: { id: existing.id },
+      });
+      const convDto = toConversationDto(conversation);
+      const msgDto = toMessageDto(message);
+      publishDeskConversationUpsert(convDto);
+      publishDeskMessageNew({
+        conversationId: conversation.id,
+        message: msgDto,
+        conversation: convDto,
+      });
+      return { message: msgDto, conversation: convDto };
+    }
+  }
 
   const message = await prisma.zaloDeskMessage.create({
     data: {
@@ -337,4 +635,30 @@ export async function markConversationRead(conversationId: string): Promise<void
     where: { id: conversationId },
     data: { unreadCount: 0 },
   });
+}
+
+/**
+ * Wipe Desk threads/messages for a nick slot (messages cascade).
+ * Used when a different Zalo identity logs into the same account row.
+ */
+export async function purgeAccountDeskData(accountId: string): Promise<number> {
+  const deleted = await prisma.zaloDeskConversation.deleteMany({
+    where: { accountId },
+  });
+  await prisma.zaloDeskAccount.update({
+    where: { id: accountId },
+    data: {
+      historySyncedAt: null,
+      lastCatchUpAt: null,
+      lastCatchUpInserted: null,
+      lastPhoneSyncAt: null,
+      lastPhoneSyncInserted: null,
+    },
+  });
+  // Detach CRM rows from this slot so they are not shown as this nick's book.
+  await prisma.zaloDeskContact.updateMany({
+    where: { primaryAccountId: accountId },
+    data: { primaryAccountId: null },
+  });
+  return deleted.count;
 }

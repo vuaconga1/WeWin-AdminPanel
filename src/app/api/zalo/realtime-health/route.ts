@@ -38,12 +38,23 @@ export async function GET() {
     }
   }
 
+  const ioAttached = Boolean(io);
   return NextResponse.json(
     {
       ok: true,
-      ioAttached: Boolean(io),
+      ioAttached,
       panelRoomClients: panelSize,
       pid: process.pid,
+      /**
+       * Webhook + Socket.IO must share this Node process (`node server.mjs`).
+       * If ioAttached is false, inbound OA events persist to DB but UI only
+       * catches up via backup poll ≥10s.
+       */
+      entrypointHint: "node server.mjs",
+      webhookSameProcess: ioAttached,
+      note: ioAttached
+        ? "Socket.IO attached — webhook fan-out should reach open /zalo tabs"
+        : "Socket.IO not attached — start via node server.mjs (not next start); UI falls back to poll",
     },
     { headers: NO_STORE },
   );

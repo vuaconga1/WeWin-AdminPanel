@@ -94,4 +94,4 @@ Use `map $http_upgrade $connection_upgrade` (default `upgrade`, empty → `close
 
 Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound on **this** host should update list instantly. UI also keeps a ≥10s backup poll (pause when tab hidden).
 
-**Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached` + `panelRoomClients`.
+**Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `panelRoomClients`, `entrypointHint`. Desk: `GET /api/zalo-desk/realtime-health` (same process requirement).

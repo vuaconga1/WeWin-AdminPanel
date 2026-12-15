@@ -4,9 +4,14 @@ import nextDynamic from "next/dynamic";
 import { useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
+import {
+  parseZaloHubTab,
+  type ZaloDeskBranchSlot,
+  type ZaloHubTab,
+} from "@/lib/zalo-desk/branch-slot";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
 
-export type ZaloHubTab = "oa" | "desk";
+export type { ZaloHubTab };
 
 const ZaloApp = nextDynamic(
   () =>
@@ -32,15 +37,6 @@ type Props = {
   initialTab?: ZaloHubTab;
 };
 
-function parseTab(
-  raw: string | null | undefined,
-  canDesk: boolean,
-): ZaloHubTab {
-  if (raw === "oa") return "oa";
-  if (canDesk) return "desk";
-  return "oa";
-}
-
 export function ZaloHub({
   zalo,
   isAdmin,
@@ -49,21 +45,28 @@ export function ZaloHub({
   initialTab,
 }: Props) {
   const searchParams = useSearchParams();
-  const defaultTab: ZaloHubTab = canDesk ? "desk" : "oa";
+  const defaultTab: ZaloHubTab = canDesk ? "xvnt" : "oa";
   const tab = useMemo(
     () =>
-      parseTab(
+      parseZaloHubTab(
         searchParams.get("tab") ?? initialTab ?? defaultTab,
         canDesk,
       ),
     [searchParams, initialTab, canDesk, defaultTab],
   );
 
+  const deskBranch: ZaloDeskBranchSlot | null =
+    tab === "ntl" ? "NTL" : tab === "xvnt" ? "XVNT" : null;
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white">
       <div className="min-h-0 flex-1 overflow-hidden">
-        {tab === "desk" && canDesk ? (
-          <ZaloDeskApp userRole={userRole} />
+        {deskBranch && canDesk ? (
+          <ZaloDeskApp
+            key={deskBranch}
+            userRole={userRole}
+            branchSlot={deskBranch}
+          />
         ) : (
           <ZaloApp zalo={zalo} isAdmin={isAdmin} />
         )}

@@ -21,11 +21,17 @@ export async function GET() {
     }
   }
 
+  const ioAttached = Boolean(io);
   return NextResponse.json(
     {
       ok: true,
-      ioAttached: Boolean(io),
+      ioAttached,
       panelRoomClients,
+      pid: process.pid,
+      entrypointHint: "node server.mjs",
+      note: ioAttached
+        ? "Desk Socket.IO attached"
+        : "Desk Socket.IO missing — run node server.mjs; UI uses DB poll backup",
     },
     { headers: NO_STORE },
   );

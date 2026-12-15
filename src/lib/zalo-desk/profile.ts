@@ -2,7 +2,10 @@ import "server-only";
 import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
-import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
+import {
+  publishDeskConversationRemoved,
+  publishDeskConversationUpsert,
+} from "@/lib/zalo-desk/realtime";
 import { toConversationDto } from "@/lib/zalo-desk/store";
 
 const PROFILE_BACKFILL_MAX = 12;
@@ -405,4 +408,376 @@ export function scheduleDeskAvatarBackfill(
   for (const row of candidates) {
     void enrichDeskConversationProfile(api, row.id);
   }
+}
+
+const MOBILE_ID_CHUNK = 40;
+
+/**
+ * ZDB phone backups store short mobile UIDs/GIDs. Zalo Web APIs expect the
+ * noised / long IDs from `getNoisedIds`.
+ */
+export async function mapMobileIdsToWeb(
+  api: API,
+  opts: { fids?: string[]; gids?: string[] },
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  // getNoisedIds parses ids with Number(). Only short mobile ids are safe;
+  // 15+ digit web/noise ids lose precision and come back as a different group.
+  const safe = (id: string) => looksLikeMobileId(id);
+  const fids = [...new Set((opts.fids ?? []).map(String).filter(safe))];
+  const gids = [...new Set((opts.gids ?? []).map(String).filter(safe))];
+
+  for (let i = 0; i < fids.length; i += MOBILE_ID_CHUNK) {
+    const chunk = fids.slice(i, i + MOBILE_ID_CHUNK);
+    try {
+      const res = await api.getNoisedIds({ fids: chunk });
+      chunk.forEach((id, index) => {
+        const web = res.fids?.[index] ? String(res.fids[index]) : "";
+        if (web) out.set(id, web);
+      });
+    } catch (err) {
+      console.warn("[zalo-desk] mapMobileIdsToWeb fids soft-fail", err);
+    }
+  }
+  for (let i = 0; i < gids.length; i += MOBILE_ID_CHUNK) {
+    const chunk = gids.slice(i, i + MOBILE_ID_CHUNK);
+    try {
+      const res = await api.getNoisedIds({ gids: chunk });
+      chunk.forEach((id, index) => {
+        const web = res.gids?.[index] ? String(res.gids[index]) : "";
+        if (web) out.set(id, web);
+      });
+    } catch (err) {
+      console.warn("[zalo-desk] mapMobileIdsToWeb gids soft-fail", err);
+    }
+  }
+  return out;
+}
+
+/** Phone ZDB short ids are typically 6–14 digits; web GIDs are longer. */
+function looksLikeMobileId(id: string): boolean {
+  return /^\d{6,14}$/.test(id);
+}
+
+async function mergeConversationInto(
+  sourceId: string,
+  targetId: string,
+  accountId: string,
+): Promise<void> {
+  if (sourceId === targetId) return;
+  for (let guard = 0; guard < 40; guard += 1) {
+    const messages = await prisma.zaloDeskMessage.findMany({
+      where: { conversationId: sourceId },
+      select: {
+        id: true,
+        zaloMsgId: true,
+        cliMsgId: true,
+        direction: true,
+        fromId: true,
+        fromName: true,
+        body: true,
+        mediaUrl: true,
+        mediaType: true,
+        sentAt: true,
+      },
+      take: 400,
+    });
+    if (messages.length === 0) break;
+    for (const msg of messages) {
+    try {
+      if (msg.zaloMsgId) {
+        const exists = await prisma.zaloDeskMessage.findUnique({
+          where: { zaloMsgId: msg.zaloMsgId },
+          select: { id: true },
+        });
+        if (exists) {
+          await prisma.zaloDeskMessage.delete({ where: { id: msg.id } });
+          continue;
+        }
+      }
+      await prisma.zaloDeskMessage.update({
+        where: { id: msg.id },
+        data: { conversationId: targetId },
+      });
+    } catch {
+      await prisma.zaloDeskMessage
+        .delete({ where: { id: msg.id } })
+        .catch(() => undefined);
+    }
+  }
+  }
+  const source = await prisma.zaloDeskConversation.findUnique({
+    where: { id: sourceId },
+    select: { lastMessageAt: true, lastPreview: true, unreadCount: true },
+  });
+  const target = await prisma.zaloDeskConversation.findUnique({
+    where: { id: targetId },
+    select: { lastMessageAt: true },
+  });
+  if (source && target) {
+    const newer =
+      source.lastMessageAt.getTime() > target.lastMessageAt.getTime();
+    await prisma.zaloDeskConversation.update({
+      where: { id: targetId },
+      data: {
+        ...(newer
+          ? {
+              lastMessageAt: source.lastMessageAt,
+              lastPreview: source.lastPreview,
+            }
+          : {}),
+        unreadCount: { increment: source.unreadCount },
+      },
+    });
+  }
+  await prisma.zaloDeskConversation
+    .delete({ where: { id: sourceId } })
+    .catch(() => undefined);
+  publishDeskConversationRemoved({
+    accountId,
+    conversationId: sourceId,
+    mergedIntoId: targetId,
+  });
+  const fresh = await prisma.zaloDeskConversation.findUnique({
+    where: { id: targetId },
+  });
+  if (fresh) publishDeskConversationUpsert(toConversationDto(fresh));
+}
+
+const collapseInflight = new Set<string>();
+
+function groupTitleKey(title: string, threadId: string): string {
+  const key = title.trim().toLowerCase();
+  if (!key || key === threadId.trim().toLowerCase() || key.length < 2) return "";
+  return key;
+}
+
+/**
+ * Phone ZDB, directory sync, and a bad Number() remap can store one Zalo group
+ * under several thread ids that later share a display name. Keep the live row
+ * (newest real preview) and fold the others into it.
+ */
+export async function collapseDuplicateGroupTitles(
+  accountId: string,
+): Promise<number> {
+  if (collapseInflight.has(accountId)) return 0;
+  collapseInflight.add(accountId);
+  try {
+    const rows = await prisma.zaloDeskConversation.findMany({
+      where: { accountId, threadType: ZaloDeskThreadType.GROUP },
+      select: {
+        id: true,
+        threadId: true,
+        title: true,
+        lastMessageAt: true,
+        lastPreview: true,
+      },
+      orderBy: { lastMessageAt: "desc" },
+      take: 500,
+    });
+    const buckets = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const key = groupTitleKey(row.title, row.threadId);
+      if (!key) continue;
+      const list = buckets.get(key) ?? [];
+      list.push(row);
+      buckets.set(key, list);
+    }
+
+    let merged = 0;
+    for (const list of buckets.values()) {
+      if (list.length < 2) continue;
+      const counts = await prisma.zaloDeskMessage.groupBy({
+        by: ["conversationId"],
+        where: { conversationId: { in: list.map((row) => row.id) } },
+        _count: { _all: true },
+      });
+      const n = new Map(
+        counts.map((row) => [row.conversationId, row._count._all] as const),
+      );
+      const ranked = [...list].sort((a, b) => {
+        const aStub =
+          !a.lastPreview?.trim() || a.lastMessageAt.getTime() < 86_400_000;
+        const bStub =
+          !b.lastPreview?.trim() || b.lastMessageAt.getTime() < 86_400_000;
+        if (aStub !== bStub) return aStub ? 1 : -1;
+        const byTime = b.lastMessageAt.getTime() - a.lastMessageAt.getTime();
+        if (byTime !== 0) return byTime;
+        return (n.get(b.id) || 0) - (n.get(a.id) || 0);
+      });
+      const keeper = ranked[0];
+      if (!keeper) continue;
+      for (const other of ranked.slice(1)) {
+        try {
+          await mergeConversationInto(other.id, keeper.id, accountId);
+          merged += 1;
+        } catch (err) {
+          console.warn(
+            "[zalo-desk] collapse group title soft-fail",
+            other.threadId,
+            err,
+          );
+        }
+      }
+    }
+    if (merged > 0) {
+      console.info(
+        `[zalo-desk] collapsed duplicate groups account=${accountId} merged=${merged}`,
+      );
+    }
+    return merged;
+  } finally {
+    collapseInflight.delete(accountId);
+  }
+}
+
+/**
+ * After phone ZDB import: remap short mobile thread ids → web ids, then fill
+ * display names / avatars so the list does not stay as raw numbers.
+ * Also merges duplicate rows left when mobile + web ids coexisted for one group.
+ */
+export async function repairPhoneSyncProfiles(
+  api: API,
+  accountId: string,
+): Promise<number> {
+  const rows = await prisma.zaloDeskConversation.findMany({
+    where: { accountId },
+    select: {
+      id: true,
+      threadId: true,
+      threadType: true,
+      title: true,
+      avatarUrl: true,
+    },
+    orderBy: { lastMessageAt: "desc" },
+    take: 250,
+  });
+
+  // Profile enrich only. Id remap is limited to short mobile ids — long ids
+  // must not be passed through getNoisedIds (JS Number truncates them).
+  const suspects = rows.filter(
+    (row) =>
+      looksLikeMobileId(row.threadId) ||
+      !row.title?.trim() ||
+      row.title === row.threadId ||
+      !row.avatarUrl,
+  );
+  const mobileRows = rows.filter((row) => looksLikeMobileId(row.threadId));
+  if (suspects.length === 0 && mobileRows.length === 0) {
+    await collapseDuplicateGroupTitles(accountId);
+    return 0;
+  }
+
+  const fids = mobileRows
+    .filter((row) => row.threadType === ZaloDeskThreadType.USER)
+    .map((row) => row.threadId);
+  const gids = mobileRows
+    .filter((row) => row.threadType === ZaloDeskThreadType.GROUP)
+    .map((row) => row.threadId);
+  const idMap = await mapMobileIdsToWeb(api, { fids, gids });
+
+  let repaired = 0;
+  const touchedIds: string[] = [];
+  const suspectIds = new Set(suspects.map((s) => s.id));
+  const alive = new Map(rows.map((row) => [row.id, row]));
+
+  for (const row of [...alive.values()]) {
+    if (!suspectIds.has(row.id) && !looksLikeMobileId(row.threadId)) {
+      continue;
+    }
+    let conversationId = row.id;
+    const webId = idMap.get(row.threadId);
+    if (webId && webId !== row.threadId) {
+      const existing = await prisma.zaloDeskConversation.findUnique({
+        where: {
+          accountId_threadId: { accountId, threadId: webId },
+        },
+        select: { id: true },
+      });
+      try {
+        if (existing && existing.id !== row.id) {
+          await mergeConversationInto(row.id, existing.id, accountId);
+          alive.delete(row.id);
+          conversationId = existing.id;
+        } else {
+          await prisma.zaloDeskConversation.update({
+            where: { id: row.id },
+            data: { threadId: webId },
+          });
+          alive.set(row.id, { ...row, threadId: webId });
+        }
+        repaired += 1;
+      } catch (err) {
+        console.warn(
+          "[zalo-desk] remap phone thread soft-fail",
+          row.threadId,
+          webId,
+          err,
+        );
+      }
+    }
+    touchedIds.push(conversationId);
+
+    try {
+      await enrichDeskConversationProfile(api, conversationId);
+    } catch (err) {
+      console.warn(
+        "[zalo-desk] enrich after phone sync soft-fail",
+        conversationId,
+        err,
+      );
+    }
+  }
+
+  await collapseDuplicateGroupTitles(accountId);
+
+  // Remap short mobile sender ids inside touched threads (group bubbles).
+  try {
+    const senderRows = await prisma.zaloDeskMessage.findMany({
+      where: { conversationId: { in: touchedIds } },
+      select: { id: true, fromId: true, fromName: true },
+      take: 3_000,
+    });
+    const mobileSenders = [
+      ...new Set(
+        senderRows
+          .map((row) => row.fromId)
+          .filter((id) => looksLikeMobileId(id)),
+      ),
+    ];
+    if (mobileSenders.length > 0) {
+      const senderMap = await mapMobileIdsToWeb(api, { fids: mobileSenders });
+      const profiles = await fetchMemberProfiles(api, [
+        ...new Set([...senderMap.values()]),
+      ]);
+      const nameById = new Map(
+        profiles.map((profile) => [profile.id, profile.displayName] as const),
+      );
+      for (const row of senderRows) {
+        const web = senderMap.get(row.fromId);
+        if (!web || web === row.fromId) continue;
+        const nextName =
+          nameById.get(web) ||
+          (row.fromName === row.fromId ? web : row.fromName);
+        await prisma.zaloDeskMessage
+          .update({
+            where: { id: row.id },
+            data: {
+              fromId: web,
+              ...(nextName && nextName !== row.fromName
+                ? { fromName: nextName.slice(0, 120) }
+                : {}),
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
+  } catch (err) {
+    console.warn("[zalo-desk] remap phone senders soft-fail", err);
+  }
+
+  console.info(
+    `[zalo-desk] phone sync profile repair account=${accountId} suspects=${suspects.length} remapped=${repaired}`,
+  );
+  return suspects.length;
 }

@@ -2,13 +2,17 @@ import { ZaloDeskThreadType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { jsonResponse } from "@/lib/server-timing";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
-import { syncGroupChatHistory } from "@/lib/zalo-desk/history";
+import {
+  canPullGroupChatHistory,
+  markGroupChatHistoryPulled,
+  syncGroupChatHistory,
+} from "@/lib/zalo-desk/history";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import {
   enrichDeskConversationProfile,
   fetchMemberProfiles,
 } from "@/lib/zalo-desk/profile";
-import { publishDeskMessageNew } from "@/lib/zalo-desk/realtime";
+import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { messagesQuerySchema } from "@/lib/zalo-desk/schemas";
 import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
 import {
@@ -53,6 +57,7 @@ export async function GET(request: Request, ctx: Ctx) {
       threadType: true,
       title: true,
       avatarUrl: true,
+      lastMessageAt: true,
     },
   });
   if (!conversation) return jsonError("NOT_FOUND", 404);
@@ -73,45 +78,38 @@ export async function GET(request: Request, ctx: Ctx) {
 
   const api = await resolveLiveApi(conversation.accountId);
 
-  // Sparse group threads: return what is already stored, then pull history
-  // and push the rows over the desk socket so this response stays on the DB.
+  // Always soft-pull recent cloud history for groups when opening the thread.
+  // Phone sync may have filled the DB with older rows (>=10) which previously
+  // blocked this path and left the UI stuck on stale text-only messages.
   if (
     !parsed.data.before &&
     conversation.threadType === ZaloDeskThreadType.GROUP &&
-    rows.length < 10 &&
-    api
+    api &&
+    canPullGroupChatHistory(conversation.id)
   ) {
+    markGroupChatHistoryPulled(conversation.id);
     const historyApi = api;
-    const historyTake = parsed.data.take;
     const historyConversation = conversation;
     void (async () => {
       try {
-        const inserted = await syncGroupChatHistory({
+        const { inserted, updated } = await syncGroupChatHistory({
           api: historyApi,
           accountId: historyConversation.accountId,
           conversationId: historyConversation.id,
           threadId: historyConversation.threadId,
           title: historyConversation.title,
-          count: 40,
+          count: 50,
         });
-        if (inserted <= 0) return;
-        const freshRows = await prisma.zaloDeskMessage.findMany({
-          where: { conversationId: historyConversation.id },
-          orderBy: { sentAt: "asc" },
-          take: historyTake,
-        });
+        if (inserted <= 0 && updated <= 0) return;
+        // Conversation upsert only — client soft-refetch merges the page.
+        // Avoid flooding the socket with dozens of message_new events.
         const freshConv = await prisma.zaloDeskConversation.findUnique({
           where: { id: historyConversation.id },
         });
-        if (!freshConv) return;
-        const convDto = toConversationDto(freshConv);
-        for (const row of freshRows) {
-          publishDeskMessageNew({
-            conversationId: freshConv.id,
-            message: toMessageDto(row),
-            conversation: convDto,
-          });
-        }
+        if (freshConv) publishDeskConversationUpsert(toConversationDto(freshConv));
+        console.info(
+          `[zalo-desk] group history refresh conversation=${historyConversation.id} inserted=${inserted} updated=${updated}`,
+        );
       } catch (err) {
         console.warn("[zalo-desk] background group history soft-fail", err);
       }
@@ -161,7 +159,12 @@ export async function GET(request: Request, ctx: Ctx) {
   }
 
   return jsonResponse(
-    { ok: true, messages, senderAvatars },
+    {
+      ok: true,
+      messages,
+      senderAvatars,
+      hasMore: rows.length >= parsed.data.take,
+    },
     started,
     { headers: NO_STORE },
   );

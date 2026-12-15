@@ -6,6 +6,7 @@ import {
   deskAccountRoom,
   deskConversationRoom,
   type ZaloDeskAccountStatusPayload,
+  type ZaloDeskConversationRemovedPayload,
   type ZaloDeskMessageNewPayload,
   type ZaloDeskConversationDto,
 } from "@/lib/zalo-desk/realtime-events";
@@ -36,6 +37,21 @@ export function publishDeskConversationUpsert(conversation: ZaloDeskConversation
   io.to(deskAccountRoom(conversation.accountId)).emit(
     ZALO_DESK_SOCKET_EVENTS.conversationUpsert,
     conversation,
+  );
+}
+
+export function publishDeskConversationRemoved(
+  payload: ZaloDeskConversationRemovedPayload,
+): void {
+  const io = getZaloDeskIo();
+  if (!io) return;
+  io.to(ZALO_DESK_ROOM_PANEL).emit(
+    ZALO_DESK_SOCKET_EVENTS.conversationRemoved,
+    payload,
+  );
+  io.to(deskAccountRoom(payload.accountId)).emit(
+    ZALO_DESK_SOCKET_EVENTS.conversationRemoved,
+    payload,
   );
 }
 

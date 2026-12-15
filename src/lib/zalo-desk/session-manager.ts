@@ -8,11 +8,25 @@ import {
   encryptSessionPayload,
   type ZaloDeskSessionPayload,
 } from "@/lib/zalo-desk/crypto";
-import { startConnectHistoryCatchUp } from "@/lib/zalo-desk/history-sync";
+import {
+  cancelHistorySync,
+  isHistorySyncRunning,
+  startConnectHistoryCatchUp,
+} from "@/lib/zalo-desk/history-sync";
+import {
+  attachPhoneSyncListener,
+  cancelPhoneSync,
+  phoneSyncExtras,
+} from "@/lib/zalo-desk/phone-sync";
 import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
 import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
 import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
-import { leanAccountSelect, toAccountDto, upsertInboundMessage } from "@/lib/zalo-desk/store";
+import {
+  leanAccountSelect,
+  purgeAccountDeskData,
+  toAccountDto,
+  upsertInboundMessage,
+} from "@/lib/zalo-desk/store";
 import { createDeskZalo } from "@/lib/zalo-desk/zalo-factory";
 
 type LiveState = {
@@ -83,7 +97,10 @@ async function persistAccountStatus(
   live.status = row.status;
   live.error = row.lastError;
   publishDeskAccountStatus({
-    account: toAccountDto(row),
+    account: toAccountDto(row, {
+      historyCatchUpRunning: isHistorySyncRunning(accountId),
+      ...phoneSyncExtras(accountId),
+    }),
     qrImageBase64: live.qrImageBase64,
   });
 }
@@ -100,6 +117,17 @@ function extractSession(api: API): ZaloDeskSessionPayload | null {
 }
 
 function wireListener(api: API, accountId: string): void {
+  // Prevent stacked handlers when attachApi runs again on the same API object.
+  try {
+    api.listener.removeAllListeners("message");
+    api.listener.removeAllListeners("closed");
+    api.listener.removeAllListeners("disconnected");
+    api.listener.removeAllListeners("reconnecting");
+    api.listener.removeAllListeners("sync_event");
+  } catch {
+    /* EventEmitter may omit removeAllListeners in typed stubs */
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.listener.on("message", async (message: any) => {
     try {
@@ -177,6 +205,36 @@ function wireListener(api: API, accountId: string): void {
       console.error("[zalo-desk] message ingest error", accountId, err);
     }
   });
+
+  api.listener.on("reconnecting", (code: number) => {
+    console.warn(
+      `[zalo-desk] listener reconnecting account=${accountId} code=${code}`,
+    );
+  });
+
+  api.listener.on("disconnected", (code: number, reason: string) => {
+    console.warn(
+      `[zalo-desk] listener disconnected account=${accountId} code=${code} reason=${reason || "-"}`,
+    );
+  });
+
+  attachPhoneSyncListener(accountId, api);
+
+  api.listener.on("closed", (code: number, reason: string) => {
+    const live = getLive(accountId);
+    if (live.api !== api) return;
+    const message = `WS closed (${code})${reason ? `: ${reason}` : ""} — tin trên ĐT có thể chưa vào Desk đến khi nick kết nối lại`;
+    console.error(`[zalo-desk] listener closed account=${accountId}`, message);
+    live.api = null;
+    live.status = ZaloDeskAccountStatus.DISCONNECTED;
+    live.error = message;
+    cancelHistorySync(accountId);
+    cancelPhoneSync(accountId);
+    void persistAccountStatus(accountId, {
+      status: ZaloDeskAccountStatus.DISCONNECTED,
+      lastError: message.slice(0, 500),
+    }).catch(() => undefined);
+  });
 }
 
 async function attachApi(accountId: string, api: API): Promise<void> {
@@ -192,6 +250,11 @@ async function attachApi(accountId: string, api: API): Promise<void> {
   live.qrImageBase64 = null;
   live.status = ZaloDeskAccountStatus.CONNECTED;
   live.error = null;
+
+  const prev = await prisma.zaloDeskAccount.findUnique({
+    where: { id: accountId },
+    select: { zaloOwnId: true },
+  });
 
   const session = extractSession(api);
   const cipher = session ? encryptSessionPayload(session) : undefined;
@@ -218,6 +281,20 @@ async function attachApi(accountId: string, api: API): Promise<void> {
     }
   } catch {
     /* profile enrich is best-effort */
+  }
+
+  // Same Desk slot reused with a different Zalo identity must not keep old threads.
+  const identityChanged =
+    Boolean(prev?.zaloOwnId) &&
+    Boolean(zaloOwnId) &&
+    prev!.zaloOwnId !== zaloOwnId;
+  if (identityChanged) {
+    cancelHistorySync(accountId);
+    cancelPhoneSync(accountId);
+    const wiped = await purgeAccountDeskData(accountId);
+    console.info(
+      `[zalo-desk] purged desk data on identity change account=${accountId} prev=${prev?.zaloOwnId} next=${zaloOwnId} conversations=${wiped}`,
+    );
   }
 
   wireListener(api, accountId);
@@ -253,7 +330,10 @@ async function publishQrSnapshot(accountId: string, live: LiveState): Promise<vo
   });
   if (!row) return;
   publishDeskAccountStatus({
-    account: toAccountDto(row),
+    account: toAccountDto(row, {
+      historyCatchUpRunning: isHistorySyncRunning(accountId),
+      ...phoneSyncExtras(accountId),
+    }),
     qrImageBase64: live.qrImageBase64,
   });
 }
@@ -298,9 +378,11 @@ export async function startQrLogin(
   live.status = ZaloDeskAccountStatus.PENDING_QR;
   live.error = null;
   live.qrImageBase64 = null;
+  // Drop stored session so restore cannot resurrect the previous nick mid-QR.
   await persistAccountStatus(accountId, {
     status: ZaloDeskAccountStatus.PENDING_QR,
     lastError: null,
+    sessionCipher: null,
   });
 
   const zalo = createDeskZalo({ logging: true });
@@ -465,6 +547,10 @@ export async function disconnectAccount(
   live.qrImageBase64 = null;
   live.status = ZaloDeskAccountStatus.DISCONNECTED;
   live.error = null;
+  cancelHistorySync(accountId);
+  cancelPhoneSync(accountId);
+  // Keep zaloOwnId + stored threads: same nick reconnecting must keep history.
+  // Identity change in attachApi is what purges a reused slot.
   await persistAccountStatus(accountId, {
     status: ZaloDeskAccountStatus.DISCONNECTED,
     lastError: null,

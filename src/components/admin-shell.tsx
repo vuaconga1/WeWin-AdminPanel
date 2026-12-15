@@ -5,8 +5,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
   Briefcase,
-  ChevronLeft,
-  ChevronRight,
   ClipboardList,
   FileText,
   Globe,
@@ -14,7 +12,6 @@ import {
   LogOut,
   Menu,
   MessageCircle,
-  MessagesSquare,
   Shield,
   Ticket,
   Users,
@@ -51,6 +48,7 @@ type ActiveNav =
   | "contracts"
   | "workspace"
   | "tickets"
+  | "zalo"
   | "zalo-oa"
   | "zalo-desk"
   | "admin"
@@ -65,19 +63,13 @@ type Props = {
   locale?: "vi" | "en";
   /** Drop main gutters + max-width so content sits flush against the sidebar. */
   flush?: boolean;
+  /** Centered slot in the navy site header (e.g. Zalo OA / XVNT / NTL tabs). */
+  headerCenter?: React.ReactNode;
 };
 
-const SIDEBAR_COLLAPSED_KEY = "wewin_admin_sidebar_collapsed";
 const NOTICE_POLL_MS = 60_000;
 
-function navItemClass(active: boolean, compact: boolean) {
-  if (compact) {
-    return `relative mx-1 flex items-center justify-center rounded-full p-2.5 text-sm font-medium transition ${
-      active
-        ? "wewin-nav-active text-white"
-        : "text-zinc-600 hover:bg-white/70 hover:text-zinc-900"
-    }`;
-  }
+function navItemClass(active: boolean) {
   return `relative mx-1 flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition ${
     active
       ? "wewin-nav-active text-white"
@@ -110,30 +102,14 @@ function noticeHint(
 }
 
 /** Messaging-style unread badge: red count pill only (no bell / highlight). */
-function NoticeBadge({
-  count,
-  compact,
-}: {
-  count: number;
-  compact: boolean;
-}) {
+function NoticeBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   const label = count > 99 ? "99+" : String(count);
-  const pill = (
-    <span className="grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold leading-5 text-white">
-      {label}
-    </span>
-  );
-  if (compact) {
-    return (
-      <span className="absolute -right-1 -top-1" aria-hidden>
-        {pill}
-      </span>
-    );
-  }
   return (
     <span className="ml-auto inline-flex shrink-0" aria-hidden>
-      {pill}
+      <span className="grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold leading-5 text-white">
+        {label}
+      </span>
     </span>
   );
 }
@@ -145,25 +121,16 @@ export function AdminShell({
   children,
   locale = "vi",
   flush = false,
+  headerCenter,
 }: Props) {
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
   const [notices, setNotices] = useState<SidebarNotices | null>(() =>
     peekCache<SidebarNotices>(SIDEBAR_NOTICES_CACHE_KEY),
   );
 
   useInactivityLogout(true);
-
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-      if (stored === "1" || stored === "true") setCollapsed(true);
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -211,18 +178,6 @@ export function AdminShell({
     };
   }, []);
 
-  function toggleCollapsed() {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }
-
   const displayName = user.fullName || user.username;
   const isAdmin = isAdminRole(user.role);
   const isAca = isAcaRole(user.role);
@@ -268,7 +223,7 @@ export function AdminShell({
       .map((p) => p[0]?.toUpperCase() || "")
       .join("") || "A";
 
-  function SidebarBody({ compact }: { compact: boolean }) {
+  function SidebarBody() {
     function item(opts: {
       href: string;
       itemActive: boolean;
@@ -289,80 +244,57 @@ export function AdminShell({
           onMouseEnter={() => prefetchNavData(opts.href)}
           onFocus={() => prefetchNavData(opts.href)}
           onClick={() => setOpen(false)}
-          className={navItemClass(opts.itemActive, compact)}
+          className={navItemClass(opts.itemActive)}
           title={title}
           aria-label={title}
         >
-          <span className="relative shrink-0">
-            {opts.icon}
-            {compact ? <NoticeBadge count={count} compact /> : null}
-          </span>
-          {!compact ? (
-            <span className="min-w-0 flex-1 truncate">{opts.title}</span>
-          ) : null}
-          {!compact ? (
-            <NoticeBadge count={count} compact={false} />
-          ) : null}
+          <span className="relative shrink-0">{opts.icon}</span>
+          <span className="min-w-0 flex-1 truncate">{opts.title}</span>
+          <NoticeBadge count={count} />
         </Link>
       );
     }
 
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="border-b border-wewin-border/70 px-1 pb-4 pt-3">
-          <div
-            className={`flex items-center gap-3 ${compact ? "justify-center" : ""}`}
-          >
+        <div className="shrink-0 border-b border-wewin-border/70 px-1 pb-3 pt-2">
+          <div className="flex items-center gap-3">
             <SidebarAvatar
               initials={initials}
               changeLabel={t(m, "changeAvatar")}
-              compact={compact}
+              compact={false}
             />
-            {!compact ? (
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-wewin-navy">
-                  {displayName}
-                </p>
-                <span
-                  className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                    isAdmin
-                      ? "bg-amber-100 text-amber-800"
-                      : "bg-sky-100 text-sky-800"
-                  }`}
-                >
-                  {roleLabel}
-                </span>
-              </div>
-            ) : null}
-          </div>
-          {!compact ? (
-            <div className="mt-3 space-y-2">
-              <div className="rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
-                {accountStatus}
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasswordOpen(true)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-wewin-border/80 bg-white px-3 py-2 text-xs font-semibold text-wewin-navy hover:bg-white/90"
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-wewin-navy">
+                {displayName}
+              </p>
+              <span
+                className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                  isAdmin
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-sky-100 text-sky-800"
+                }`}
               >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden />
-                {t(m, "changePassword")}
-              </button>
+                {roleLabel}
+              </span>
             </div>
-          ) : (
+          </div>
+          <div className="mt-3 space-y-2">
+            <div className="rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
+              {accountStatus}
+            </div>
             <button
               type="button"
               onClick={() => setPasswordOpen(true)}
-              className="mt-3 grid h-9 w-9 place-items-center rounded-full border border-wewin-border/80 bg-white text-wewin-navy hover:bg-white/90"
-              title={t(m, "changePassword")}
-              aria-label={t(m, "changePassword")}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-wewin-border/80 bg-white px-3 py-2 text-xs font-semibold text-wewin-navy hover:bg-white/90"
             >
-              <KeyRound className="h-4 w-4" aria-hidden />
+              <KeyRound className="h-3.5 w-3.5" aria-hidden />
+              {t(m, "changePassword")}
             </button>
-          )}
+          </div>
         </div>
 
-        <nav className="mt-4 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-4">
+        <nav className="mt-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-3">
           {item({
             href: homeHref,
             itemActive: active === "home",
@@ -405,30 +337,23 @@ export function AdminShell({
                 noticeKind: "tickets",
               })
             : null}
-          {!isAccountant && showZaloDesk
-            ? item({
-                href: "/zalo?tab=desk",
-                itemActive: active === "zalo-desk",
-                title: t(m, "navZaloDesk"),
-                icon: (
-                  <MessagesSquare className="h-4 w-4 shrink-0" aria-hidden />
-                ),
-                notice: notices
-                  ? { work: 0, news: notices.zaloDesk }
-                  : undefined,
-                noticeKind: "zalo",
-              })
-            : null}
           {!isAccountant
             ? item({
-                href: "/zalo?tab=oa",
-                itemActive: active === "zalo-oa",
-                title: t(m, "navZaloOa"),
+                href: showZaloDesk ? "/zalo?tab=xvnt" : "/zalo?tab=oa",
+                itemActive:
+                  active === "zalo" ||
+                  active === "zalo-oa" ||
+                  active === "zalo-desk",
+                title: t(m, "navZalo"),
                 icon: (
                   <MessageCircle className="h-4 w-4 shrink-0" aria-hidden />
                 ),
                 notice: notices
-                  ? { work: 0, news: notices.zaloOa }
+                  ? {
+                      work: 0,
+                      news:
+                        (showZaloDesk ? notices.zaloDesk : 0) + notices.zaloOa,
+                    }
                   : undefined,
                 noticeKind: "zalo",
               })
@@ -452,11 +377,7 @@ export function AdminShell({
           ) : null}
 
           {!isAccountant ? (
-            <p
-              className={`mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400 ${
-                compact ? "sr-only" : ""
-              }`}
-            >
+            <p className="mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
               {t(m, "navAdminProducts")}
             </p>
           ) : null}
@@ -479,8 +400,12 @@ export function AdminShell({
   }
 
   return (
-    <div className="min-h-screen">
-      <header className="wewin-site-header sticky top-0 z-40 border-b border-white/10 bg-wewin-navy text-white">
+    <div
+      className={`flex flex-col ${
+        flush ? "h-dvh overflow-hidden" : "min-h-screen"
+      }`}
+    >
+      <header className="wewin-site-header sticky top-0 z-40 shrink-0 border-b border-white/10 bg-wewin-navy text-white">
         <div className="flex h-full items-center gap-3 px-3 sm:px-5">
           <button
             type="button"
@@ -499,7 +424,9 @@ export function AdminShell({
             />
           </div>
 
-          <div className="min-w-0 flex-1" />
+          <div className="flex min-w-0 flex-1 items-center justify-center px-2">
+            {headerCenter}
+          </div>
 
           <PanelTaskNotifications />
 
@@ -525,42 +452,14 @@ export function AdminShell({
       </header>
 
       <div
-        className={`flex ${
-          flush ? "h-[calc(100vh-4rem)] min-h-0" : "min-h-[calc(100vh-4rem)]"
+        className={`flex min-h-0 flex-1 overflow-hidden ${
+          flush ? "h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)]" : ""
         }`}
       >
-        <aside
-          className="wewin-sidebar-rail wewin-sidebar-surface sticky top-16 hidden h-[calc(100vh-4rem)] shrink-0 flex-col lg:flex"
-          data-collapsed={collapsed ? "true" : "false"}
-        >
-          <div className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-0">
-            <SidebarBody compact={collapsed} />
+        <aside className="wewin-sidebar-rail wewin-sidebar-surface sticky top-16 z-30 hidden h-[calc(100vh-4rem)] shrink-0 flex-col lg:flex">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-3 pt-0">
+            <SidebarBody />
           </div>
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            className={`m-2 flex items-center gap-2 rounded-lg border border-wewin-border/80 bg-white/60 px-2 py-2 text-xs font-medium text-zinc-600 hover:bg-white ${
-              collapsed ? "justify-center" : "justify-start"
-            }`}
-            aria-label={
-              collapsed ? t(m, "expandSidebar") : t(m, "collapseSidebar")
-            }
-            title={
-              collapsed ? t(m, "expandSidebar") : t(m, "collapseSidebar")
-            }
-          >
-            {collapsed ? (
-              <>
-                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="sr-only">{t(m, "expandSidebar")}</span>
-              </>
-            ) : (
-              <>
-                <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden />
-                <span>{t(m, "collapseSidebar")}</span>
-              </>
-            )}
-          </button>
         </aside>
 
         {open ? (
@@ -583,7 +482,7 @@ export function AdminShell({
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                <SidebarBody compact={false} />
+                <SidebarBody />
               </div>
             </aside>
           </div>

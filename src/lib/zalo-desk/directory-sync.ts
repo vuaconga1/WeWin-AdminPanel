@@ -80,7 +80,25 @@ async function runDirectorySync(accountId: string): Promise<void> {
   });
   const byThread = new Map(existing.map((row) => [row.threadId, row]));
 
-  const toCreate = incoming.filter((row) => !byThread.has(row.threadId));
+  const titledGroups = await prisma.zaloDeskConversation.findMany({
+    where: { accountId, threadType: ZaloDeskThreadType.GROUP },
+    select: { title: true },
+    take: 500,
+  });
+  const groupTitles = new Set(
+    titledGroups
+      .map((row) => row.title.trim().toLowerCase())
+      .filter((title) => title.length >= 2),
+  );
+
+  const toCreate = incoming.filter((row) => {
+    if (byThread.has(row.threadId)) return false;
+    if (row.threadType !== ZaloDeskThreadType.GROUP) return true;
+    const key = row.title.trim().toLowerCase();
+    // One row per group name — another id form of the same group already exists.
+    if (key.length >= 2 && groupTitles.has(key)) return false;
+    return true;
+  });
   if (toCreate.length > 0) {
     await prisma.zaloDeskConversation.createMany({
       data: toCreate.map((row) => ({
