@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { after } from "next/server";
 import type { z } from "zod";
+import { notifyTicketTabs } from "@/lib/sidebar-notices-realtime";
 import { prisma } from "@/lib/db";
 import { sniffImageMime } from "@/lib/image-mime";
 import type { SessionUser } from "@/lib/session";
@@ -433,6 +434,8 @@ export async function createBug(
         select: bugListSelect,
       });
 
+      notifyTicketTabs(user.id);
+
       // Every new ticket → Ops Gmail; urgent also alerts admin@.
       after(() => {
         void notifyNewTicket({
@@ -688,6 +691,7 @@ export async function createFeature(
     },
     select: { id: true },
   });
+  notifyTicketTabs();
   return row;
 }
 
@@ -708,6 +712,7 @@ export async function updateFeature(
       // Edited announcements become unread again for everyone.
       prisma.featureRead.deleteMany({ where: { announcementId: id } }),
     ]);
+    notifyTicketTabs();
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&

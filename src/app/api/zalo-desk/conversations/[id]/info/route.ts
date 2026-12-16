@@ -1,6 +1,7 @@
 import { ZaloDeskThreadType } from "@prisma/client";
 import { splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import { jsonResponse } from "@/lib/server-timing";
+import { groupBoard } from "@/lib/zalo-desk/group-board";
 import { BoardType } from "zca-js";
 import { groupAttachments } from "@/lib/zalo-desk/media-store";
 import { prisma } from "@/lib/db";
@@ -114,9 +115,7 @@ export async function GET(_request: Request, ctx: Ctx) {
     const [detail, threadPrefs, boardRes, reminderRes] = await Promise.all([
       fetchGroupDetail(api, conversation.threadId, { memberLimit: 40 }),
       fetchThreadPrefs(api, conversation.threadId, threadType),
-      api
-        .getListBoard({ page: 1, count: 40 }, conversation.threadId)
-        .catch(() => null),
+      groupBoard(api, conversation.threadId).catch(() => null),
       api
         .getListReminder(
           { page: 1, count: 30 },

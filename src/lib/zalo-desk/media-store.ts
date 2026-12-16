@@ -26,10 +26,11 @@ export function normalizeStoreItem(item: RawItem, kind: Kind) {
   const date = new Date(time < 1e11 ? time * 1000 : time);
   const sentAt = time > 0 && Number.isFinite(date.getTime()) ? date : null;
   const thumbUrl = firstUrl(item.thumb_url, item.previewThumb, item.thumb, item.thumbUrl);
-  const src = firstUrl(item.src_url, item.srcUrl, item.url, item.href, item.link,
+  const videoUrl = kind === "media" ? firstUrl(item.videoUrl, item.video_url) : null;
+  const src = videoUrl || firstUrl(item.src_url, item.srcUrl, item.url, item.href, item.link,
     item.file_url, item.fileUrl, item.videoUrl, item.hdUrl);
-  const video = /video/i.test(item.type) || /\.(mp4|mov|m4v|webm)([?#]|$)/i.test(src ?? "") ||
-    (Number(item.sub_type) === 2 && !/\.(png|jpg|jpeg|gif|webp)([?#]|$)/i.test(src ?? ""));
+  const video = Boolean(videoUrl) || /video/i.test(item.type) || /\.(mp4|mov|m4v|webm)([?#]|$)/i.test(src ?? "") ||
+    (Number(item.sub_type) === 2 && !/\.(png|jpg|jpeg|gif|webp|jxl|avif)([?#]|$)/i.test(src ?? ""));
   const mediaType = kind === "media" ? video ? "video" : "image" : kind;
   const url = src || (mediaType === "image" ? thumbUrl : null);
   const title = [item.caption, item.title, item.file_name, item.fileName, item.name, item.description, item.msg]

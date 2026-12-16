@@ -17,6 +17,7 @@ export const ZALO_DESK_SOCKET_EVENTS = {
   conversationUpsert: "conversation:upsert",
   conversationRemoved: "conversation:removed",
   messageNew: "message:new",
+  pollChange: "poll:change",
   joinConversation: "conversation:join",
   leaveConversation: "conversation:leave",
   joinAccount: "account:join",

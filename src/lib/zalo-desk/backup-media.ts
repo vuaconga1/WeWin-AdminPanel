@@ -77,14 +77,14 @@ export function parseBackupMedia(
   else if (/sticker/i.test(hint) || fields.stickerId || fields.sticker_id) msgType = "chat.sticker";
   else if (/file/i.test(hint) || code === 46 || code === 22) msgType = "share.file";
   else if (/video/i.test(hint) || fields.videoUrl || /\.(mp4|webm|mov|m4v)([?#]|$)/i.test(source)) msgType = "chat.video.msg";
-  else if (fields.imageUrl || fields.photoUrl || /photo|image/i.test(hint) || /\.(webp|jpe?g|png|bmp)([?#]|$)/i.test(source)) msgType = "chat.photo";
+  else if (fields.imageUrl || fields.photoUrl || /photo|image/i.test(hint) || /\.(webp|jpe?g|png|bmp|jxl|avif)([?#]|$)/i.test(source)) msgType = "chat.photo";
   else if (/gif/i.test(hint) || /\.gif([?#]|$)/i.test(source)) msgType = "chat.gif";
   else if (/link/i.test(hint) || fields.link) msgType = "chat.link";
   else if ((fields.fileName || fields.file_name) && !msgType) msgType = "share.file";
 
   const plain = typeof primary === "string" && !looksLikeProtocolGarbage(primary) &&
     !/^[{\[]/.test(primary) ? primary : "";
-  if (!msgType && plain && !fields.href && !fields.url && !fields.fileUrl && !fields.videoUrl) {
+  if (!msgType && plain && !fields.pollId && !fields.poll_id && !fields.href && !fields.url && !fields.fileUrl && !fields.videoUrl) {
     return parseDeskMessageContent({ content: plain });
   }
   if (msgType === "chat.sticker" && !fields.stickerId && !fields.sticker_id && !fields.id) {

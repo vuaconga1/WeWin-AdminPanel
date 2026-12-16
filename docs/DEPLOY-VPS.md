@@ -94,4 +94,6 @@ Use `map $http_upgrade $connection_upgrade` (default `upgrade`, empty → `close
 
 Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound on **this** host should update list instantly. UI also keeps a ≥10s backup poll (pause when tab hidden).
 
+Thông báo tiêu đề tab và âm thanh dùng namespace `/notices` trên cùng đường dẫn `/api/zalo/realtime`. Sau khi cập nhật `server.mjs`, khởi động lại tiến trình Node để nạp namespace. Kiểm tra bằng hai tài khoản khác nhau, tạo một IT Ticket và quan sát tab của người nhận sau khi đã tương tác với trang.
+
 **Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `panelRoomClients`, `entrypointHint`. Desk: `GET /api/zalo-desk/realtime-health` (same process requirement).

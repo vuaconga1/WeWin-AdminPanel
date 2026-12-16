@@ -67,6 +67,11 @@ const sentAt = new Date();
 const raw = { id: "11", type: "photo", client_msg_id: "1234567890123", src_url: image,
   owner_id: "314", created_time: sentAt.getTime(), title: caption };
 const item = normalizeStoreItem(raw, "media");
+const jxl = "https://example.com/photo.jxl?token=1";
+assert.equal(normalizeStoreItem({ ...raw, sub_type: 2, src_url: jxl }, "media").mediaType, "image");
+assert.equal(normalizeStoreItem({ ...raw, src_url: jxl, videoUrl: video }, "media").url, video);
+assert.equal(parseBackupMedia(0, caption, [JSON.stringify({ href: jxl })], {}).mediaType, "image");
+assert.equal(parseDeskMessageContent({ content: { attachment: { url: jxl } } }).mediaType, "image");
 const row = { cliMsgId: raw.client_msg_id, zaloMsgId: null, fromId: "314", body: "[Video]",
   sentAt, mediaType: "video", mediaUrl: null };
 assert.equal(findStoreAttachment(row, [item]), item);

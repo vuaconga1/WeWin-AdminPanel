@@ -244,7 +244,7 @@ export const conversationActionBodySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("votePoll"),
     pollId: z.number().int().positive(),
-    optionIds: z.array(z.number().int().positive()).min(1).max(20),
+    optionIds: z.array(z.number().int().nonnegative()).max(20),
   }),
   z.object({
     action: z.literal("createGroup"),

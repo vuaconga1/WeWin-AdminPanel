@@ -144,7 +144,7 @@ function attachedVisualType(record: Record<string, unknown>): string | undefined
   if (record.videoUrl || record.video_url || /video/i.test(kind)) return "chat.video.msg";
   if (record.photoUrl || record.imageUrl || record.image_url || /photo|image/i.test(kind)) return "chat.photo";
   const url = pickAttachmentUrl(record, false, false);
-  if (url && /\.(?:jpe?g|png|webp|avif|bmp)(?:[?#]|$)/i.test(url)) return "chat.photo";
+  if (url && /\.(?:jpe?g|png|webp|avif|jxl|bmp)(?:[?#]|$)/i.test(url)) return "chat.photo";
   if (url && /\.gif(?:[?#]|$)/i.test(url)) return "chat.gif";
   if (url && /\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url)) return "chat.video.msg";
 }
@@ -234,7 +234,7 @@ function inferMsgTypeFromContent(
   }
   if (pickAttachmentUrl(obj, false)) {
     if (obj.href && (obj.desc || obj.description || obj.title) && !obj.width && !obj.height &&
-        !/\.(?:jpe?g|gif|png|webp|mp4|webm)(?:[?#]|$)/i.test(String(obj.href))) return "chat.link";
+        !/\.(?:jpe?g|gif|png|webp|jxl|mp4|webm)(?:[?#]|$)/i.test(String(obj.href))) return "chat.link";
     if (typeof obj.duration === "number" || paramsLooksVideo(obj)) {
       return "chat.video.msg";
     }
@@ -291,6 +291,13 @@ export function parseDeskMessageContent(data: {
   const content = data.content;
   const outer = normalizeContent(content);
   const records = attachmentRecords(outer ?? content);
+  const poll = records.find(r => r.poll_id || r.pollId);
+  if (rawMsgType === "group.poll" || poll) {
+    const id = Number(poll?.poll_id ?? poll?.pollId ?? outer?.id);
+    const question = fieldText(poll?.question, poll?.title, outer?.question, outer?.title);
+    const label = Number.isSafeInteger(id) && id > 0 ? `Bình chọn #${id}` : "Bình chọn";
+    if (question || label !== "Bình chọn") return { body: question ? `${label}: ${question}` : label };
+  }
   // Explicit visual data can sit inside webchat and recommendation envelopes.
   // Link previews can contain thumbnail images of the destination page.
   // A link message only becomes visual if it carries an explicit attachment.

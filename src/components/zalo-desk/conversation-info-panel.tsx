@@ -1,5 +1,8 @@
 "use client";
 
+import { DeskPollCard, type PollControls } from "./desk-poll";
+import type { DeskPoll } from "@/lib/zalo-desk/polls";
+import { DeskMediaGrid, type MediaPreview } from "./desk-media";
 import { splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import {
   ArrowLeft,
@@ -26,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -96,19 +100,7 @@ type BoardPayload = {
   }>;
   notes: Array<{ id: string; title: string; createTimeLabel: string }>;
   pins: Array<{ id: string; title: string; createTimeLabel: string }>;
-  polls: Array<{
-    id: number;
-    question: string;
-    closed: boolean;
-    numVote: number;
-    allowMultiChoices: boolean;
-    options: Array<{
-      optionId: number;
-      content: string;
-      votes: number;
-      voted: boolean;
-    }>;
-  }>;
+  polls: DeskPoll[];
   relatedGroups: Array<{
     id: string;
     name: string;
@@ -170,6 +162,10 @@ type View =
   | "createGroup";
 
 type Props = {
+  polls: PollControls;
+  openBoard: boolean;
+  onBoardOpened: () => void;
+  onPreview: (preview: MediaPreview) => void;
   messages: ZaloDeskMessageDto[];
   conversationId: string;
   fallback: ZaloDeskConversationDto;
@@ -324,6 +320,10 @@ async function postAction(
 }
 
 export function ConversationInfoPanel({
+  polls,
+  openBoard,
+  onBoardOpened,
+  onPreview,
   messages,
   conversationId,
   fallback,
@@ -353,6 +353,7 @@ export function ConversationInfoPanel({
   const [board, setBoard] = useState<BoardPayload | null>(null);
   const [boardLoading, setBoardLoading] = useState(false);
 
+  const storeRequest = useRef(0);
   const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
   const [storeLoading, setStoreLoading] = useState(false);
   const [storeHasMore, setStoreHasMore] = useState(false);
@@ -362,6 +363,7 @@ export function ConversationInfoPanel({
   const [noteDraft, setNoteDraft] = useState("");
   const [reminderDraft, setReminderDraft] = useState("");
   const [pollQuestion, setPollQuestion] = useState("");
+  const [multiple, setMultiple] = useState(false);
   const [pollOptions, setPollOptions] = useState("Có\nKhông");
   const [createGroupName, setCreateGroupName] = useState("");
 
@@ -581,6 +583,8 @@ export function ConversationInfoPanel({
       const json = await res.json();
       if (!res.ok) throw new Error(json.code || "BOARD_FAILED");
       setBoard(json as BoardPayload);
+      if (isGroup && !json.boardUnavailable && json.polls) polls.receive(json.polls);
+      if (json.boardUnavailable) setActionError("Chưa tải được bảng tin nhóm từ Zalo.");
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "BOARD_FAILED");
     } finally {
@@ -592,6 +596,12 @@ export function ConversationInfoPanel({
     mediaType: "media" | "file" | "link",
     append = false,
   ) {
+    const request = ++storeRequest.current;
+    if (!append) {
+      setStoreItems([]);
+      setStoreLastId(null);
+      setStoreHasMore(false);
+    }
     setStoreLoading(true);
     try {
       const qs = new URLSearchParams({
@@ -604,15 +614,19 @@ export function ConversationInfoPanel({
         { credentials: "include" },
       );
       const json = await res.json();
+      if (request !== storeRequest.current) return;
       if (!res.ok) throw new Error(json.code || "STORE_FAILED");
       const items = (json.items ?? []) as StoreItem[];
-      setStoreItems((prev) => (append ? [...prev, ...items] : items));
+      setStoreItems(prev => {
+        const rows = append ? [...prev, ...items] : items;
+        return [...new Map(rows.map(item => [item.url || item.id, item])).values()];
+      });
       setStoreHasMore(Boolean(json.hasMore));
       setStoreLastId(json.lastId ?? null);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "STORE_FAILED");
+      if (request === storeRequest.current) setActionError(e instanceof Error ? e.message : "STORE_FAILED");
     } finally {
-      setStoreLoading(false);
+      if (request === storeRequest.current) setStoreLoading(false);
     }
   }
 
@@ -629,6 +643,12 @@ export function ConversationInfoPanel({
     if (next === "storeFiles") void loadStore("file");
     if (next === "storeLinks") void loadStore("link");
   }
+
+  useEffect(() => {
+    if (!openBoard || !isGroup) return;
+    openView("board");
+    onBoardOpened();
+  });
 
   const headerTitle =
     view === "main"
@@ -841,35 +861,7 @@ export function ConversationInfoPanel({
             <Section title="Ảnh/Video">
               {previews.media.length > 0 ? (
                 <>
-                  <div className="grid grid-cols-4 gap-1">
-                    {previews.media.slice(0, 8).map((m) => (
-                      <a
-                        key={m.id}
-                        href={m.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="aspect-square overflow-hidden rounded-md bg-[#f0f2f5]"
-                      >
-                        {m.mediaType === "video" ? (
-                          <video
-                            src={m.url}
-                            className="h-full w-full object-cover"
-                            muted
-                            preload="metadata"
-                          />
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={m.url}
-                            alt=""
-                            className="h-full w-full object-cover"
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                          />
-                        )}
-                      </a>
-                    ))}
-                  </div>
+                  <DeskMediaGrid items={previews.media} onPreview={onPreview} compact />
                   <button
                     type="button"
                     onClick={() => openView("storeMedia")}
@@ -894,7 +886,7 @@ export function ConversationInfoPanel({
                 <>
                   <ul className="space-y-1">
                     {previews.files.slice(0, 6).map((f) => (
-                      <li key={f.id}>
+                      <li key={f.url || f.id}>
                         {f.url ? (
                           <a
                             href={f.url}
@@ -945,7 +937,7 @@ export function ConversationInfoPanel({
                 <>
                   <ul className="space-y-1">
                     {previews.links.slice(0, 8).map((l) => (
-                      <li key={l.id}>
+                      <li key={l.url}>
                         <a
                           href={l.url}
                           target="_blank"
@@ -1172,6 +1164,9 @@ export function ConversationInfoPanel({
             online={online}
             actionError={actionError}
             noteDraft={noteDraft}
+            polls={polls}
+            multiple={multiple}
+            onMultipleChange={setMultiple}
             pollQuestion={pollQuestion}
             pollOptions={pollOptions}
             onNoteDraftChange={setNoteDraft}
@@ -1195,21 +1190,17 @@ export function ConversationInfoPanel({
                 {
                   action: "createPoll",
                   question: pollQuestion.trim(),
+                  allowMultiChoices: multiple,
                   options,
                 },
                 () => {
+                  setMultiple(false);
                   setPollQuestion("");
                   setPollOptions("Có\nKhông");
                   void loadBoard();
                 },
               );
             }}
-            onVote={(pollId, optionId) =>
-              void runAction(
-                { action: "votePoll", pollId, optionIds: [optionId] },
-                () => void loadBoard(),
-              )
-            }
           />
         ) : view === "related" ? (
           <RelatedView
@@ -1219,6 +1210,7 @@ export function ConversationInfoPanel({
           />
         ) : (
           <StoreView
+            onPreview={onPreview}
             items={storeItems}
             loading={storeLoading}
             hasMore={storeHasMore}
@@ -1722,7 +1714,9 @@ function BoardView({
   onPollOptionsChange,
   onCreateNote,
   onCreatePoll,
-  onVote,
+  polls,
+  multiple,
+  onMultipleChange,
 }: {
   loading: boolean;
   board: BoardPayload | null;
@@ -1737,7 +1731,9 @@ function BoardView({
   onPollOptionsChange: (v: string) => void;
   onCreateNote: () => void;
   onCreatePoll: () => void;
-  onVote: (pollId: number, optionId: number) => void;
+  polls: PollControls;
+  multiple: boolean;
+  onMultipleChange: (value: boolean) => void;
 }) {
   return (
     <div className="space-y-4 pb-6">
@@ -1786,9 +1782,13 @@ function BoardView({
           rows={3}
           className="mt-2 w-full rounded-lg border border-[#e5e7eb] px-3 py-2 text-[13px] outline-none focus:border-[var(--zd-blue)]"
         />
+        <label className="mt-2 flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={multiple} onChange={e => onMultipleChange(e.target.checked)} />
+          Cho phép chọn nhiều phương án
+        </label>
         <button
           type="button"
-          disabled={busy || !online || !pollQuestion.trim()}
+          disabled={busy || !online || !pollQuestion.trim() || pollOptions.split("\n").filter(o => o.trim()).length < 2}
           onClick={onCreatePoll}
           className="mt-2 w-full rounded-lg bg-[#f1f3f5] py-2 text-[13px] font-medium disabled:opacity-50"
         >
@@ -1824,42 +1824,15 @@ function BoardView({
             <div className="mb-2 text-[13px] font-semibold text-[#081c36]">
               Bình chọn
             </div>
-            {(board?.polls ?? []).length === 0 ? (
+            {polls.items.length === 0 ? (
               <p className="py-4 text-center text-[12px] text-zinc-400">
                 Chưa có bình chọn
               </p>
             ) : (
               <ul className="space-y-3">
-                {(board?.polls ?? []).map((p) => (
-                  <li
-                    key={p.id}
-                    className="rounded-xl border border-[#eef0f2] p-3"
-                  >
-                    <div className="text-[13px] font-medium text-[#081c36]">
-                      {p.question}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-zinc-400">
-                      {p.numVote} lượt · {p.closed ? "Đã khóa" : "Đang mở"}
-                    </div>
-                    <ul className="mt-2 space-y-1">
-                      {p.options.map((o) => (
-                        <li key={o.optionId}>
-                          <button
-                            type="button"
-                            disabled={busy || p.closed || !online}
-                            onClick={() => onVote(p.id, o.optionId)}
-                            className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] ${
-                              o.voted
-                                ? "bg-[var(--zd-blue-soft)] text-[var(--zd-blue)]"
-                                : "bg-[#f7f8fa] text-[#081c36]"
-                            } disabled:opacity-60`}
-                          >
-                            <span>{o.content}</span>
-                            <span>{o.votes}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
+                {polls.items.map(p => (
+                  <li key={p.id}>
+                    <DeskPollCard poll={p} controls={polls} disabled={busy || !online} />
                   </li>
                 ))}
               </ul>
@@ -1951,12 +1924,14 @@ function RelatedView({
 }
 
 function StoreView({
+  onPreview,
   items,
   loading,
   hasMore,
   kind,
   onLoadMore,
 }: {
+  onPreview: (preview: MediaPreview) => void;
   items: StoreItem[];
   loading: boolean;
   hasMore: boolean;
@@ -1986,39 +1961,11 @@ function StoreView({
   return (
     <div className="px-4 py-3 pb-6">
       {kind === "media" ? (
-        <div className="grid grid-cols-3 gap-1.5">
-          {items.map((m) => (
-            <a
-              key={m.id}
-              href={m.url || m.thumbUrl || "#"}
-              target="_blank"
-              rel="noreferrer"
-              className="aspect-square overflow-hidden rounded-md bg-[#f0f2f5]"
-            >
-              {m.mediaType === "video" && m.url ? (
-                <video
-                  src={m.url}
-                  className="h-full w-full object-cover"
-                  muted
-                  preload="metadata"
-                />
-              ) : m.thumbUrl || m.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={(m.thumbUrl || m.url) as string}
-                  alt=""
-                  className="h-full w-full object-cover"
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                />
-              ) : null}
-            </a>
-          ))}
-        </div>
+        <DeskMediaGrid items={items} onPreview={onPreview} />
       ) : (
         <ul className="space-y-1">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.url || item.id}>
               {item.url ? (
                 <a
                   href={item.url}

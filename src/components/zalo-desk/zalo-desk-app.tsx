@@ -11,8 +11,8 @@ import {
   type DragEvent,
 } from "react";
 import {
+  ChartNoAxesColumn,
   ChevronLeft,
-  ChevronRight,
   Contact,
   FileText,
   PanelRight,
@@ -38,6 +38,9 @@ import {
 } from "lucide-react";
 import { DESK_SESSION_EXPIRED } from "@/lib/zalo-desk/session-error";
 import { useDeskMentions } from "./use-desk-mentions";
+import { DeskPollCard, useDeskPolls } from "./desk-poll";
+import { pollNotice, pollTimeline } from "@/lib/zalo-desk/polls";
+import { DeskImage, MediaLightbox, type LightboxItem, type MediaPreview } from "./desk-media";
 import { DeskMessageText } from "./desk-message-text";
 import {
   DeskMessageHover,
@@ -226,14 +229,6 @@ function mergeConversations(
   return sortConversations([...byThread.values()]);
 }
 
-type PreviewKind = "image" | "video";
-
-type LightboxItem = {
-  url: string;
-  title?: string;
-  kind: PreviewKind;
-};
-
 const MAX_PENDING_ATTACH = 10;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
@@ -274,112 +269,6 @@ function mediaLimitBytes(file: File): number {
   if (mime.startsWith("video/")) return MAX_VIDEO_BYTES;
   if (mime.startsWith("image/")) return MAX_IMAGE_BYTES;
   return MAX_FILE_BYTES;
-}
-
-function MediaLightbox({
-  items,
-  index,
-  onClose,
-  onIndexChange,
-}: {
-  items: LightboxItem[];
-  index: number;
-  onClose: () => void;
-  onIndexChange: (next: number) => void;
-}) {
-  const item = items[index];
-  if (!item) return null;
-  const hasMany = items.length > 1;
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft" && hasMany) {
-        onIndexChange((index - 1 + items.length) % items.length);
-      }
-      if (e.key === "ArrowRight" && hasMany) {
-        onIndexChange((index + 1) % items.length);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [hasMany, index, items.length, onClose, onIndexChange]);
-
-  return (
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Xem trước"
-      onClick={onClose}
-    >
-      <button
-        type="button"
-        className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"
-        title="Đóng"
-        onClick={onClose}
-      >
-        <X className="h-5 w-5" />
-      </button>
-      {hasMany ? (
-        <>
-          <button
-            type="button"
-            className="absolute left-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"
-            title="Trước"
-            onClick={(e) => {
-              e.stopPropagation();
-              onIndexChange((index - 1 + items.length) % items.length);
-            }}
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            className="absolute right-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"
-            title="Sau"
-            onClick={(e) => {
-              e.stopPropagation();
-              onIndexChange((index + 1) % items.length);
-            }}
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        </>
-      ) : null}
-      <div
-        className="relative max-h-[90vh] max-w-[min(960px,92vw)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {item.kind === "video" ? (
-          <video
-            src={item.url}
-            controls
-            autoPlay
-            className="max-h-[85vh] max-w-full rounded-lg bg-black"
-          />
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={item.url}
-            alt={item.title || "Preview"}
-            className="max-h-[85vh] max-w-full rounded-lg object-contain"
-            referrerPolicy="no-referrer"
-          />
-        )}
-        {item.title || hasMany ? (
-          <div className="mt-2 text-center text-[13px] text-white/80">
-            {item.title ? <span>{item.title}</span> : null}
-            {hasMany ? (
-              <span className={item.title ? " ml-2" : ""}>
-                {index + 1}/{items.length}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 function MediaMissingCard({
@@ -521,13 +410,11 @@ function MessageMedia({
           onPreview?.({ url: src, title: body || "Ảnh", kind: "image" })
         }
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <DeskImage key={src}
           src={src}
           alt={body || "Ảnh"}
           onError={() => setBrokenUrl(src)}
           className={`max-h-[320px] max-w-full object-cover ${round}`}
-          referrerPolicy="no-referrer"
           loading="lazy"
         />
       </button>
@@ -622,10 +509,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   >({});
   const [pendingAttaches, setPendingAttaches] = useState<PendingAttach[]>([]);
   const [dragOver, setDragOver] = useState(false);
-  const [lightbox, setLightbox] = useState<{
-    items: LightboxItem[];
-    index: number;
-  } | null>(null);
+  const [lightbox, setLightbox] = useState<MediaPreview | null>(null);
 
   const [senderAvatars, setSenderAvatars] = useState<
     Record<string, string | null>
@@ -690,6 +574,9 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     return () => observer.disconnect();
   }, [selectedConvId, accountsReady, selectedAccount?.status]);
   const accountOnline = selectedAccount?.status === "CONNECTED";
+  const polls = useDeskPolls(accountOnline ? groupId : null);
+  const [openBoard, setOpenBoard] = useState<string | null>(null);
+  const timeline = useMemo(() => pollTimeline(messages, polls.items), [messages, polls.items]);
   const selectedOwnId = selectedAccount?.zaloOwnId;
   const phoneSyncPhase = selectedAccount?.phoneSyncPhase;
   const phoneSyncEmpty =
@@ -1184,6 +1071,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
 
   useEffect(() => {
     currentConversation.current = selectedConvId;
+    setLightbox(null);
     setText("");
     setReplyQuote(null);
     setForwardMsg(null);
@@ -1265,7 +1153,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     if (!stickToBottomRef.current) return;
     const list = messagesScrollRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, selectedConvId]);
+  }, [timeline, selectedConvId]);
 
   useEffect(() => {
     if (!selectedAccountId || selectedAccount?.status !== "PENDING_QR") return;
@@ -1350,7 +1238,9 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       });
       invalidateCache(convCacheKey(payload.accountId));
     },
+    onPollChange: polls.scheduleRefresh,
     onMessageNew: (payload) => {
+      if (payload.conversationId === groupId && pollNotice(payload.message.body)) polls.scheduleRefresh();
       if (selectedAccount?.status !== "CONNECTED") return;
       if (payload.conversationId === selectedConvId) {
         setMessages((prev) =>
@@ -2628,12 +2518,29 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       Đang tải tin nhắn…
                     </div>
                   ) : null}
-                  {messages.map((m, index) => {
+                  {timeline.map((row, index) => {
+                    if ("poll" in row) {
+                      const { poll, notices } = row;
+                      return (
+                        <div key={`poll:${poll.id}:${notices[0]?.id ?? "board"}`} className="mx-auto w-full max-w-[360px] py-2">
+                          <DeskPollCard poll={poll} controls={polls} disabled={!accountOnline} />
+                          {notices.length > 0 && !poll.anonymous && (
+                            <details className="mt-1 text-center text-xs text-zinc-500">
+                              <summary className="cursor-pointer">{notices.length} thông báo · {formatMsgTime(notices.at(-1)!.sentAt)}</summary>
+                              {notices.map(n => <p key={n.id} className="break-words py-1">{n.body}</p>)}
+                            </details>
+                          )}
+                        </div>
+                      );
+                    }
+                    const m = row.message;
                     const nearby = (other?: ZaloDeskMessageDto) =>
                       other && other.direction === m.direction && other.fromId === m.fromId &&
                       Math.abs(Date.parse(m.sentAt) - Date.parse(other.sentAt)) < 300_000;
-                    const first = !nearby(messages[index - 1]);
-                    const last = !nearby(messages[index + 1]);
+                    const prev = timeline[index - 1];
+                    const next = timeline[index + 1];
+                    const first = !prev || !("message" in prev) || !nearby(prev.message);
+                    const last = !next || !("message" in next) || !nearby(next.message);
                     const member = mentions.byId.get(m.fromId);
                     const sender = readableName(member?.displayName) || readableName(m.fromName) || "Thành viên";
                     const out = m.direction === "OUT";
@@ -2746,7 +2653,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       </div>
                     );
                   })}
-                  {messages.length === 0 ? (
+                  {timeline.length === 0 ? (
                     <p className="py-16 text-center text-[13px] text-zinc-400">
                       {selectedAccount?.phoneSyncPhase === "awaiting_confirm"
                         ? "Hãy xác nhận đồng bộ tin nhắn trên điện thoại Zalo"
@@ -3034,6 +2941,15 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       <Smile className="h-5 w-5" />
                     </button>
                     {groupId ? (
+                      <button type="button" title="Bình chọn nhóm" aria-label="Bình chọn nhóm"
+                        className="grid h-9 w-9 place-items-center rounded-lg text-zinc-500 hover:bg-[#f0f2f5]"
+                        onClick={() => {
+                          setStickerOpen(false);
+                          setPanelPreference(true);
+                          setOpenBoard(groupId);
+                        }}><ChartNoAxesColumn size={20} /></button>
+                    ) : null}
+                    {groupId ? (
                       <button type="button" title="Nhắc tên thành viên" className="h-9 w-9 rounded text-lg hover:bg-blue-50"
                         onClick={() => {
                           setStickerOpen(false);
@@ -3128,6 +3044,10 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
             <ConversationInfoPanel
               key={selectedConv.id}
               messages={messages}
+              onPreview={setLightbox}
+              polls={polls}
+              openBoard={openBoard === selectedConv.id}
+              onBoardOpened={() => setOpenBoard(null)}
               conversationId={selectedConv.id}
               fallback={selectedConv}
               onClose={() => setPanelPreference(false)}

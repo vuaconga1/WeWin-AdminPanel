@@ -14,6 +14,7 @@ import {
 export type ZaloDeskSocketStatus = "connecting" | "live" | "offline";
 
 type Handlers = {
+  onPollChange?: () => void;
   onAccountStatus?: (payload: ZaloDeskAccountStatusPayload) => void;
   onConversationUpsert?: (row: ZaloDeskConversationDto) => void;
   onConversationRemoved?: (payload: ZaloDeskConversationRemovedPayload) => void;
@@ -85,6 +86,7 @@ export function useZaloDeskSocket(
         handlersRef.current.onConversationRemoved?.(payload);
       },
     );
+    socket.on(ZALO_DESK_SOCKET_EVENTS.pollChange, () => handlersRef.current.onPollChange?.());
     socket.on(
       ZALO_DESK_SOCKET_EVENTS.messageNew,
       (payload: ZaloDeskMessageNewPayload) => {

@@ -67,6 +67,11 @@ export async function GET(request: Request) {
 `requirePanelApi()` từ chối `TEACHER` / `TA` mặc định. Chỉ các endpoint tickets,
 lịch làm việc, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
 Sidebar notices cho GV/TA chỉ tính tickets; các slice Workspace/Zalo/products trả rỗng.
+
+Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. ACCOUNTANT không tham gia. Chỉ ADMIN và OFFICE nhận tín hiệu Zalo, với OFFICE giới hạn theo quyền của từng nick Desk. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
+
+Tab nền giữ tiêu đề báo tin đến khi người dùng quay lại. Tab đang hoạt động hiển thị tối đa 8 giây. Web Audio phát tiếng báo sau khi trình duyệt cho phép. Các tab cùng tài khoản dùng chung mốc thời gian phát âm thanh trong 1,5 giây. Khi mất Socket.IO, trình duyệt kiểm tra số chưa đọc theo từng nguồn mỗi 60 giây, kể cả ở tab nền. Lần tải đầu làm mốc và không báo lại tin cũ.
+
 Trang chủ GV/TA là `HubHome` với `teachingOnly` (tab Tổng quan + Lịch làm việc; không Chat History, thẻ nền tảng không link). `/api/dashboard` mở cho GV/TA vì chỉ trả số liệu tổng hợp. Học vụ `/academic` + `/api/admin/academic` mở qua `canViewAcademic`.
 
 | Loại endpoint | Cache-Control |
@@ -158,6 +163,9 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
 - Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
 - Package: `zca-js` npm-aliased → `@softtynet/zca-js` (preload + `requestOldMessages`).
+- Bình chọn nhóm dùng `GET /api/zalo-desk/conversations/:id/board?polls=1` để lấy bình chọn trong 40 mục đầu của bảng tin Zalo. Desk ghép theo ID hoặc tiêu đề duy nhất trong nhóm đối với thông báo cũ từ điện thoại. Khi không ghép được, Desk giữ nguyên tin nhắn. Sự kiện `poll:change` chỉ yêu cầu tải lại dữ liệu qua API có kiểm tra quyền.
+- `POST /api/zalo-desk/conversations/:id/actions` hỗ trợ `createPoll` và `votePoll`. Máy chủ kiểm tra ID bình chọn, trạng thái và phương án theo bảng tin của nhóm trước khi gọi `votePoll` của zca-js. Mảng `optionIds` rỗng dùng để rút phiếu. DTO không trả danh sách người bỏ phiếu và ẩn kết quả trước khi bình chọn nếu nhóm yêu cầu. Chạy kiểm thử bằng `node --conditions=react-server --import tsx scripts/test-zalo-desk-polls.ts`.
+- Ảnh và video trong tin nhắn, thanh thông tin và kho nhóm dùng chung trình xem trong tab. Chỉ khi trình duyệt không hiển thị được ảnh `.jxl`, Desk mới tải bộ giải mã `@jsquash/jxl` qua Web Worker. Nút **Tải về** lấy tệp gốc từ CDN.
 - Thả cảm xúc: `POST /api/zalo-desk/conversations/:id/message-actions` với `action: "react"`, ID bản ghi và emoji. Server lấy cặp `msgId` / `cliMsgId` đã lưu của tin nhắn trong hội thoại được cấp quyền, rồi gọi `addReaction` của Zalo Web bằng phiên của nick đang kết nối. Desk chỉ hiện emoji khi Zalo trả về ID xác nhận. Tin nhập từ điện thoại còn thiếu một trong hai ID gốc cần được đồng bộ bổ sung trước khi thả cảm xúc.
 - Sau đăng nhập QR, Desk ưu tiên `tempKey` khi người dùng đã chọn đồng bộ trên điện thoại. Nếu chưa nhận lựa chọn sau 4 giây kể từ `cipher_key`, server gửi một yêu cầu xác nhận. Mở lại tab hoặc khôi phục socket không tự phát yêu cầu mới. Thời gian nghỉ tính từ lần nhập thành công gần nhất theo `ZALO_DESK_PHONE_SYNC_COOLDOWN_MIN` (mặc định 30 phút).
 - Nút **Đồng bộ** gọi `POST /api/zalo-desk/accounts/:id/phone-sync` với `force: true` để bỏ thời gian nghỉ. API trả `started` theo kết quả gửi yêu cầu và `reason` nếu chưa gửi được. Lần bấm khi đang đồng bộ trả `in_flight`. Điện thoại cần xác nhận trong 2 phút, đóng gói trong 3 phút. DTO trả `phoneSyncPhase` (`awaiting_confirm` | `packaging` | `importing` | `done` | `declined` | `error`). Sau khi nhập ZDB4.0, Desk ghi `lastPhoneSyncAt` và `lastPhoneSyncInserted`. Tắt bằng `ZALO_DESK_PHONE_SYNC=0`. Giới hạn file theo `ZALO_DESK_PHONE_SYNC_MAX_MB` (mặc định 80 MB), tối đa 80 hội thoại, 200 tin mỗi hội thoại và 3.000 tin mới mỗi lần nhập.

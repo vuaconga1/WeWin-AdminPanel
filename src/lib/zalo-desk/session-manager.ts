@@ -2,6 +2,7 @@ import "server-only";
 import "@/lib/zalo-desk/ws-env";
 import { ZaloDeskAccountStatus, ZaloDeskThreadType } from "@prisma/client";
 import { LoginQRCallbackEventType, ThreadType, type API } from "zca-js";
+import { notifyDeskTabs } from "@/lib/sidebar-notices-realtime";
 import { prisma } from "@/lib/db";
 import {
   decryptSessionPayload,
@@ -20,7 +21,8 @@ import {
 } from "@/lib/zalo-desk/phone-sync";
 import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
 import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
-import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
+import { deskAccountRoom, ZALO_DESK_SOCKET_EVENTS } from "./realtime-events";
+import { getZaloDeskIo, publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
 import {
   leanAccountSelect,
   purgeAccountDeskData,
@@ -123,6 +125,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   // Prevent stacked handlers when attachApi runs again on the same API object.
   try {
     api.listener.removeAllListeners("message");
+    api.listener.removeAllListeners("poll_event");
     api.listener.removeAllListeners("closed");
     api.listener.removeAllListeners("disconnected");
     api.listener.removeAllListeners("reconnecting");
@@ -132,6 +135,13 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   } catch {
     /* EventEmitter may omit removeAllListeners in typed stubs */
   }
+
+  // Only signal a refresh. Never relay raw poll events or voter lists to browsers.
+  api.listener.on("poll_event", () => {
+    if (getLive(accountId).api === api) {
+      getZaloDeskIo()?.to(deskAccountRoom(accountId)).emit(ZALO_DESK_SOCKET_EVENTS.pollChange);
+    }
+  });
 
   // EventEmitter throws on an unhandled WS error, before retryOnClose can run.
   api.listener.on("error", () => {
@@ -183,7 +193,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
       }
 
       if (getLive(accountId).api !== api) return;
-      await upsertInboundMessage({
+      const result = await upsertInboundMessage({
         accountId,
         threadId,
         threadType: isGroup ? ZaloDeskThreadType.GROUP : ZaloDeskThreadType.USER,
@@ -198,6 +208,8 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
         sentAt: new Date(Number(data.ts ?? Date.now())),
         isSelf,
       });
+
+      if (!isSelf && result === "inserted") void notifyDeskTabs(accountId);
 
       // Soft avatar enrich after first live message (fire-and-forget).
       void prisma.zaloDeskConversation

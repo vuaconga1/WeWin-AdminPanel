@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   BookOpen,
   Briefcase,
@@ -39,18 +39,9 @@ import {
   canAccessZalo,
   canAccessZaloCampusSlots,
 } from "@/lib/zalo-desk/access-client";
-import type { NoticeSlice, SidebarNotices } from "@/lib/sidebar-notices-types";
-import { SIDEBAR_NOTICES_EVENT } from "@/lib/sidebar-notices-events";
-import {
-  cachedFetch,
-  cancelPrefetchNav,
-  invalidateCache,
-  peekCache,
-  prefetchNavData,
-} from "@/lib/client-cache";
-
-const SIDEBAR_NOTICES_CACHE_KEY = "/api/sidebar-notices";
-const SIDEBAR_NOTICES_TTL_MS = 45_000;
+import type { NoticeSlice } from "@/lib/sidebar-notices-types";
+import { useSidebarNotices } from "@/hooks/use-sidebar-notices";
+import { cancelPrefetchNav, prefetchNavData } from "@/lib/client-cache";
 
 type ActiveNav =
   | "home"
@@ -77,8 +68,6 @@ type Props = {
   /** Centered slot in the navy site header (e.g. Zalo OA / XVNT / NTL tabs). */
   headerCenter?: React.ReactNode;
 };
-
-const NOTICE_POLL_MS = 60_000;
 
 function navItemClass(active: boolean) {
   return `relative mx-1 flex items-center gap-3 rounded-full px-3 py-2.5 text-sm font-medium transition ${
@@ -137,57 +126,9 @@ export function AdminShell({
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const [notices, setNotices] = useState<SidebarNotices | null>(() =>
-    peekCache<SidebarNotices>(SIDEBAR_NOTICES_CACHE_KEY),
-  );
+  const notices = useSidebarNotices(user.id, user.role);
 
   useInactivityLogout(true);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load(force = false) {
-      try {
-        const body = await cachedFetch<SidebarNotices>(
-          SIDEBAR_NOTICES_CACHE_KEY,
-          async () => {
-            const res = await fetch("/api/sidebar-notices", {
-              cache: "no-store",
-            });
-            if (!res.ok) throw new Error("NOTICES_FAILED");
-            return (await res.json()) as SidebarNotices;
-          },
-          SIDEBAR_NOTICES_TTL_MS,
-          { force },
-        );
-        if (!cancelled) setNotices(body);
-      } catch {
-        /* sidebar stays usable without counts */
-      }
-    }
-
-    void load();
-    // Respect client TTL — do not force every tick (EPES poll discipline).
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(false);
-    }, NOTICE_POLL_MS);
-
-    function onRefresh() {
-      invalidateCache(SIDEBAR_NOTICES_CACHE_KEY);
-      void load(true);
-    }
-    function onVisible() {
-      if (document.visibilityState === "visible") void load(false);
-    }
-    window.addEventListener(SIDEBAR_NOTICES_EVENT, onRefresh);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      window.removeEventListener(SIDEBAR_NOTICES_EVENT, onRefresh);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
 
   const displayName = user.fullName || user.username;
   const isAdmin = isAdminRole(user.role);

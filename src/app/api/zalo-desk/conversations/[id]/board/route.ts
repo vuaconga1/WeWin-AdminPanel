@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { boardPolls, groupBoard } from "@/lib/zalo-desk/group-board";
 import { BoardType, ThreadType } from "zca-js";
 import { ZaloDeskThreadType } from "@prisma/client";
 import { requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
@@ -19,7 +20,7 @@ function formatTime(ts: number | undefined): string {
   });
 }
 
-export async function GET(_request: Request, ctx: Ctx) {
+export async function GET(request: Request, ctx: Ctx) {
   const auth = await requireZaloDeskApi();
   if (!auth.ok) return auth.response;
 
@@ -30,15 +31,19 @@ export async function GET(_request: Request, ctx: Ctx) {
   const { conversation, api, threadType } = live;
   const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
 
+  const boardPromise = isGroup
+    ? groupBoard(api, conversation.threadId).catch(() => null)
+    : Promise.resolve({ items: [], count: 0 });
+  if (new URL(request.url).searchParams.get("polls") === "1") {
+    const board = await boardPromise;
+    return board
+      ? NextResponse.json({ polls: boardPolls(board) }, { headers: NO_STORE })
+      : jsonError("BOARD_UNAVAILABLE", 502);
+  }
+
   const remindersPromise = api
     .getListReminder({ page: 1, count: 30 }, conversation.threadId, threadType)
     .catch(() => []);
-
-  const boardPromise = isGroup
-    ? api
-        .getListBoard({ page: 1, count: 40 }, conversation.threadId)
-        .catch(() => ({ items: [], count: 0 }))
-    : Promise.resolve({ items: [], count: 0 });
 
   const relatedPromise =
     !isGroup
@@ -78,21 +83,9 @@ export async function GET(_request: Request, ctx: Ctx) {
     creatorId: string;
     createTimeLabel: string;
   }> = [];
-  const polls: Array<{
-    id: number;
-    question: string;
-    closed: boolean;
-    numVote: number;
-    options: Array<{
-      optionId: number;
-      content: string;
-      votes: number;
-      voted: boolean;
-    }>;
-    allowMultiChoices: boolean;
-  }> = [];
+  const polls = boardRaw ? boardPolls(boardRaw) : [];
 
-  for (const item of boardRaw.items ?? []) {
+  for (const item of boardRaw?.items ?? []) {
     if (item.boardType === BoardType.Note) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const d = item.data as any;
@@ -113,25 +106,6 @@ export async function GET(_request: Request, ctx: Ctx) {
         title,
         creatorId: String(d.creatorId || ""),
         createTimeLabel: formatTime(Number(d.createTime || 0)),
-      });
-    } else if (item.boardType === BoardType.Poll) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const d = item.data as any;
-      polls.push({
-        id: Number(d.poll_id),
-        question: String(d.question || "").trim() || "Bình chọn",
-        closed: Boolean(d.closed),
-        numVote: Number(d.num_vote || 0),
-        allowMultiChoices: Boolean(d.allow_multi_choices),
-        options: (Array.isArray(d.options) ? d.options : []).map(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (o: any) => ({
-            optionId: Number(o.option_id),
-            content: String(o.content || ""),
-            votes: Number(o.votes || 0),
-            voted: Boolean(o.voted),
-          }),
-        ),
       });
     }
   }
@@ -166,6 +140,7 @@ export async function GET(_request: Request, ctx: Ctx) {
     {
       ok: true,
       reminders,
+      boardUnavailable: !boardRaw,
       notes,
       pins,
       polls,

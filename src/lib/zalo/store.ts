@@ -1,4 +1,5 @@
 import "server-only";
+import { notifyOaTabs } from "@/lib/sidebar-notices-realtime";
 import { prisma } from "@/lib/db";
 import { getZaloServerConfig } from "@/lib/zalo/config";
 import { getValidAccessToken } from "@/lib/zalo/oauth";
@@ -353,6 +354,8 @@ export async function ingestInboundZaloMessage(opts: {
       throw err;
     }
   });
+
+  if (result.created && direction === "inbound") notifyOaTabs();
 
   // Best-effort profile (name/avatar). Bounded timeout so webhook stays fast.
   const conversation =

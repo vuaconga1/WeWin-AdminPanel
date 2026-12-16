@@ -1,3 +1,5 @@
+import { toDeskPoll, voteInGroup } from "@/lib/zalo-desk/group-board";
+import { withSyncTimeout } from "@/lib/zalo-desk/sync-timeout";
 import { NextResponse } from "next/server";
 import { ZaloDeskThreadType } from "@prisma/client";
 import {
@@ -211,7 +213,7 @@ export async function POST(request: Request, ctx: Ctx) {
       }
       case "createPoll": {
         if (!isGroup) return jsonError("GROUP_ONLY", 400);
-        const poll = await api.createPoll(
+        const poll = await withSyncTimeout(api.createPoll(
           {
             question: action.question,
             options: action.options,
@@ -219,18 +221,14 @@ export async function POST(request: Request, ctx: Ctx) {
             expiredTime: action.expiredTime,
           },
           conversation.threadId,
-        );
-        return NextResponse.json({ ok: true, poll }, { headers: NO_STORE });
+        ), 8000);
+        return NextResponse.json({ ok: true, poll: toDeskPoll(poll) }, { headers: NO_STORE });
       }
       case "votePoll": {
         if (!isGroup) return jsonError("GROUP_ONLY", 400);
-        const result = await api.votePoll(
-          action.pollId,
-          action.optionIds.length === 1
-            ? action.optionIds[0]!
-            : action.optionIds,
-        );
-        return NextResponse.json({ ok: true, result }, { headers: NO_STORE });
+        const result = await voteInGroup(api, conversation.threadId, action.pollId, action.optionIds);
+        if (!result) return jsonError("POLL_UNAVAILABLE", 409);
+        return NextResponse.json({ ok: true, poll: result.poll }, { headers: NO_STORE });
       }
       case "createGroup": {
         const members = [

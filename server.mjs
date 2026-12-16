@@ -104,6 +104,21 @@ function attachAuth(io, roleAllowlist) {
   });
 }
 
+// Separate namespace on the existing transport. Clients cannot select rooms,
+// and this namespace never receives chat content or ticket details.
+function attachSidebarNotices(io) {
+  const notices = io.of("/notices");
+  globalThis.__wewinNotices = notices;
+  attachAuth(notices, new Set([...PANEL_ROLES].filter(role => role !== "ACCOUNTANT")));
+  notices.on("connection", socket => {
+    const { id, role } = socket.data.user;
+    void socket.join(`user:${id}`);
+    if (ZALO_ROLES.has(role)) void socket.join("zalo");
+    if (role === "ADMIN") void socket.join("desk:admin");
+    if (role === "OFFICE") void socket.join(`desk:office:${id}`);
+  });
+}
+
 function attachZaloRealtime(io) {
   globalThis.__wewinZaloIo = io;
   attachAuth(io, ZALO_ROLES);
@@ -182,6 +197,7 @@ app
       transports: ["polling", "websocket"],
     });
     attachZaloRealtime(io);
+    attachSidebarNotices(io);
 
     const deskIo = new SocketServer(server, {
       path: ZALO_DESK_SOCKET_PATH,
