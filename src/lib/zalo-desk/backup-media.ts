@@ -1,6 +1,6 @@
 import "server-only";
 import { looksLikeProtocolGarbage } from "./message-body";
-import { parseDeskMessageContent, type ParsedDeskMedia } from "./media-parse";
+import { extractHttpUrls, parseDeskMessageContent, type ParsedDeskMedia } from "./media-parse";
 
 const backupKinds: Record<number, string> = {
   2: "chat.photo", 3: "chat.photo", 4: "chat.photo", 5: "chat.video.msg",
@@ -58,8 +58,8 @@ export function parseBackupMedia(
         if (entry != null && entry !== "" && key !== "__proto__") fields[key] = entry;
       }
     } else if (typeof value === "string") {
-      const matches = value.replaceAll("\\/", "/").match(/https?:\/\/[^\s<>"'\\\x00-\x1f\uFFFD]+/gi);
-      if (matches) urls.push(...matches.slice(0, 6));
+      const matches = extractHttpUrls(value.replaceAll("\\/", "/"));
+      if (matches.length) urls.push(...matches.slice(0, 6));
     }
   }
 
@@ -70,8 +70,9 @@ export function parseBackupMedia(
   }
   if (sticker && (code === 0 || code === 10 || code === 36)) return sticker;
   const hint = String(fields.action ?? "") + " " + String(fields.type ?? "") + " " + String(fields.msgType ?? "");
+  const imageUrl = urls.find((url) => /\.(?:jpe?g|png|gif|webp|jxl|avif|bmp)(?:$|[?#])/i.test(url));
   const source = String(fields.videoUrl || fields.imageUrl || fields.photoUrl || fields.hdUrl || fields.hd_url || fields.fileUrl || fields.src_url || fields.href ||
-    fields.url || urls[0] || "");
+    fields.url || imageUrl || urls[0] || "");
   let msgType = backupKinds[code] ?? "";
   if (/misscall/i.test(hint) || fields.callId) msgType = "chat.recommended";
   else if (/sticker/i.test(hint) || fields.stickerId || fields.sticker_id) msgType = "chat.sticker";
@@ -91,7 +92,8 @@ export function parseBackupMedia(
     return parseDeskMessageContent({ msgType, content: primary });
   }
   if (!fields.url && !fields.href) {
-    if (urls.length) fields.url = urls[0];
+    if (imageUrl && msgType !== "chat.video.msg") fields.url = imageUrl;
+    else if (urls.length) fields.url = urls[0];
     else if (/^https?:\/\/[^\s]+$/i.test(plain)) fields.url = plain;
   }
   if (plain && plain !== fields.url && !/^\d+$/.test(plain)) {

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import type { API } from "zca-js";
 import { parseBackupMedia } from "../src/lib/zalo-desk/backup-media";
+import { enrichParsedLink } from "../src/lib/zalo-desk/link-preview";
 import { parseDeskMessageContent } from "../src/lib/zalo-desk/media-parse";
 import { formatDeskMessageBody, splitDeskFileBody } from "../src/lib/zalo-desk/message-body";
 import { findStoreAttachment, groupAttachments, normalizeStoreItem, storePatch } from "../src/lib/zalo-desk/media-store";
@@ -34,7 +35,18 @@ assert.deepEqual(parseBackupMedia(22, "", [], { fileName: "Bài tập.pdf", url:
   { body: "Bài tập.pdf", mediaType: "file", mediaUrl: file });
 assert.deepEqual(parseDeskMessageContent({ msgType: "chat.link", content: {
   title: "Tài liệu", href: link, thumb, msg: "Đọc giúp mình",
-} }), { body: "Đọc giúp mình\n" + link + "\nTài liệu", mediaUrl: link, mediaType: "link" });
+} }), { body: "Đọc giúp mình\n" + link + "\nTài liệu", mediaUrl: link, mediaType: "link", thumbUrl: thumb });
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.photo",
+  content: { href: image + "1e" + image },
+}).mediaUrl, image);
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.photo",
+  content: { href: "https://video-stal-29.dlmd.me/gr/abc/file1a" + image },
+}).mediaUrl, image);
+assert.equal(parseDeskMessageContent({
+  content: `{"href":"${link}","thumb":"${thumb}"`,
+}).mediaType, "link");
 assert.equal(parseBackupMedia(38, link, [], {}).mediaUrl, link);
 
 // A webchat or link envelope may carry an actual image alongside the text.
@@ -107,4 +119,13 @@ async function checkPages() {
   assert.deepEqual(first, [item]);
   assert.deepEqual(first, second);
 }
-void checkPages().then(() => console.log("Desk media tests passed"));
+void checkPages().then(async () => {
+  const previewApi = { parseLink: async () => ({ data: {
+    href: link, title: "WEWIN MANAGEMENT", desc: "", thumb, src: "docs.google.com",
+    media: { type: 0, count: 0, mediaTitle: "", artist: "", streamUrl: "", stream_icon: "" },
+  }, error_maps: {} }) } as unknown as API;
+  const enriched = await enrichParsedLink(previewApi, { body: link, mediaType: "link", mediaUrl: link });
+  assert.equal(enriched.thumbUrl, thumb);
+  assert.equal(enriched.body, link + "\nWEWIN MANAGEMENT");
+  console.log("Desk media tests passed");
+});

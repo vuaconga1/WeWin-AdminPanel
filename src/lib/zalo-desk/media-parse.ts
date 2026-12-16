@@ -9,6 +9,8 @@ export type ParsedDeskMedia = {
   body: string;
   mediaType?: string;
   mediaUrl?: string;
+  /** Page-preview image for a link card. Not the file being shared. */
+  thumbUrl?: string;
   /** Sticker ids for optional enrich / resend. */
   stickerId?: number;
   stickerCateId?: number;
@@ -25,13 +27,43 @@ function asRecord(v: unknown): Record<string, unknown> | null {
   return v as Record<string, unknown>;
 }
 
-function pickUrl(...candidates: unknown[]): string | undefined {
-  for (const c of candidates) {
-    if (typeof c === "string" && /^https?:\/\/[^\s<>"\x00-\x1f]+$/i.test(c.trim()) && URL.canParse(c.trim())) {
-      return c.trim();
-    }
+/** Pull each http(s) URL out of a Zalo field. Phone blobs glue the next URL on with no space. */
+export function extractHttpUrls(value: string): string[] {
+  const urls: string[] = [];
+  for (const chunk of value.split(/(?=https?:\/\/)/i)) {
+    const match = chunk.match(/^https?:\/\/[^\s<>"'\\\x00-\x1f|]+/i);
+    if (!match) continue;
+    const cleaned = match[0]
+      .replace(/[),.;]+$/g, "")
+      .replace(/(\.(?:jpe?g|png|gif|webp|jxl|avif|bmp|mp4|webm|mov|m4v|pdf))[^/?#\s]+/i, "$1");
+    if (URL.canParse(cleaned)) urls.push(cleaned);
   }
-  return undefined;
+  return [...new Set(urls)];
+}
+
+function isImageUrl(url: string): boolean {
+  return /\.(?:jpe?g|png|gif|webp|jxl|avif|bmp)(?:$|[?#])/i.test(url);
+}
+
+function isVideoUrl(url: string): boolean {
+  return /\.(?:mp4|webm|mov|m4v)(?:$|[?#])/i.test(url) || /video-stal|\.dlmd\.me\//i.test(url);
+}
+
+function chooseUrl(urls: string[], prefer: "page" | "image" | "video"): string | undefined {
+  const image = urls.find(isImageUrl);
+  const video = urls.find(isVideoUrl);
+  const page = urls.find((url) => !isImageUrl(url) && !isVideoUrl(url));
+  if (prefer === "image") return image || page || video;
+  if (prefer === "video") return video || image || page;
+  return page || image || video;
+}
+
+function pickUrl(prefer: "page" | "image" | "video", ...candidates: unknown[]): string | undefined {
+  const urls: string[] = [];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") urls.push(...extractHttpUrls(candidate.trim()));
+  }
+  return chooseUrl(urls, prefer);
 }
 
 /** Zalo often nests real CDN URLs inside `content.params` (JSON string). */
@@ -143,8 +175,8 @@ function attachedVisualType(record: Record<string, unknown>): string | undefined
   if (/gif/i.test(kind)) return "chat.gif";
   if (record.videoUrl || record.video_url || /video/i.test(kind)) return "chat.video.msg";
   if (record.photoUrl || record.imageUrl || record.image_url || /photo|image/i.test(kind)) return "chat.photo";
-  const url = pickAttachmentUrl(record, false, false);
-  if (url && /\.(?:jpe?g|png|webp|avif|jxl|bmp)(?:[?#]|$)/i.test(url)) return "chat.photo";
+  const url = pickAttachmentUrl(record, false, false, "image");
+  if (url && isImageUrl(url)) return "chat.photo";
   if (url && /\.gif(?:[?#]|$)/i.test(url)) return "chat.gif";
   if (url && /\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url)) return "chat.video.msg";
 }
@@ -162,6 +194,7 @@ function pickAttachmentUrl(
   obj: Record<string, unknown> | null,
   allowThumbnail = true,
   nested = true,
+  prefer: "page" | "image" | "video" = "page",
 ): string | undefined {
   if (!obj) return undefined;
   const sources = nested ? attachmentRecords(obj) : [obj];
@@ -173,21 +206,33 @@ function pickAttachmentUrl(
     "srcUrl", "streamUrl", "href", "url", "src", "m3u8",
     ...(allowThumbnail ? ["thumbUrl", "thumb_url", "thumb"] : []),
   ]) {
+    const fieldPrefer = /video|stream|m3u8/i.test(key) ? "video" : prefer;
     for (const source of sources) {
-      const url = pickUrl(source?.[key]);
+      const url = pickUrl(fieldPrefer, source?.[key]);
       if (url) return url;
     }
   }
   return undefined;
 }
 
-export function linkContent(url: string, title?: unknown, message?: unknown): ParsedDeskMedia {
+export function linkContent(
+  url: string,
+  title?: unknown,
+  message?: unknown,
+  thumb?: unknown,
+): ParsedDeskMedia {
   const text = fieldText(message);
   const label = fieldText(title);
   const lines = [text];
   if (!text.includes(url)) lines.push(url);
   if (label && label !== url && !text.split("\n").includes(label)) lines.push(label);
-  return { body: lines.filter(Boolean).join("\n"), mediaType: "link", mediaUrl: url };
+  const thumbUrl = pickUrl("image", thumb);
+  return {
+    body: lines.filter(Boolean).join("\n"),
+    mediaType: "link",
+    mediaUrl: url,
+    ...(thumbUrl && thumbUrl !== url ? { thumbUrl } : {}),
+  };
 }
 
 function inferMsgTypeFromContent(
@@ -315,13 +360,13 @@ export function parseDeskMessageContent(data: {
   const classified = generic && attachment ? inferredVisual : undefined;
   const obj = outer && { ...parseParamsJson(outer.attachment), ...outer };
   const fields = parseParamsJson(obj?.params);
-  const direct = typeof content === "string" && !/\s/.test(content.trim()) ? pickUrl(content) : undefined;
+  const direct = typeof content === "string" && !/\s/.test(content.trim()) ? pickUrl("page", content) : undefined;
   const caption = fieldText(outer?.caption, outer?.msg, outer?.text,
     ...records.flatMap(record => [record.caption, record.msg, record.text]),
     outer?.description, outer?.desc, fields?.description, obj?.title, fields?.title);
   const msgType = classified || inferMsgTypeFromContent(rawMsgType, obj, content);
   const mediaSource = classified || !outer ? attachment ?? obj : obj;
-  const envelopeLink = classified && pickUrl(outer?.link, outer?.href);
+  const envelopeLink = classified && pickUrl("page", outer?.link, outer?.href);
   const visualCaption = envelopeLink && envelopeLink !== pickAttachmentUrl(mediaSource, false) &&
     !caption.includes(envelopeLink)
     ? [caption, envelopeLink].filter(Boolean).join("\n") : caption;
@@ -347,16 +392,24 @@ export function parseDeskMessageContent(data: {
   }
 
   if (["chat.link", "share.link", "chat.recommended"].includes(msgType)) {
-    const url = pickUrl(obj?.href, fields?.href, obj?.url, fields?.url, obj?.link, obj?.src_url, direct);
-    if (url) return linkContent(url, obj?.title ?? fields?.title, obj?.msg ?? fields?.msg ?? obj?.caption ?? obj?.description);
+    const url = pickUrl("page", obj?.href, fields?.href, obj?.url, fields?.url, obj?.link, obj?.src, obj?.src_url, direct);
+    if (url && !isImageUrl(url)) {
+      const thumb = pickUrl("image", obj?.thumb, fields?.thumb, obj?.thumbUrl, fields?.thumbUrl, fields?.src);
+      return linkContent(
+        url,
+        obj?.title ?? fields?.title ?? fields?.mediaTitle,
+        obj?.msg ?? fields?.msg ?? obj?.caption ?? obj?.description ?? fields?.desc,
+        thumb,
+      );
+    }
   }
 
   if (msgType === "chat.sticker") {
     const params = parseParamsJson(obj?.params);
     const scalar = typeof content === "string" || typeof content === "number"
       ? String(content).trim() : "";
-    const url = pickUrl(obj?.stickerWebpUrl, obj?.stickerUrl, params?.stickerWebpUrl,
-      params?.stickerUrl, pickAttachmentUrl(obj), scalar);
+    const url = pickUrl("image", obj?.stickerWebpUrl, obj?.stickerUrl, params?.stickerWebpUrl,
+      params?.stickerUrl, pickAttachmentUrl(obj, true, true, "image"), scalar);
     const fromObj = Number(obj?.stickerId ?? obj?.sticker_id ?? params?.stickerId ??
       params?.sticker_id ?? obj?.id ?? params?.id ?? scalar);
     if (Number.isSafeInteger(fromObj) && fromObj > 0) {
@@ -380,7 +433,7 @@ export function parseDeskMessageContent(data: {
     return {
       body: visualCaption || (msgType === "chat.gif" ? "[GIF]" : "[Image]"),
       mediaType: msgType === "chat.gif" ? "gif" : "image",
-      mediaUrl: pickAttachmentUrl(mediaSource) || direct,
+      mediaUrl: pickAttachmentUrl(mediaSource, true, true, "image") || direct,
     };
   }
 
@@ -388,7 +441,7 @@ export function parseDeskMessageContent(data: {
     return {
       body: visualCaption || "[Video]",
       mediaType: "video",
-      mediaUrl: pickAttachmentUrl(mediaSource, false) || direct,
+      mediaUrl: pickAttachmentUrl(mediaSource, false, true, "video") || direct,
     };
   }
 
@@ -412,11 +465,21 @@ export function parseDeskMessageContent(data: {
     return stickerResult(bareSticker.stickerId, bareSticker.cateId);
   }
 
+  const pageHref = pickUrl("page", obj?.href, fields?.href, obj?.url, fields?.url, obj?.link, direct);
+  if (pageHref && !isImageUrl(pageHref) && !isVideoUrl(pageHref)) {
+    const label = fieldText(obj?.title, fields?.title, fields?.mediaTitle);
+    const note = fieldText(obj?.msg, obj?.caption, obj?.description, fields?.desc);
+    const thumb = pickUrl("image", obj?.thumb, fields?.thumb, obj?.thumbUrl, fields?.thumbUrl);
+    return linkContent(pageHref, label, note && note !== label ? note : undefined, thumb);
+  }
+
   if (caption) return { body: caption };
   if (typeof content === "string") {
     const trimmed = content.trim();
     const callParsed = callMediaResult(trimmed, msgType);
     if (callParsed) return callParsed;
+    const salvaged = salvageMedia(trimmed);
+    if (salvaged) return salvaged;
     // Avoid storing raw JSON blobs / id arrays as the human preview.
     if (
       (trimmed.startsWith("{") || trimmed.startsWith("[")) &&
@@ -438,5 +501,19 @@ export function parseDeskMessageContent(data: {
   if (obj && typeof obj.title === "string" && obj.title.trim()) {
     return { body: obj.title.trim() };
   }
-  return { body: "[media]" };
+  const salvaged = salvageMedia(typeof content === "string" ? content : obj ? JSON.stringify(obj) : "");
+  return salvaged ?? { body: "[media]" };
+}
+
+/** Last resort when Zalo sent a blob instead of a typed message. */
+function salvageMedia(raw: string): ParsedDeskMedia | null {
+  const urls = extractHttpUrls(raw);
+  if (!urls.length) return null;
+  const page = urls.find((url) => !isImageUrl(url) && !isVideoUrl(url));
+  const image = urls.find(isImageUrl);
+  if (page) return linkContent(page, undefined, undefined, image);
+  if (image) return { body: "[Image]", mediaType: "image", mediaUrl: image };
+  const video = urls.find(isVideoUrl);
+  if (video) return { body: "[Video]", mediaType: "video", mediaUrl: video };
+  return null;
 }

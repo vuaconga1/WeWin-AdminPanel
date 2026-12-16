@@ -19,6 +19,7 @@ import {
   cancelPhoneSync,
   phoneSyncExtras,
 } from "@/lib/zalo-desk/phone-sync";
+import { enrichParsedLink } from "@/lib/zalo-desk/link-preview";
 import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
 import { rememberReactionIds } from "@/lib/zalo-desk/reaction-ids";
 import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
@@ -168,7 +169,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
       const threadId: string = String(message.threadId ?? "");
       if (!threadId) return;
 
-      const parsed = parseDeskMessageContent(data);
+      const parsed = await enrichParsedLink(api, parseDeskMessageContent(data));
       const isSelf = Boolean(message.isSelf);
 
       // Prefer official sticker asset URLs when connected API can resolve them.
@@ -211,6 +212,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
         body: parsed.body,
         mediaUrl: parsed.mediaUrl,
         mediaType: parsed.mediaType,
+        thumbUrl: parsed.thumbUrl,
         zaloMsgId: data.msgId ? String(data.msgId) : undefined,
         cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
         sentAt: new Date(Number(data.ts ?? Date.now())),

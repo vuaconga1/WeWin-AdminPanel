@@ -2600,7 +2600,8 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                                   }`}
                                 >
                                   <DeskMessageText text={formattedBody.display} names={names}
-                                    link={m.mediaType === "link" ? m.mediaUrl : null} />
+                                    link={m.mediaType === "link" ? m.mediaUrl : null}
+                                    image={m.mediaType === "link" ? m.thumbUrl : null} />
                                 </div>
                               ) : null}
                               {last ? (

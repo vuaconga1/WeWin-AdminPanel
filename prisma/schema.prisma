@@ -692,6 +692,8 @@ model ZaloDeskMessage {
   body           String              @db.Text
   mediaUrl       String?
   mediaType      String?
+  /** Link-card image from Zalo parseLink / message thumb. Not a shared file. */
+  thumbUrl       String?
   sentAt         DateTime
   createdAt      DateTime            @default(now())
 

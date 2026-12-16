@@ -14,6 +14,7 @@ import {
 } from "@/lib/zalo-desk/profile";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { messagesQuerySchema } from "@/lib/zalo-desk/schemas";
+import { applyLinkPreviews } from "@/lib/zalo-desk/link-preview";
 import { findStoreAttachment, groupAttachments, storePatch } from "@/lib/zalo-desk/media-store";
 import { retentionDays } from "@/lib/zalo-desk/media-cleanup";
 import { readableName } from "@/lib/zalo-desk/mentions";
@@ -79,12 +80,14 @@ export async function GET(request: Request, ctx: Ctx) {
     take: parsed.data.take,
     select: {
       id: true, conversationId: true, fromId: true, fromName: true, direction: true,
-      sentAt: true, body: true, mediaType: true, mediaUrl: true, cliMsgId: true, zaloMsgId: true,
+      sentAt: true, body: true, mediaType: true, mediaUrl: true, thumbUrl: true,
+      cliMsgId: true, zaloMsgId: true,
     },
   });
 
   let rows = await loadPage();
   const api = await resolveLiveApi(conversation.accountId);
+  if (api) await applyLinkPreviews(api, rows).catch(() => undefined);
   const cutoff = Date.now() - retentionDays() * 86_400_000;
   const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
   const store = api && isGroup && (!rows.length || rows[0].sentAt.getTime() >= cutoff)

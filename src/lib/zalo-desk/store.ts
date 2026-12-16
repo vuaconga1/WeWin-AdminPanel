@@ -122,6 +122,7 @@ export function toMessageDto(
     body: row.body,
     mediaUrl: row.mediaUrl,
     mediaType: row.mediaType,
+    thumbUrl: row.thumbUrl ?? null,
     sentAt: row.sentAt.toISOString(),
     zaloMsgId: row.zaloMsgId ?? null,
     cliMsgId: row.cliMsgId ?? null,
@@ -151,6 +152,7 @@ const existingMessageSelect = {
   id: true,
   mediaUrl: true,
   mediaType: true,
+  thumbUrl: true,
   zaloMsgId: true,
   cliMsgId: true,
   direction: true,
@@ -190,6 +192,7 @@ async function backfillExistingMessage(
     id: string;
     mediaUrl: string | null;
     mediaType: string | null;
+    thumbUrl: string | null;
     zaloMsgId: string | null;
     cliMsgId?: string | null;
     direction?: ZaloDeskMsgDirection;
@@ -199,6 +202,7 @@ async function backfillExistingMessage(
   input: {
     mediaUrl?: string;
     mediaType?: string;
+    thumbUrl?: string;
     zaloMsgId?: string;
     cliMsgId?: string;
     body?: string;
@@ -209,6 +213,7 @@ async function backfillExistingMessage(
   const patch: {
     mediaUrl?: string;
     mediaType?: string;
+    thumbUrl?: string;
     zaloMsgId?: string;
     cliMsgId?: string;
     direction?: ZaloDeskMsgDirection;
@@ -225,6 +230,9 @@ async function backfillExistingMessage(
     input.mediaType !== existing.mediaType
   ) {
     patch.mediaType = input.mediaType;
+  }
+  if (input.thumbUrl && input.thumbUrl !== existing.thumbUrl) {
+    patch.thumbUrl = input.thumbUrl;
   }
   if (!existing.zaloMsgId && input.zaloMsgId) {
     patch.zaloMsgId = input.zaloMsgId;
@@ -303,6 +311,7 @@ export async function upsertInboundMessage(input: {
   body: string;
   mediaUrl?: string;
   mediaType?: string;
+  thumbUrl?: string;
   avatarUrl?: string | null;
   zaloMsgId?: string;
   cliMsgId?: string;
@@ -335,6 +344,7 @@ export async function upsertInboundMessage(input: {
     const updated = await backfillExistingMessage(existing, {
       mediaUrl: input.mediaUrl,
       mediaType: input.mediaType,
+      thumbUrl: input.thumbUrl,
       zaloMsgId: input.zaloMsgId,
       cliMsgId: input.cliMsgId,
       body: input.body,
@@ -424,6 +434,7 @@ export async function upsertInboundMessage(input: {
           body: input.body,
           mediaUrl: input.mediaUrl || null,
           mediaType: input.mediaType || null,
+          thumbUrl: input.thumbUrl || null,
           sentAt: input.sentAt,
         },
       });
@@ -498,6 +509,7 @@ export async function upsertInboundMessage(input: {
       body: input.body,
       mediaUrl: input.mediaUrl || null,
       mediaType: input.mediaType || null,
+      thumbUrl: input.thumbUrl || null,
       sentAt: input.sentAt,
     },
   });

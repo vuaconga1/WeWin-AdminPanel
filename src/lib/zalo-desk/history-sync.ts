@@ -42,6 +42,7 @@ async function ingestHistoryMessage(
   accountId: string,
   message: Message,
   cutoffMs: number,
+  stickerUrls?: Map<number, string>,
 ): Promise<"ok" | "skip" | "too_old"> {
   const data = message.data ?? {};
   const ts = Number(data.ts ?? Date.now());
@@ -57,6 +58,8 @@ async function ingestHistoryMessage(
   const fromId = String(data.uidFrom ?? data.userId ?? "");
   const fromName = String(data.dName ?? fromId);
   const parsed = parseDeskMessageContent(data);
+  const stickerUrl = parsed.stickerId ? stickerUrls?.get(parsed.stickerId) : undefined;
+  if (stickerUrl) parsed.mediaUrl = stickerUrl;
 
   let title: string;
   if (isGroup) {
@@ -79,6 +82,7 @@ async function ingestHistoryMessage(
     body: parsed.body,
     mediaUrl: parsed.mediaUrl,
     mediaType: parsed.mediaType,
+    thumbUrl: parsed.thumbUrl,
     zaloMsgId: data.msgId ? String(data.msgId) : undefined,
     cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
     sentAt,
@@ -152,11 +156,31 @@ export async function startConnectHistoryCatchUp(accountId: string, api: API): P
   }
 
   async function writeBatch(messages: Message[]) {
+    const stickerIds = [...new Set(messages.flatMap((message) => {
+      const parsed = parseDeskMessageContent(message.data ?? {});
+      return parsed.stickerId && (!parsed.mediaUrl || parsed.mediaUrl.includes("emoticon/sticker"))
+        ? [parsed.stickerId] : [];
+    }))].slice(0, 12);
+    const stickerUrls = new Map<number, string>();
+    if (stickerIds.length) {
+      try {
+        const details = await Promise.race([
+          api.getStickersDetail(stickerIds),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]);
+        for (const detail of details ?? []) {
+          const url = (detail.stickerWebpUrl || detail.stickerUrl || "").trim();
+          if (url.startsWith("http")) stickerUrls.set(detail.id, url);
+        }
+      } catch {
+        /* keep the CDN fallback already on the parsed sticker */
+      }
+    }
     let tooOld = false;
     for (const message of messages) {
       if (signal.aborted) break;
       try {
-        const result = await ingestHistoryMessage(accountId, message, cutoff);
+        const result = await ingestHistoryMessage(accountId, message, cutoff, stickerUrls);
         if (result === "ok") inserted++;
         if (result === "too_old") tooOld = true;
       } catch {

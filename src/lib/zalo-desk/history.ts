@@ -119,6 +119,7 @@ export async function syncGroupChatHistory(opts: {
         body: parsed.body,
         mediaUrl: parsed.mediaUrl,
         mediaType: parsed.mediaType,
+        thumbUrl: parsed.thumbUrl,
         zaloMsgId: data.msgId ? String(data.msgId) : undefined,
         cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
         sentAt: new Date(Number(data.ts ?? Date.now())),

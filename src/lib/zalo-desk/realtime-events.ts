@@ -95,6 +95,8 @@ export type ZaloDeskMessageDto = {
   body: string;
   mediaUrl: string | null;
   mediaType: string | null;
+  /** Preview image for a link card. Null for text and file messages. */
+  thumbUrl: string | null;
   sentAt: string;
   /** Zalo global msg id — required for react / delete / quote / pin. */
   zaloMsgId: string | null;
