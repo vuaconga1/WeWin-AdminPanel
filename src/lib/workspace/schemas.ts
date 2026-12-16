@@ -42,16 +42,26 @@ export const saveTeamSchema = z.object({
   leader: emailSchema,
 });
 
+export const deleteTeamSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+});
+
 export const saveProjectSchema = z
   .object({
     id: z.string().trim().max(64).optional().or(z.literal("")),
     updated: z.string().trim().max(64).optional().or(z.literal("")),
     name: z.string().trim().min(1).max(160),
     description: z.string().trim().max(2000).default(""),
-    teamId: z.string().trim().min(1).max(64),
+    /** Legacy: workspace team id. Prefer `teamName` (Team HR / workspace team name). */
+    teamId: z.string().trim().max(64).optional().or(z.literal("")),
+    teamName: z.string().trim().max(100).optional().or(z.literal("")),
     people: z.array(emailSchema).max(100).default([]),
     start: isoDateSchema,
     due: isoDateSchema,
+  })
+  .refine((v) => !!(v.teamId || v.teamName), {
+    message: "Vui lòng chọn team.",
+    path: ["teamName"],
   })
   .refine((v) => v.start <= v.due, { message: "DUE_BEFORE_START", path: ["due"] });
 
@@ -61,7 +71,10 @@ export const saveTaskSchema = z
     updated: z.string().trim().max(64).optional().or(z.literal("")),
     name: z.string().trim().min(1).max(160),
     description: z.string().trim().max(2000).default(""),
-    teamId: z.string().trim().min(1).max(64),
+    /** Legacy: workspace team id. Prefer `teamName` (Team HR / workspace team name). */
+    teamId: z.string().trim().max(64).optional().or(z.literal("")),
+    /** Team HR name (or existing workspace team name); resolved server-side. */
+    teamName: z.string().trim().max(100).optional().or(z.literal("")),
     projectId: z.string().trim().max(64).optional().or(z.literal("")),
     parentId: z.string().trim().max(64).optional().or(z.literal("")),
     status: z.enum(["todo", "doing", "blocked", "done"]),
@@ -69,6 +82,10 @@ export const saveTaskSchema = z
     assignees: z.array(emailSchema).min(1).max(100),
     start: isoDateSchema,
     due: isoDateSchema,
+  })
+  .refine((v) => !!(v.teamId || v.teamName), {
+    message: "Vui lòng chọn phòng ban / team.",
+    path: ["teamName"],
   })
   .refine((v) => v.start <= v.due, { message: "DUE_BEFORE_START", path: ["due"] });
 

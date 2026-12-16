@@ -1,6 +1,7 @@
 import "server-only";
 import { createId } from "@/lib/workspace/id";
 import {
+  HR_TEAM_OPTIONS,
   isoDateOnly,
   normalizeEmail,
   normalizeHrTeams,
@@ -458,6 +459,59 @@ async function assertFresh(
   }
 }
 
+/**
+ * Task "Phòng ban / Team" is driven by Team HR names. Resolve to a WorkspaceTeam
+ * by name; workspace admins auto-create the team (leader = actor) when a Team HR
+ * name has no matching WorkspaceTeam yet.
+ */
+async function resolveTaskTeamId(
+  teams: TeamRow[],
+  record: { teamId?: string; teamName?: string },
+  admin: boolean,
+  actorEmail: string,
+  version: string,
+): Promise<string> {
+  const name = (record.teamName || "").trim();
+  if (!name) {
+    const id = (record.teamId || "").trim();
+    if (!id || !teams.some((t) => t.id === id)) {
+      throw new WorkspaceError("INVALID_TEAM", "Phòng ban / team không hợp lệ.");
+    }
+    return id;
+  }
+  const key = normalizeVi(name);
+  const existing = teams.find((t) => normalizeVi(t.name) === key);
+  if (existing) return existing.id;
+
+  const hrName = HR_TEAM_OPTIONS.find((opt) => normalizeVi(opt) === key);
+  if (!hrName) {
+    throw new WorkspaceError("INVALID_TEAM", "Phòng ban / team không hợp lệ.");
+  }
+  if (!admin || !actorEmail) {
+    throw new WorkspaceError(
+      "FORBIDDEN",
+      `Team "${hrName}" chưa được cấu hình. Liên hệ quản trị viên.`,
+    );
+  }
+  const created = await prisma.workspaceTeam.create({
+    data: {
+      id: createId(),
+      name: hrName,
+      leaderEmail: actorEmail,
+      versionToken: version,
+    },
+    select: {
+      id: true,
+      name: true,
+      leaderEmail: true,
+      versionToken: true,
+      updatedAt: true,
+    },
+  });
+  teams.push(created);
+  return created.id;
+}
+
 export async function saveWorkspaceRecord(
   user: SessionUser,
   kind: "teams" | "projects" | "tasks",
@@ -517,14 +571,26 @@ export async function saveWorkspaceRecord(
   }
 
   if (kind === "projects") {
-    const record = input as z.infer<typeof saveProjectSchema>;
-    const previous = record.id
-      ? snap.projects.find((p) => p.id === record.id)
+    const rawRecord = input as z.infer<typeof saveProjectSchema>;
+    const previous = rawRecord.id
+      ? snap.projects.find((p) => p.id === rawRecord.id)
       : undefined;
-    if (record.id && !previous) {
+    if (rawRecord.id && !previous) {
       throw new WorkspaceError("NOT_FOUND", "Không tìm thấy bản ghi.");
     }
-    if (previous) await assertFresh(previous.versionToken, record.updated, true);
+    if (previous) {
+      await assertFresh(previous.versionToken, rawRecord.updated, true);
+    }
+    const record = {
+      ...rawRecord,
+      teamId: await resolveTaskTeamId(
+        snap.teams,
+        rawRecord,
+        admin,
+        boardUserEmail,
+        version,
+      ),
+    };
     if (
       !snap.teams.some((t) => t.id === record.teamId) ||
       !manages(admin, snap.teams, boardUserEmail, record.teamId) ||
@@ -594,14 +660,24 @@ export async function saveWorkspaceRecord(
   }
 
   if (kind === "tasks") {
-    const record = input as z.infer<typeof saveTaskSchema>;
-    const previous = record.id
-      ? snap.tasks.find((t) => t.id === record.id)
+    const rawRecord = input as z.infer<typeof saveTaskSchema>;
+    const previous = rawRecord.id
+      ? snap.tasks.find((t) => t.id === rawRecord.id)
       : undefined;
-    if (record.id && !previous) {
+    if (rawRecord.id && !previous) {
       throw new WorkspaceError("NOT_FOUND", "Không tìm thấy bản ghi.");
     }
-    if (previous) await assertFresh(previous.versionToken, record.updated, true);
+    if (previous) {
+      await assertFresh(previous.versionToken, rawRecord.updated, true);
+    }
+    const resolvedTeamId = await resolveTaskTeamId(
+      snap.teams,
+      rawRecord,
+      admin,
+      boardUserEmail,
+      version,
+    );
+    const record = { ...rawRecord, teamId: resolvedTeamId };
     if (
       !snap.teams.some((t) => t.id === record.teamId) ||
       !manages(admin, snap.teams, boardUserEmail, record.teamId) ||
@@ -843,6 +919,39 @@ export async function saveHrStaff(
       },
     });
   }
+  return getWorkspaceBoard(user);
+}
+
+/** Admin-only. Refuses when the team still owns projects/tasks (FK cascade would erase them). */
+export async function deleteWorkspaceTeam(
+  user: SessionUser,
+  input: { id: string },
+): Promise<WorkspaceBoard> {
+  const settings = await ensureSetting();
+  if (!isWorkspaceAdmin(user, settings)) {
+    throw new WorkspaceError("FORBIDDEN", "Chỉ quản trị viên được xoá team.");
+  }
+  const id = String(input.id || "").trim();
+  if (!id) throw new WorkspaceError("INVALID_INPUT", "Thiếu mã team.");
+
+  const team = await prisma.workspaceTeam.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+  if (!team) throw new WorkspaceError("NOT_FOUND", "Không tìm thấy team.");
+
+  const [projects, tasks] = await Promise.all([
+    prisma.workspaceProject.count({ where: { teamId: id } }),
+    prisma.workspaceTask.count({ where: { teamId: id } }),
+  ]);
+  if (projects > 0 || tasks > 0) {
+    throw new WorkspaceError(
+      "TEAM_NOT_EMPTY",
+      `Team đang có ${projects} dự án và ${tasks} công việc. Hãy xoá hoặc chuyển chúng sang team khác trước.`,
+    );
+  }
+
+  await prisma.workspaceTeam.delete({ where: { id } });
   return getWorkspaceBoard(user);
 }
 

@@ -10,6 +10,7 @@ import {
   HR_TEAM_OPTIONS,
   formatHrTeams,
   normalizeHrPosition,
+  normalizeVi,
   type HrTeamOption,
 } from "@/lib/workspace/constants";
 import "./workspace.css";
@@ -569,6 +570,29 @@ export function WorkspaceApp() {
     }
   }
 
+  async function deleteTeam(team: Team) {
+    if (!board?.user.admin || busy) return;
+    const ok = window.confirm(`Xoá team "${team.name}"? Thao tác không hoàn tác.`);
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/workspace/records", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: team.id }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const next = (await res.json()) as Board;
+      setCache(BOARD_CACHE_KEY, next, BOARD_TTL_MS);
+      setBoard(next);
+      showToast("Đã xoá team.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Xoá thất bại", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveMyProfile(e: React.FormEvent) {
     e.preventDefault();
     if (!board || busy) return;
@@ -731,6 +755,7 @@ export function WorkspaceApp() {
                 peopleNames={peopleNames}
                 onNewTeam={() => void openEditor("teams", {})}
                 onEditTeam={(t) => void openEditor("teams", t)}
+                onDeleteTeam={deleteTeam}
                 staffForm={staffForm}
                 setStaffForm={setStaffForm}
                 staffFormRef={staffFormRef}
@@ -2162,6 +2187,7 @@ function TeamsPage({
   onSaveStaff,
   onEditStaff,
   onDeleteStaff,
+  onDeleteTeam,
   onResetStaffForm,
   profileForm,
   setProfileForm,
@@ -2172,6 +2198,7 @@ function TeamsPage({
   peopleNames: (e: string[]) => string;
   onNewTeam: () => void;
   onEditTeam: (t: Team) => void;
+  onDeleteTeam: (t: Team) => void;
   staffForm: StaffFormState;
   setStaffForm: React.Dispatch<React.SetStateAction<StaffFormState>>;
   staffFormRef: React.RefObject<HTMLElement | null>;
@@ -2415,13 +2442,24 @@ function TeamsPage({
                       </td>
                       <td>
                         {board.user.admin ? (
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => onEditTeam(team)}
-                          >
-                            Sửa
-                          </button>
+                          <div className="hr-row-actions">
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() => onEditTeam(team)}
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary danger-btn"
+                              disabled={busy}
+                              onClick={() => onDeleteTeam(team)}
+                            >
+                              Xoá
+                            </button>
+                          </div>
                         ) : null}
                       </td>
                     </tr>
@@ -2556,17 +2594,62 @@ function RecordEditor({
   onSave: (kind: Kind, record: Record<string, unknown>) => Promise<void>;
 }) {
   const labels = { teams: "team", projects: "dự án", tasks: "công việc" };
-  const editableTeams = board.teams.filter((t) => t.canEdit);
-  const defaultTeam =
-    item.teamId ||
-    presets?.teamId ||
-    (byId(board.teams, filters.team)?.canEdit ? filters.team : "") ||
-    editableTeams[0]?.id ||
-    "";
 
   const [name, setName] = useState(item.name || "");
   const [leader, setLeader] = useState(item.leader || "");
-  const [teamId, setTeamId] = useState(defaultTeam);
+
+  // Tasks & projects: team options come from the Team HR column (HrStaff.hrTeams).
+  const usesTeamNames = kind === "tasks" || kind === "projects";
+  const taskTeamOptions = useMemo(() => {
+    if (!usesTeamNames) return [] as string[];
+    const used = new Set<string>();
+    board.people.forEach((p) => {
+      if (p.active) p.hrTeams.forEach((t) => used.add(normalizeVi(t)));
+    });
+    const out: string[] = [];
+    for (const opt of HR_TEAM_OPTIONS) {
+      if (!used.has(normalizeVi(opt))) continue;
+      const existing = board.teams.find(
+        (t) => normalizeVi(t.name) === normalizeVi(opt),
+      );
+      // Non-admins cannot create teams; they only see ones they can manage.
+      if (!board.user.admin && !existing?.canEdit) continue;
+      out.push(opt);
+    }
+    // Also list teams created via "Tạo team" (Team & nhân sự → tab teams).
+    for (const t of board.teams) {
+      if (!t.canEdit) continue;
+      if (out.some((o) => normalizeVi(o) === normalizeVi(t.name))) continue;
+      out.push(t.name);
+    }
+    // Keep the current team selectable when editing an older task.
+    const current = item.teamId ? byId(board.teams, item.teamId) : undefined;
+    if (
+      current &&
+      !out.some((o) => normalizeVi(o) === normalizeVi(current.name))
+    ) {
+      out.push(current.name);
+    }
+    return out;
+  }, [usesTeamNames, board.people, board.teams, board.user.admin, item.teamId]);
+  const [teamName, setTeamName] = useState(() => {
+    if (!usesTeamNames) return "";
+    const current = item.teamId ? byId(board.teams, item.teamId)?.name : "";
+    const preset = presets?.teamId ? byId(board.teams, presets.teamId)?.name : "";
+    const filtered = filters.team ? byId(board.teams, filters.team)?.name : "";
+    for (const candidate of [current, preset, filtered]) {
+      if (
+        candidate &&
+        taskTeamOptions.some((o) => normalizeVi(o) === normalizeVi(candidate))
+      ) {
+        return candidate;
+      }
+    }
+    return taskTeamOptions[0] || "";
+  });
+  const effectiveTeamId =
+    board.teams.find((t) => normalizeVi(t.name) === normalizeVi(teamName))?.id ||
+    "";
   const [projectId, setProjectId] = useState(
     item.projectId || presets?.projectId || filters.project || "",
   );
@@ -2580,10 +2663,12 @@ function RecordEditor({
   const [personQuery, setPersonQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const projectsForTeam = board.projects.filter((p) => p.teamId === teamId);
+  const projectsForTeam = board.projects.filter(
+    (p) => p.teamId === effectiveTeamId,
+  );
   const parents = board.tasks.filter(
     (t) =>
-      t.teamId === teamId &&
+      t.teamId === effectiveTeamId &&
       t.projectId === projectId &&
       !t.parentId &&
       t.id !== item.id,
@@ -2591,7 +2676,18 @@ function RecordEditor({
 
   const candidates = useMemo(() => {
     const selected = new Set(people);
-    const list = board.people.filter((p) => p.active || selected.has(p.email));
+    // Only Team HR names filter people; custom teams show all active staff.
+    const teamKey =
+      usesTeamNames &&
+      HR_TEAM_OPTIONS.some((o) => normalizeVi(o) === normalizeVi(teamName))
+        ? normalizeVi(teamName)
+        : "";
+    const list = board.people.filter((p) => {
+      if (selected.has(p.email)) return true;
+      if (!p.active) return false;
+      if (!teamKey) return true;
+      return p.hrTeams.some((t) => normalizeVi(t) === teamKey);
+    });
     people.forEach((email) => {
       if (!list.some((p) => p.email === email)) {
         list.push({
@@ -2605,7 +2701,7 @@ function RecordEditor({
       }
     });
     return list;
-  }, [board.people, people]);
+  }, [board.people, people, usesTeamNames, teamName]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -2625,7 +2721,7 @@ function RecordEditor({
           updated: item.updated || "",
           name,
           description,
-          teamId,
+          teamName,
           people,
           start,
           due,
@@ -2636,7 +2732,7 @@ function RecordEditor({
           updated: item.updated || "",
           name,
           description,
-          teamId,
+          teamName,
           projectId,
           parentId,
           status,
@@ -2710,16 +2806,16 @@ function RecordEditor({
               {kind === "tasks" ? "Phòng ban / Team *" : "Team"}
               <select
                 required
-                value={teamId}
+                value={teamName}
                 onChange={(e) => {
-                  setTeamId(e.target.value);
+                  setTeamName(e.target.value);
                   setProjectId("");
                   setParentId("");
                 }}
               >
-                {editableTeams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
+                {taskTeamOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
                   </option>
                 ))}
               </select>
