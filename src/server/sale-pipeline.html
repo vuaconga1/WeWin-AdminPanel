@@ -106,6 +106,12 @@ input{max-width:100%}.muted{color:#546579;font-size:13px}.barheading{font-size:1
 .staffplot svg{min-width:300px}.staffplot{overflow-x:auto}.topline{gap:2px}.action{min-height:44px}.plot .axis{font-size:14px}
 .actions-grid{grid-template-columns:1fr}
 }
+#low-panel input{width:min(100%,285px);min-height:44px}
+#low-panel .choices button{min-height:44px}
+#low-panel summary{cursor:pointer;padding:12px 0;font-weight:600;color:#744609}
+#low-panel .scroll{max-height:380px}
+#low-panel small{display:block;color:#536176}
+#low-panel strong{font-variant-numeric:tabular-nums}
 </style></head>
 <body>
 <main>
@@ -477,11 +483,50 @@ async function ensureOverviewDetails(){
   }
   paintOverviewBranchPanels();
 }
+let lowData=null, lowCampus='', lowQuery='', lowAll=false;
+function lowPanel(){
+  return '<article class="panel" id="low-panel">'+panelHead('Lớp cần bổ sung học viên','Sĩ số đang học từ Học vụ, không tính lớp Tutor.')+
+    '<div class="tabletools"><div class="choices panel-tabs">'+['',...BRANCHES].map(k=>
+      '<button data-campus="'+esc(k)+'" aria-pressed="'+(k===lowCampus)+'">'+esc(k||'Tất cả cơ sở')+'</button>').join('')+
+    '</div><input aria-label="Tìm tên lớp, mã lớp hoặc giáo viên" id="low-query" type="search" value="'+esc(lowQuery)+'" placeholder="Tên lớp, mã lớp, giáo viên"></div>'+
+    '<div id="low-body" aria-live="polite"></div></article>';
+}
+function drawLow(){
+  const target=document.getElementById('low-body');
+  if(!target)return;
+  if(!lowData){target.textContent='Đang đọc sĩ số…';return;}
+  if(lowData.error){target.textContent='Không tải được sĩ số. Bấm Làm mới để thử lại.';return;}
+  const scope=lowData.branches.filter(b=>!lowCampus||b.branch===lowCampus);
+  const counts=scope.map(b=>{
+    if(!b.updatedAt)return esc(b.branch)+(b.error?': Lỗi đọc dữ liệu':': Chưa có dữ liệu Học vụ');
+    const at=new Date(b.updatedAt);
+    return '<strong>'+esc(b.branch)+': '+b.rows.length+' lớp dưới 5</strong> · '+esc(at.toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}))+
+      (Date.now()-at.getTime()>900000?' (dữ liệu cũ)':'')+(b.unverified?' · '+b.unverified+' lớp chưa xác minh':'');
+  }).join('<br>');
+  if(!scope.some(b=>b.updatedAt)){target.innerHTML=counts;return;}
+  const found=scope.flatMap(b=>b.rows).filter(r=>normalize([r.name,r.code,r.teacher].join(' ')).includes(normalize(lowQuery.trim())))
+    .sort((a,b)=>a.size-b.size||a.name.localeCompare(b.name,'vi'));
+  const few=found.filter(r=>r.size), zero=found.filter(r=>!r.size);
+  const render=rows=>table(['Lớp / Mã lớp','Cơ sở','Giáo viên','Lịch học','Sĩ số'],rows.map(r=>
+    '<tr><td><strong>'+esc(r.name)+'</strong><small>'+esc(r.code)+'</small></td><td>'+esc(r.branch)+'</td><td>'+esc(r.teacher||'—')+'</td><td>'+esc(r.schedule||'—')+'</td><td><strong>'+r.size+'</strong></td></tr>').join(''));
+  target.innerHTML='<p>'+counts+'</p>'+(few.length?render(lowAll?few:few.slice(0,10)):note('Không có lớp 1–4 học viên phù hợp.'))+
+    (few.length>10?'<button class="action ghost" id="low-more">'+(lowAll?'Thu gọn':'Xem tất cả '+few.length+' lớp')+'</button>':'')+
+    (zero.length?'<details><summary>Chưa ghi nhận học viên ('+zero.length+') · Cần xác minh</summary>'+render(zero)+'</details>':'');
+}
+async function loadLow(id){
+  try{
+    const res=await fetch('/api/admin/sale-pipeline/low-enrollment',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(12000)});
+    if(!res.ok)throw Error();
+    const value=await res.json();
+    if(id===revision)lowData=value;
+  }catch{if(id===revision)lowData={error:true};}
+  if(id===revision)drawLow();
+}
 function overview(ds){
   const sum=ds.length===2?ds.reduce((s,d)=>({revenue:s.revenue+d.revenue,registered:s.registered+d.registered,renewed:s.renewed+d.renewed,totalLead:s.totalLead+d.totalLead,mkt:s.mkt+d.mkt}),{revenue:0,registered:0,renewed:0,totalLead:0,mkt:0}):null;
-  if(!ds.length)return stats(null)+note('Chưa có dữ liệu hai cơ sở. Chọn Làm mới để thử lại.');
+  if(!ds.length)return stats(null)+note('Chưa có dữ liệu hai cơ sở. Chọn Làm mới để thử lại.')+lowPanel();
   const rows=ds.map(d=>'<tr><td><button class="branchlink" data-jump="'+esc(d.branch)+'">'+esc(d.branch)+' ↗</button></td><td>'+money(d.revenue)+'</td><td>'+fmt(d.registered)+'</td><td>'+fmt(d.renewed)+'</td><td>'+fmt(d.totalLead)+'</td></tr>').join('');
-  return stats(sum)+(sum?'':note('Chưa đủ hai cơ sở để tính tổng.'))+
+  return stats(sum)+(sum?'':note('Chưa đủ hai cơ sở để tính tổng.'))+lowPanel()+
     '<div class="grid grid-wide">'+
       '<article class="panel">'+efficiency(ds)+'</article>'+
       panel('Tỷ lệ chuyển đổi Lead','Theo snapshot hiện có',leadConversion(sum||ds[0]))+
@@ -553,6 +598,8 @@ async function select(next){
   const id=++revision;
   view=next; page=0; filter=''; activeGroup=0; currentDetail=null;
   if(next==='Tổng quan'){
+    lowData=null;
+    void loadLow(id);
     detailByBranch={};
     overviewDetailRevision++;
   }
@@ -569,7 +616,7 @@ async function select(next){
   if(currentDetail) detailByBranch[currentDetail.branch]=currentDetail;
   holder.innerHTML=errs.map(note).join('')+(view==='Tổng quan'?overview(loaded):currentDetail?detail(currentDetail):'');
   if(currentDetail)drawRows();
-  if(view==='Tổng quan') void ensureOverviewDetails();
+  if(view==='Tổng quan'){drawLow();void ensureOverviewDetails();}
   if(pendingScroll==='staff'){
     pendingScroll=null;
     requestAnimationFrame(()=>{
@@ -578,7 +625,10 @@ async function select(next){
     });
   }
 }
-document.addEventListener('input',e=>{if(e.target.id==='query'){filter=e.target.value;page=0;drawRows();}});
+document.addEventListener('input',e=>{
+  if(e.target.id==='query'){filter=e.target.value;page=0;drawRows();}
+  if(e.target.id==='low-query'){lowQuery=e.target.value;lowAll=false;drawLow();}
+});
 document.addEventListener('change',e=>{
   if(e.target.id==='range'){
     // UI-only range; keep snapshot data
@@ -588,6 +638,12 @@ document.addEventListener('change',e=>{
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-modal-backdrop]')===e.target){closeModal();return;}
   const b=e.target.closest('button,a');if(!b)return;
+  if(b.dataset.campus!==undefined){
+    lowCampus=b.dataset.campus;lowAll=false;
+    document.querySelectorAll('#low-panel [data-campus]').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
+    drawLow();return;
+  }
+  if(b.id==='low-more'){lowAll=!lowAll;drawLow();document.getElementById('low-more')?.focus();return;}
   if(b.dataset.closeModal!==undefined){closeModal();return;}
   if(b.dataset.openSale){openSaleApp(b.dataset.openSale);return;}
   if(b.dataset.assignBranch){
@@ -612,7 +668,7 @@ document.addEventListener('click',e=>{
     chartRange=b.dataset.chartRange;
     holder.innerHTML=(view==='Tổng quan'?overview(loaded):currentDetail?detail(currentDetail):'');
     if(currentDetail)drawRows();
-    if(view==='Tổng quan') void ensureOverviewDetails();
+    if(view==='Tổng quan'){drawLow();void ensureOverviewDetails();}
     return;
   }
   if(b.dataset.view||b.dataset.jump||b.id==='refresh')select(b.dataset.view||b.dataset.jump||view);

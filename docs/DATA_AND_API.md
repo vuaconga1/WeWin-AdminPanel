@@ -197,3 +197,6 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 3. Guard + Zod + `Cache-Control` đúng chưa?
 4. Outbound có timeout chưa?
 5. `npm run typecheck` (+ `db:migrate` / `db:deploy` nếu có migration).
+### Sale Pipeline: lớp cần bổ sung
+
+`GET /api/admin/sale-pipeline/low-enrollment` dùng `requireSalePipelineApi`, chỉ đọc hai bản directory ACA mới nhất. Loại tên chứa Tutor, lớp chưa xác minh và lớp từ 5 học viên. Không trả roster, ID file hay kết quả học tập. Nhóm 0 cần xác minh (thiếu mã, chưa bắt đầu...); nếu nguồn thiếu thì không suy ra sĩ số. Chạy `node --import tsx --test docs/sale-pipeline/test-low-enrollment.ts`.
