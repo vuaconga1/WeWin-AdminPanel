@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function POST(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

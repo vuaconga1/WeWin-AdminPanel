@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { isTeachingRole, isTeachingAllowedPath } from "@/lib/roles";
 import {
   defaultHomePath,
   getSessionUser,
@@ -12,10 +13,14 @@ import {
  * Guard RSC pages for panel operators.
  * Unauthenticated users go to local /login.
  * ACCOUNTANT is limited to Sale Pipeline home and Contracts.
+ * TEACHER / TA are limited to overview, class directory, schedule and tickets.
  */
 export async function requirePanelPage(returnPath: string) {
   const user = await getSessionUser();
   if (user && isPanelRole(user.role)) {
+    if (isTeachingRole(user.role) && !isTeachingAllowedPath(returnPath)) {
+      redirect(defaultHomePath(user.role));
+    }
     if (
       isAccountantRole(user.role) &&
       !isAccountantAllowedPath(returnPath)

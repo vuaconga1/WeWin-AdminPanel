@@ -30,7 +30,7 @@ export function invalidInput(error: z.ZodError) {
 }
 
 export async function authPanel() {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   return auth.ok
     ? { user: auth.user, error: null }
     : { user: null, error: errorJson(auth.code, auth.status) };

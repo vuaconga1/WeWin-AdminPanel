@@ -64,6 +64,11 @@ export async function GET(request: Request) {
 
 ### Headers
 
+`requirePanelApi()` từ chối `TEACHER` / `TA` mặc định. Chỉ các endpoint tickets,
+lịch làm việc, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
+Sidebar notices cho GV/TA chỉ tính tickets; các slice Workspace/Zalo/products trả rỗng.
+Trang chủ GV/TA là `HubHome` với `teachingOnly` (tab Tổng quan + Lịch làm việc; không Chat History, thẻ nền tảng không link). `/api/dashboard` mở cho GV/TA vì chỉ trả số liệu tổng hợp. Học vụ `/academic` + `/api/admin/academic` mở qua `canViewAcademic`.
+
 | Loại endpoint | Cache-Control |
 |---|---|
 | Auth, ghi, admin, tickets, SSO, workspace mutate | `private, no-store` |

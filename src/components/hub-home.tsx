@@ -258,12 +258,14 @@ function parseHomeTab(
   value: string | null,
   canViewSalePipeline: boolean,
   salePipelineOnly = false,
+  teachingOnly = false,
 ): HubSection {
   if (salePipelineOnly) return "sale-pipeline";
   if (
     value &&
     (HOME_TABS as readonly string[]).includes(value) &&
-    (value !== "sale-pipeline" || canViewSalePipeline)
+    (value !== "sale-pipeline" || canViewSalePipeline) &&
+    (!teachingOnly || value === "placement" || value === "working-schedule")
   ) {
     return value as HubSection;
   }
@@ -277,16 +279,19 @@ function displayCount(value: number | null | undefined): string {
 export function HubHome({
   canViewSalePipeline = true,
   salePipelineOnly = false,
+  teachingOnly = false,
 }: {
   canViewSalePipeline?: boolean;
   /** ACCOUNTANT: only Sale Pipeline tab is available. */
   salePipelineOnly?: boolean;
+  /** TEACHER / TA: overview + schedule only; no chats and no product links. */
+  teachingOnly?: boolean;
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
   const [section, setSection] = useState<HubSection>(() =>
-    parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly),
+    parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly),
   );
   const [platformQuery, setPlatformQuery] = useState("");
   const [platformCategory, setPlatformCategory] = useState<
@@ -301,12 +306,12 @@ export function HubHome({
   );
 
   useEffect(() => {
-    const next = parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly);
+    const next = parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly);
     if (next !== section) setSection(next);
     if (tabParam !== next) {
       window.history.replaceState(null, "", `${pathname}?tab=${next}`);
     }
-  }, [tabParam, canViewSalePipeline, salePipelineOnly, section, pathname]);
+  }, [tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly, section, pathname]);
 
   const [data, setData] = useState<DashboardOverview | null>(() =>
     peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY),
@@ -425,7 +430,7 @@ export function HubHome({
     ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
     : [
         { id: "placement", label: "Tổng quan" },
-        { id: "chats", label: "Chat History" },
+        ...(teachingOnly ? [] : [{ id: "chats", label: "Chat History" }]),
         ...(canViewSalePipeline
           ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
           : []),
@@ -518,7 +523,7 @@ export function HubHome({
         key={refreshKey}
         className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-5 sm:p-6"
       >
-        {section === "chats" ? <FastbotsChats hideHero /> : null}
+        {!teachingOnly && section === "chats" ? <FastbotsChats hideHero /> : null}
 
         {canViewSalePipeline && section === "sale-pipeline" ? (
           <section className="overflow-hidden rounded-xl border border-wewin-border bg-white shadow-sm">
@@ -612,7 +617,9 @@ export function HubHome({
                     Learning Platforms – Hệ sinh thái học tập
                   </h2>
                   <p className="text-xs text-zinc-500">
-                    Click từng nền tảng để xem chi tiết
+                    {teachingOnly
+                      ? "Số liệu tổng hợp theo từng nền tảng"
+                      : "Click từng nền tảng để xem chi tiết"}
                   </p>
                 </div>
               </header>
@@ -693,6 +700,13 @@ export function HubHome({
                           </span>
                         </>
                       );
+                      if (teachingOnly) {
+                        return (
+                          <div key={p.id} className={className}>
+                            {body}
+                          </div>
+                        );
+                      }
                       if (p.adminHref) {
                         return (
                           <Link
@@ -992,7 +1006,11 @@ export function HubHome({
                         className="border-t border-zinc-100 hover:bg-zinc-50/80"
                       >
                         <td className="px-4 py-3">
-                          {p.adminHref ? (
+                          {teachingOnly ? (
+                            <span className="font-semibold text-zinc-800">
+                              {p.title}
+                            </span>
+                          ) : p.adminHref ? (
                             <Link
                               href={p.adminHref}
                               className="font-semibold text-wewin-navy hover:underline"

@@ -8,7 +8,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET() {
   const started = performance.now();
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return jsonResponse(
       { code: auth.code },

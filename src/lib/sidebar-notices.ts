@@ -2,7 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import { PRODUCT_IDS, type ProductId } from "@/lib/products";
-import { isAdminRole } from "@/lib/roles";
+import { isAdminRole, isTeachingRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
 import {
   canAccessZalo,
@@ -88,6 +88,13 @@ async function sumZaloDeskUnread(user: SessionUser): Promise<number> {
 export async function getSidebarNotices(
   user: SessionUser,
 ): Promise<SidebarNotices> {
+  if (isTeachingRole(user.role)) {
+    const [work, news] = await Promise.all([
+      countUnseenBugTickets(user.id),
+      prisma.featureAnnouncement.count({ where: { reads: { none: { userId: user.id } } } }),
+    ]);
+    return { workspace: EMPTY, tickets: { work, news }, zalo: EMPTY, zaloOa: 0, zaloDesk: 0, products: {} };
+  }
   const email = normalizeEmail(user.email || "");
   const openTasks = {
     status: { not: "done" as const },

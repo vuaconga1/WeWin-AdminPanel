@@ -1,3 +1,4 @@
+import "server-only";
 import { prisma } from "@/lib/db";
 import { getHeadcounts, type Branch, type Classroom, type Packet, type Table } from "./contract";
 import { summarizeClass } from "./metrics";

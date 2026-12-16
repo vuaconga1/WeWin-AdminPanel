@@ -5,6 +5,7 @@ import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import { canViewSalePipeline, isAccountantRole } from "@/lib/session";
+import { isTeachingRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function HomePage() {
         <HubHome
           canViewSalePipeline={canViewSalePipeline(user.role)}
           salePipelineOnly={salePipelineOnly}
+          teachingOnly={isTeachingRole(user.role)}
         />
       </Suspense>
     </AdminShell>

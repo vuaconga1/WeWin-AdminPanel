@@ -38,14 +38,29 @@ export function isLeaderRole(role: string | null | undefined): boolean {
   return role === "LEADER";
 }
 
-/** Teacher — panel login; product features TBD. */
+/** Teacher — dashboard overview (no chats), academic lookup, schedule and IT Tickets. */
 export function isTeacherRole(role: string | null | undefined): boolean {
   return role === "TEACHER";
 }
 
-/** Teaching assistant — panel login; product features TBD. */
+/** Teaching assistant — same panel scope as teachers. */
 export function isTaRole(role: string | null | undefined): boolean {
   return role === "TA";
+}
+
+export function isTeachingRole(role: string | null | undefined): boolean {
+  return isTeacherRole(role) || isTaRole(role);
+}
+
+/** Shared by page guards and the post-login redirect. */
+export function isTeachingAllowedPath(path: string): boolean {
+  const bare = path.split("?")[0];
+  return (
+    bare === "/" ||
+    bare === "/academic" ||
+    bare === "/working-schedule" ||
+    bare === "/tickets"
+  );
 }
 
 /** Roles that sync into Workspace HR directory (non-admin operators). */

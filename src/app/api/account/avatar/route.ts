@@ -26,7 +26,7 @@ function avatarHeaders(meta: { mimeType: string; updatedAt: string }) {
  * Missing avatar → 204 (not 404) so DevTools does not spam "Failed to load resource".
  */
 export async function HEAD() {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return new NextResponse(null, {
       status: auth.status,
@@ -45,7 +45,7 @@ export async function HEAD() {
 }
 
 export async function GET(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -75,7 +75,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -135,7 +135,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE() {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ allowTeaching: true });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

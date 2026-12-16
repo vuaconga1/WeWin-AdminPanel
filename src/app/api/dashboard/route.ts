@@ -11,7 +11,8 @@ const NO_STORE = { "Cache-Control": "private, max-age=45" };
 export async function GET(request: Request) {
   const started = performance.now();
   try {
-    const auth = await requirePanelApi();
+    // Teaching roles get the aggregate-only overview (counts, no PII).
+    const auth = await requirePanelApi({ allowTeaching: true });
     if (!auth.ok) {
       return NextResponse.json(
         { code: auth.code },

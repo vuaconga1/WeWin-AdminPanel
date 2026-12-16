@@ -27,6 +27,7 @@ import {
   isLeaderRole,
   isTaRole,
   isTeacherRole,
+  isTeachingRole,
 } from "@/lib/roles";
 import type { ProductId, ProductLink } from "@/lib/products";
 import { getMessages, t } from "@/i18n/get-messages";
@@ -53,6 +54,7 @@ const SIDEBAR_NOTICES_TTL_MS = 45_000;
 
 type ActiveNav =
   | "home"
+  | "working-schedule"
   | "academic"
   | "contracts"
   | "workspace"
@@ -194,6 +196,7 @@ export function AdminShell({
   const isLeader = isLeaderRole(user.role);
   const isTeacher = isTeacherRole(user.role);
   const isTa = isTaRole(user.role);
+  const isTeaching = isTeachingRole(user.role);
   const showContracts = canViewContracts(user.role);
   const showZalo = canAccessZalo(user.role);
   const showZaloCampus = canAccessZaloCampusSlots(user.role);
@@ -224,7 +227,7 @@ export function AdminShell({
             : isAca
               ? t(m, "accountStatusAca")
               : t(m, "accountStatusOffice");
-  const navProducts = isAccountant ? [] : products;
+  const navProducts = isAccountant || isTeaching ? [] : products;
   const initials =
     displayName
       .split(/\s+/)
@@ -253,9 +256,9 @@ export function AdminShell({
         key={opts.key}
         href={opts.href}
         prefetch={false}
-        onMouseEnter={() => prefetchNavData(opts.href)}
+        onMouseEnter={() => { if (!isTeaching) prefetchNavData(opts.href); }}
         onMouseLeave={() => cancelPrefetchNav(opts.href)}
-        onFocus={() => prefetchNavData(opts.href)}
+        onFocus={() => { if (!isTeaching) prefetchNavData(opts.href); }}
         onBlur={() => cancelPrefetchNav(opts.href)}
         onClick={() => setOpen(false)}
         className={navItemClass(opts.itemActive)}
@@ -316,7 +319,10 @@ export function AdminShell({
             title: isAccountant ? t(m, "navSalePipeline") : t(m, "navHome"),
             icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
           })}
-          {!isAccountant
+          {isTeaching
+            ? renderNavItem({ href: "/working-schedule", itemActive: active === "working-schedule", title: "Lịch làm việc", icon: <Briefcase className="h-4 w-4" aria-hidden /> })
+            : null}
+          {!isAccountant && !isTeaching
             ? renderNavItem({
                 href: "/workspace",
                 itemActive: active === "workspace",
@@ -326,7 +332,7 @@ export function AdminShell({
                 noticeKind: "workspace",
               })
             : null}
-          {!isAccountant && (isAdmin || isAca || isLeader)
+          {!isAccountant && (isAdmin || isAca || isLeader || isTeaching)
             ? renderNavItem({
                 href: "/academic",
                 itemActive: active === "academic",
@@ -390,7 +396,7 @@ export function AdminShell({
             </>
           ) : null}
 
-          {!isAccountant ? (
+          {!isAccountant && !isTeaching ? (
             <p className="mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
               {t(m, "navAdminProducts")}
             </p>
@@ -442,7 +448,7 @@ export function AdminShell({
             {headerCenter}
           </div>
 
-          <PanelTaskNotifications />
+          {!isTeaching ? <PanelTaskNotifications /> : null}
 
           <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 sm:inline-flex">
             <Globe className="h-3.5 w-3.5 text-wewin-gold" aria-hidden />

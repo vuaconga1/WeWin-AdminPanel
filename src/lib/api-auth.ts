@@ -1,3 +1,4 @@
+import { isTeachingRole } from "@/lib/roles";
 import {
   canViewSalePipeline,
   getSessionUser,
@@ -6,13 +7,14 @@ import {
   type SessionUser,
 } from "@/lib/session";
 
-export async function requirePanelApi(): Promise<
+/** Teaching roles must be explicitly enabled by a permitted feature. */
+export async function requirePanelApi(options: { allowTeaching?: boolean } = {}): Promise<
   | { ok: true; user: SessionUser }
   | { ok: false; status: 401 | 403; code: string }
 > {
   const user = await getSessionUser();
   if (!user) return { ok: false, status: 401, code: "LOGIN_REQUIRED" };
-  if (!isPanelRole(user.role)) {
+  if (!isPanelRole(user.role) || (isTeachingRole(user.role) && !options.allowTeaching)) {
     return { ok: false, status: 403, code: "FORBIDDEN_ROLE" };
   }
   return { ok: true, user };

@@ -18,9 +18,9 @@ enum AdminRole {
   ACCOUNTANT
   /// Full panel except /admin and /admin/accounts.
   LEADER
-  /// Teacher — panel login; features TBD.
+  /// Teacher — dashboard overview (no chats), academic lookup, working schedule and IT Tickets.
   TEACHER
-  /// Teaching assistant — panel login; features TBD.
+  /// Teaching assistant — same limited panel scope as Teacher.
   TA
 }
 

@@ -6,6 +6,8 @@ import {
   defaultHomePath,
   isNonAdminPanelRole,
   isPanelRole,
+  isTeachingRole,
+  isTeachingAllowedPath,
 } from "@/lib/roles";
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -27,6 +29,7 @@ function resolvePostLoginPath(
   role: string | null | undefined,
   nextPath: string,
 ): string {
+  if (isTeachingRole(role) && !isTeachingAllowedPath(nextPath)) return defaultHomePath(role);
   if (isNonAdminPanelRole(role) && nextPath.startsWith("/admin")) {
     return defaultHomePath(role);
   }
