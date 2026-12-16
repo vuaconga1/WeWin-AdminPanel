@@ -1,7 +1,5 @@
 import "server-only";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { withSyncTimeout } from "./sync-timeout";
 import { SyncEventType, type API, type SyncEvent } from "zca-js";
 import { prisma } from "@/lib/db";
 import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
@@ -13,6 +11,9 @@ export type PhoneSyncPhase = NonNullable<ZaloDeskAccountDto["phoneSyncPhase"]>;
 
 type Runtime = {
   api: API | null;
+  ready: boolean;
+  cancel: AbortController;
+  autoTimer?: ReturnType<typeof setTimeout>;
   phase: PhoneSyncPhase | "idle";
   detail: string | null;
   inserted: number;
@@ -73,6 +74,8 @@ function ensure(accountId: string): Runtime {
   if (!rt) {
     rt = {
       api: null,
+      ready: false,
+      cancel: new AbortController(),
       phase: "idle",
       detail: null,
       inserted: 0,
@@ -159,6 +162,10 @@ export function cancelPhoneSync(accountId: string): void {
   const rt = runtimes().get(accountId);
   if (!rt) return;
   clearConfirmTimer(rt);
+  clearTimeout(rt.autoTimer);
+  rt.cancel.abort();
+  rt.privateKey = "";
+  chains().delete(accountId);
   const api = rt.api;
   const publicKey = rt.publicKeyBase64;
   if (
@@ -173,31 +180,20 @@ export function cancelPhoneSync(accountId: string): void {
   runtimes().delete(accountId);
 }
 
-function armConfirmTimeout(accountId: string): void {
-  const rt = ensure(accountId);
+function armTransferTimeout(accountId: string, rt: Runtime): void {
   clearConfirmTimer(rt);
+  const phase = rt.phase;
+  const key = rt.publicKeyBase64;
   rt.confirmTimer = setTimeout(() => {
     void enqueue(accountId, async () => {
-      const current = runtimes().get(accountId);
-      if (!current || current.phase !== "awaiting_confirm") return;
-      const api = current.api;
-      const publicKey = current.publicKeyBase64;
-      clearConfirmTimer(current);
-      if (api && publicKey) {
-        await api
-          .cancelPullMobile({
-            public_key: publicKey,
-            pc_name: current.pcName || PC_NAME,
-          })
-          .catch(() => undefined);
-      }
-      current.phase = "error";
-      current.detail =
-        "Hết thời gian chờ. Mở Zalo trên điện thoại và bấm Đồng bộ lại.";
-      current.privateKey = "";
+      if (rt.cancel.signal.aborted || rt.phase !== phase || rt.publicKeyBase64 !== key) return;
+      rt.phase = "error";
+      rt.detail = "Hết thời gian chờ. Mở Zalo trên điện thoại và bấm Đồng bộ lại.";
+      rt.privateKey = "";
+      void rt.api?.cancelPullMobile({ public_key: key, pc_name: rt.pcName }).catch(() => undefined);
       await publishPhoneState(accountId);
-    });
-  }, CONFIRM_TIMEOUT_MS);
+    }).catch(() => undefined);
+  }, phase === "packaging" ? 180_000 : CONFIRM_TIMEOUT_MS);
 }
 
 async function beginPull(
@@ -208,9 +204,9 @@ async function beginPull(
     return { started: false, skipped: true, reason: "disabled" };
   }
   const rt = ensure(accountId);
-  if (!rt.api) return { started: false, reason: "not_connected" };
+  if (!rt.api || !rt.ready) return { started: false, reason: "not_connected" };
   const replaceConfirm =
-    (Boolean(opts.tempKey) || Boolean(opts.force)) &&
+    Boolean(opts.tempKey) &&
     rt.phase === "awaiting_confirm";
   if (busy(rt) && !replaceConfirm) {
     return { started: false, reason: "in_flight" };
@@ -219,19 +215,30 @@ async function beginPull(
     return { started: false, skipped: true, reason: "cooldown" };
   }
 
-  if (rt.publicKeyBase64 && rt.phase === "awaiting_confirm") {
-    await rt.api
-      .cancelPullMobile({
-        public_key: rt.publicKeyBase64,
-        pc_name: rt.pcName || PC_NAME,
-      })
-      .catch(() => undefined);
+  if (rt.cancel.signal.aborted || !rt.ready) return { started: false, reason: "not_connected" };
+  clearTimeout(rt.autoTimer);
+  clearConfirmTimer(rt);
+  if (replaceConfirm && rt.publicKeyBase64) {
+    void rt.api.cancelPullMobile({
+      public_key: rt.publicKeyBase64, pc_name: rt.pcName,
+    }).catch(() => undefined);
   }
 
-  const session = await rt.api.requestSyncFromPhone({
-    pcName: PC_NAME,
-    tempKey: opts.tempKey || "",
-  });
+  let session;
+  try {
+    session = await withSyncTimeout(rt.api.requestSyncFromPhone({
+      pcName: PC_NAME,
+      tempKey: opts.tempKey || "",
+    }), 12_000);
+  } catch {
+    if (rt.cancel.signal.aborted) return { started: false, reason: "not_connected" };
+    rt.phase = "error";
+    rt.detail = "Không gửi được yêu cầu đồng bộ. Kiểm tra kết nối Zalo rồi thử lại.";
+    rt.privateKey = "";
+    await publishPhoneState(accountId);
+    return { started: false, reason: "request_failed" };
+  }
+  if (rt.cancel.signal.aborted) return { started: false, reason: "not_connected" };
   rt.privateKey = session.privateKey;
   rt.publicKeyBase64 = session.publicKeyBase64;
   rt.pcName = session.pcName || PC_NAME;
@@ -245,8 +252,8 @@ async function beginPull(
     rt.phase = "awaiting_confirm";
     rt.detail =
       "Mở Zalo trên điện thoại và bấm xác nhận đồng bộ tin nhắn (WeWIN).";
-    armConfirmTimeout(accountId);
   }
+  armTransferTimeout(accountId, rt);
   console.info(
     `[zalo-desk] phone sync requested account=${accountId} tempKey=${Boolean(opts.tempKey)}`,
   );
@@ -311,11 +318,12 @@ async function importFromEvent(
 
   rt.phase = "importing";
   rt.detail = "Đang tải tin nhắn cũ từ điện thoại…";
-  await publishPhoneState(accountId);
-
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wewin-zalo-sync-"));
+  const signal = rt.cancel.signal;
+  const importController = new AbortController();
   try {
-    const dl = await api.getSyncData({
+    await publishPhoneState(accountId);
+    if (signal.aborted) return;
+    const dl = await withSyncTimeout(api.getSyncData({
       url: event.data.url,
       encrypted_key: event.data.encrypted_key,
       file_name: "backup.db.crypt",
@@ -323,32 +331,44 @@ async function importFromEvent(
       checksum_code: event.data.checksum_code,
       from_seq_id: event.data.from_seq_id,
       is_full_transfer: event.data.is_full_transfer,
-      savePath: dir,
-    });
-    if (!dl.success || !dl.data?.file_path) {
-      throw new Error(dl.error || "DOWNLOAD_FAILED");
+      returnStream: true,
+    }), 20_000);
+    if (!dl.success || !dl.stream?.stream) throw new Error("DOWNLOAD_FAILED");
+    const reader = dl.stream.stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const deadline = Date.now() + 90_000;
+    try {
+      while (!signal.aborted) {
+        const { done, value } = await withSyncTimeout(reader.read(), Math.max(1, deadline - Date.now()));
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxCryptBytes()) throw new Error("PHONE_SYNC_TOO_LARGE");
+        chunks.push(value);
+      }
+    } finally {
+      void reader.cancel().catch(() => undefined);
     }
-    const resolved = path.resolve(dl.data.file_path);
-    const root = path.resolve(dir);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
-      throw new Error("UNSAFE_SYNC_PATH");
-    }
-    const cryptBytes = await fs.readFile(resolved);
+    if (signal.aborted) return;
+    const cryptBytes = Buffer.concat(chunks, total);
     const privateKey = rt.privateKey;
-    const { inserted, updated } = await importPhoneBackup({
+    const importSignal = AbortSignal.any([signal, importController.signal]);
+    const { inserted, updated } = await withSyncTimeout(importPhoneBackup({
       api,
       accountId,
       cryptBytes,
+      signal: importSignal,
       privateKey,
       encryptedKey: event.data.encrypted_key,
       maxPlainBytes: maxCryptBytes() * 4,
       onProgress: (detail) => {
         const current = runtimes().get(accountId);
-        if (!current) return;
+        if (current !== rt || importSignal.aborted) return;
         current.detail = detail;
         void publishPhoneState(accountId).catch(() => undefined);
       },
-    });
+    }), 300_000);
+    if (signal.aborted) return;
     rt.inserted = inserted;
     rt.updated = updated;
     rt.phase = "done";
@@ -362,16 +382,21 @@ async function importFromEvent(
     await markFinished(accountId, inserted);
     await publishPhoneState(accountId);
   } catch (err) {
-    console.warn("[zalo-desk] phone sync import failed", accountId, err);
+    if (signal.aborted) return;
+    importController.abort();
     const message = err instanceof Error ? err.message : String(err);
+    const reason = ["PHONE_SYNC_TOO_LARGE", "SYNC_TIMEOUT", "NO_READABLE_THREADS", "DOWNLOAD_FAILED"]
+      .includes(message) ? message : "IMPORT_FAILED";
+    console.warn("[zalo-desk] phone sync import failed", accountId, reason);
     rt.phase = "error";
-    rt.detail = message.includes("PHONE_SYNC_TOO_LARGE")
-      ? "Bản sao lưu quá lớn so với giới hạn Desk."
-      : "Không giải mã/nhập được gói tin từ điện thoại. Thử Đồng bộ lại.";
+    rt.detail = ({
+      PHONE_SYNC_TOO_LARGE: "Bản sao lưu quá lớn so với giới hạn Desk.",
+      SYNC_TIMEOUT: "Đã hết thời gian tải hoặc nhập tin nhắn. Vui lòng đồng bộ lại.",
+      NO_READABLE_THREADS: "Không đọc được hội thoại trong bản sao lưu. Vui lòng đồng bộ lại.",
+      DOWNLOAD_FAILED: "Không tải được bản sao lưu từ Zalo. Vui lòng đồng bộ lại.",
+    } as Record<string, string>)[reason] ?? "Không nhập được tin từ điện thoại. Vui lòng đồng bộ lại.";
     rt.privateKey = "";
     await publishPhoneState(accountId);
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -385,11 +410,14 @@ async function onSyncEvent(accountId: string, event: SyncEvent): Promise<void> {
     await beginPull(accountId, { tempKey });
     return;
   }
+  if (event.type === SyncEventType.UNKNOWN || !rt.privateKey || !busy(rt)) return;
+  if (event.data.public_key && event.data.public_key !== rt.publicKeyBase64) return;
   if (event.type === SyncEventType.USER_CONFIRM) {
     clearConfirmTimer(rt);
-    if (event.data.user_action === 1) {
+    if (Number(event.data.user_action) === 1) {
       rt.phase = "packaging";
       rt.detail = "Điện thoại đang đóng gói tin nhắn…";
+      armTransferTimeout(accountId, rt);
       await publishPhoneState(accountId);
       return;
     }
@@ -400,23 +428,6 @@ async function onSyncEvent(accountId: string, event: SyncEvent): Promise<void> {
     return;
   }
   if (event.type === SyncEventType.TRANSFER_ERROR) {
-    // After download/import starts (or finishes), Zalo sometimes emits a
-    // trailing transfer_error with code 0 — ignore so we keep the real status.
-    if (
-      rt.phase === "importing" ||
-      rt.phase === "done" ||
-      rt.phase === "error" ||
-      rt.phase === "declined"
-    ) {
-      console.warn(
-        "[zalo-desk] phone sync transfer_error ignored",
-        accountId,
-        rt.phase,
-        event.data.error_code,
-        event.data.error_msg,
-      );
-      return;
-    }
     clearConfirmTimer(rt);
     const msg = String(event.data.error_msg || "").trim();
     rt.phase = "error";
@@ -438,29 +449,50 @@ async function onSyncEvent(accountId: string, event: SyncEvent): Promise<void> {
   }
 }
 
-/** Listen for the phone backup handshake. Does not prompt by itself. */
-export function attachPhoneSyncListener(accountId: string, api: API): void {
+/** Give Zalo's QR opt-in event priority. Only a fresh QR login may prompt automatically. */
+export function attachPhoneSyncListener(accountId: string, api: API, qrLogin: boolean): void {
   const rt = ensure(accountId);
   rt.api = api;
+  api.listener.on("disconnected", () => {
+    rt.ready = false;
+    clearTimeout(rt.autoTimer);
+  });
+  api.listener.on("cipher_key", () => {
+    if (rt.cancel.signal.aborted || rt.ready) return;
+    rt.ready = true;
+    if (!qrLogin || !phoneSyncEnabled() || rt.phase !== "idle") return;
+    rt.autoTimer = setTimeout(() => {
+      if (rt.cancel.signal.aborted || !rt.ready || rt.phase !== "idle") return;
+      qrLogin = false;
+      void requestPhoneMessageSync(accountId, api).catch(() => {
+        console.warn("[zalo-desk] automatic phone sync failed", accountId);
+      });
+    }, 4000);
+  });
   api.listener.on("sync_event", (event: SyncEvent) => {
-    void enqueue(accountId, () => onSyncEvent(accountId, event)).catch((err) => {
-      console.warn("[zalo-desk] phone sync event failed", accountId, err);
+    if (rt.cancel.signal.aborted || !rt.ready) return;
+    if (event.type === SyncEventType.TRANSFER_AFTER_LOGIN && event.data.temp_key) {
+      clearTimeout(rt.autoTimer);
+      qrLogin = false;
+    }
+    void enqueue(accountId, async () => {
+      if (!rt.cancel.signal.aborted) await onSyncEvent(accountId, event);
+    }).catch(() => {
+      console.warn("[zalo-desk] phone sync event failed", accountId);
     });
   });
 }
 
-/**
- * Ask the phone to upload recent history (Zalo PC "sync messages" prompt).
- * QR logins that opted in arrive as tempKey and skip the confirm dialog.
- */
-export function requestPhoneMessageSync(
+export async function requestPhoneMessageSync(
   accountId: string,
   api: API,
   opts?: { force?: boolean },
 ): Promise<{ started: boolean; skipped?: boolean; reason?: string }> {
-  const rt = ensure(accountId);
-  rt.api = api;
-  return enqueue(accountId, () =>
-    beginPull(accountId, { force: Boolean(opts?.force) }),
-  );
+  const rt = runtimes().get(accountId);
+  if (!rt?.ready || rt.api !== api) return { started: false, reason: "not_connected" };
+  if (busy(rt)) return { started: false, reason: "in_flight" };
+  return enqueue(accountId, async () => {
+    if (rt.cancel.signal.aborted) return { started: false, reason: "not_connected" };
+    return beginPull(accountId, { force: Boolean(opts?.force) });
+  });
 }

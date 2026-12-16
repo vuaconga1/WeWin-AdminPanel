@@ -30,6 +30,7 @@ import {
   Send,
   Settings2,
   Smile,
+  Trash2,
   Unplug,
   Users,
   Video,
@@ -650,6 +651,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const friendsSyncedFor = useRef<string | null>(null);
+  const listRequest = useRef(0);
   const listSyncedAtRef = useRef<string | null>(null);
   const hadConvQueryRef = useRef(false);
   const dragDepthRef = useRef(0);
@@ -688,6 +690,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     return () => observer.disconnect();
   }, [selectedConvId, accountsReady, selectedAccount?.status]);
   const accountOnline = selectedAccount?.status === "CONNECTED";
+  const selectedOwnId = selectedAccount?.zaloOwnId;
   const phoneSyncPhase = selectedAccount?.phoneSyncPhase;
   const phoneSyncEmpty =
     phoneSyncPhase === "done"
@@ -753,6 +756,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   }
 
   function clearConversationUi() {
+    listRequest.current++;
     setConversations([]);
     setSelectedConvId(null);
     setMessages([]);
@@ -832,7 +836,10 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       });
     }
     const list = await accountsInflight;
-    setAccounts(list);
+    setAccounts(prev => list.map(row => {
+      const current = prev.find(a => a.id === row.id);
+      return current && current.updatedAt > row.updatedAt ? current : row;
+    }));
     return list;
   }, []);
 
@@ -841,6 +848,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       accountId: string,
       opts?: { syncFriends?: boolean; q?: string; replace?: boolean },
     ) => {
+      const requestId = ++listRequest.current;
       const syncFriends = Boolean(opts?.syncFriends);
       const q = opts?.q?.trim() || "";
       const replace = Boolean(opts?.replace) || Boolean(q) || syncFriends;
@@ -858,6 +866,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         credentials: "include",
       });
       const data = await res.json();
+      if (requestId !== listRequest.current) return;
       if (!res.ok) throw new Error(data.code || "LOAD_CONV_FAILED");
       if (data.sessionExpired) {
         setAccounts(prev => prev.map(a => a.id === accountId && a.status === "CONNECTED"
@@ -877,12 +886,14 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
           replace || !since
             ? sortConversations(rows)
             : sortConversations(mergeConversations(prev, rows));
-        if (!q) setCache(convCacheKey(accountId), next, CONV_LIST_TTL_MS);
+        if (!q && selectedOwnId) {
+          setCache(convCacheKey(accountId), { ownId: selectedOwnId, rows: next }, CONV_LIST_TTL_MS);
+        }
         return next;
       });
       if (syncFriends) friendsSyncedFor.current = accountId;
     },
-    [],
+    [selectedOwnId],
   );
 
   useEffect(() => {
@@ -945,7 +956,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
               stickToBottomRef.current,
             ),
           );
-          // Soft tail refresh does not know about older pages — keep prior flag.
+          if (hasMore) setHasMoreOlder(true);
         } else {
           setMessages(rows);
           setHasMoreOlder(hasMore);
@@ -1017,54 +1028,76 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     setContacts(data.contacts);
   }, []);
 
-  const phoneSyncKicked = useRef(new Set<string>());
-  const phonePhaseRef = useRef<string | null>(null);
+  const [requestingSync, setRequestingSync] = useState(false);
+  const syncingPhone = requestingSync || phoneSyncPhase === "awaiting_confirm" ||
+    phoneSyncPhase === "packaging" || phoneSyncPhase === "importing";
 
-  const requestPhoneSync = useCallback(
-    async (accountId: string, force: boolean) => {
-      const res = await fetch(`/api/zalo-desk/accounts/${accountId}/phone-sync`, {
+  async function requestPhoneSync() {
+    if (!selectedAccountId || !accountOnline || syncingPhone) return;
+    setRequestingSync(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/zalo-desk/accounts/${selectedAccountId}/phone-sync`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force }),
+        body: JSON.stringify({ force: true }),
       });
       const data = await res.json().catch(() => null);
-      if (force && (!res.ok || data?.reason === "disabled" || data?.reason === "not_connected")) {
-        setError(data?.reason === "disabled" ? "Đồng bộ điện thoại đang tắt." : "Không thể đồng bộ. Kiểm tra kết nối Zalo.");
+      if (data?.reason === "disabled") {
+        setError("Đồng bộ điện thoại đang tắt.");
+      } else if (res.status === 409 || data?.reason === "not_connected") {
+        setError("Zalo chưa kết nối xong. Vui lòng thử đồng bộ lại sau vài giây.");
+      } else if (!data?.account || (!res.ok && !data.account.phoneSyncDetail)) {
+        setError("Không thể gửi yêu cầu đồng bộ đến Zalo.");
       }
-      if (data?.account?.id) {
-        setAccounts((prev) =>
-          prev.map((row) =>
-            row.id === data.account.id ? { ...row, ...data.account } : row,
-          ),
-        );
+      if (data?.account) {
+        setAccounts(prev => prev.map(a => a.id === data.account.id && a.updatedAt <= data.account.updatedAt
+          ? data.account : a));
       }
-    },
-    [],
-  );
+    } catch {
+      setError("Không thể gửi yêu cầu đồng bộ đến Zalo.");
+    } finally {
+      setRequestingSync(false);
+    }
+  }
 
-  // Do not auto-POST phone-sync on desk open — requestSyncFromPhone + restore
-  // starved every other API (~30s TTFB). Manual "Đồng bộ" still uses force=true.
-
+  // Poll the selected account too: a QR scan or completion push can be missed
+  // while Socket.IO is reconnecting. Never trigger another phone prompt here.
+  const syncPending = syncingPhone || selectedAccount?.historyCatchUpRunning;
   useEffect(() => {
-    const phase = selectedAccount?.phoneSyncPhase ?? null;
-    const prev = phonePhaseRef.current;
-    phonePhaseRef.current = phase;
-    if (!selectedAccountId || phase !== "done" || prev === "done") return;
-    void refreshConversations(selectedAccountId, {
-      syncFriends: false,
-      replace: true,
+    if (!selectedAccountId || !accountOnline) return;
+    const check = () => {
+      if (document.visibilityState === "visible") void refreshAccounts().catch(() => undefined);
+    };
+    const timer = window.setInterval(check, syncPending ? 10_000 : 30_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [accountOnline, selectedAccountId, syncPending, refreshAccounts]);
+
+  const previousSync = useRef<ZaloDeskAccountDto | null>(null);
+  useEffect(() => {
+    const prev = previousSync.current;
+    previousSync.current = selectedAccount;
+    if (!selectedAccount || !accountOnline || prev?.id !== selectedAccount.id ||
+        prev.zaloOwnId !== selectedOwnId) return;
+    const finished = prev.lastCatchUpAt !== selectedAccount.lastCatchUpAt ||
+      prev.lastPhoneSyncAt !== selectedAccount.lastPhoneSyncAt ||
+      (prev.historyCatchUpRunning && !selectedAccount.historyCatchUpRunning) ||
+      (prev.phoneSyncPhase === "importing" && phoneSyncPhase !== "importing");
+    if (!finished) return;
+    // Bulk history writes are silent, and a phone import can remap thread IDs.
+    invalidateCache(convCacheKey(selectedAccount.id));
+    void refreshConversations(selectedAccount.id, {
+      replace: true, q: search.trim(),
     }).catch(() => undefined);
     if (selectedConvId) {
       void refreshMessages(selectedConvId, { soft: true }).catch(() => undefined);
     }
-  }, [
-    selectedAccount?.phoneSyncPhase,
-    selectedAccountId,
-    selectedConvId,
-    refreshConversations,
-    refreshMessages,
-  ]);
+  }, [selectedAccount, accountOnline, selectedOwnId, phoneSyncPhase, selectedConvId, search, refreshConversations, refreshMessages]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1119,16 +1152,20 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     }
     if (expired) {
       friendsSyncedFor.current = null;
-      phoneSyncKicked.current.delete(selectedAccountId);
       setStickerOpen(false);
       setError(null);
     }
     const needFriendSync = accountOnline && friendsSyncedFor.current !== selectedAccountId;
     listSyncedAtRef.current = null;
-    const cached = peekCache<ZaloDeskConversationDto[]>(
+    const cached = peekCache<{ ownId: string; rows: ZaloDeskConversationDto[] }>(
       convCacheKey(selectedAccountId),
     );
-    if (cached?.length) setConversations(sortConversations(cached));
+    if (selectedOwnId && cached?.ownId === selectedOwnId) {
+      setConversations(sortConversations(cached.rows));
+    } else {
+      setConversations([]);
+      setSelectedConvId(null);
+    }
     void refreshConversations(selectedAccountId, {
       syncFriends: needFriendSync,
     }).catch((e) =>
@@ -1143,7 +1180,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     }, 30_000);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- clear helpers are stable enough per render
-  }, [selectedAccountId, accountOnline, expired, refreshConversations]);
+  }, [selectedAccountId, selectedOwnId, accountOnline, expired, refreshConversations]);
 
   useEffect(() => {
     currentConversation.current = selectedConvId;
@@ -1232,31 +1269,34 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
 
   useEffect(() => {
     if (!selectedAccountId || selectedAccount?.status !== "PENDING_QR") return;
+    const controller = new AbortController();
     const t = window.setInterval(() => {
       void fetch(`/api/zalo-desk/accounts/${selectedAccountId}/qr`, {
         credentials: "include",
+        signal: controller.signal,
       })
         .then((r) => r.json())
         .then((data) => {
           if (data.account) {
             setAccounts((prev) =>
-              prev.map((a) => (a.id === data.account.id ? data.account : a)),
+              prev.map(a => a.id === data.account.id && a.status === "PENDING_QR" ? data.account : a),
             );
           }
           if (data.qrImageBase64) setQr(data.qrImageBase64);
         })
         .catch(() => undefined);
     }, 2_000);
-    return () => window.clearInterval(t);
+    return () => {
+      controller.abort();
+      window.clearInterval(t);
+    };
   }, [selectedAccountId, selectedAccount?.status]);
-
-  const phoneSyncDoneRef = useRef<string | null>(null);
 
   useZaloDeskSocket(selectedAccountId, selectedConvId, {
     onAccountStatus: (payload) => {
-      const prevOwnId = accounts.find(
-        (a) => a.id === payload.account.id,
-      )?.zaloOwnId;
+      const previous = accounts.find(a => a.id === payload.account.id);
+      if (previous && previous.updatedAt > payload.account.updatedAt) return;
+      const prevOwnId = previous?.zaloOwnId;
       const identityChanged =
         Boolean(prevOwnId) &&
         Boolean(payload.account.zaloOwnId) &&
@@ -1275,29 +1315,12 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         next[i] = payload.account;
         return next;
       });
-      // Phone ZDB remap may delete/merge rows — force a full list replace.
-      if (
-        payload.account.phoneSyncPhase === "done" &&
-        phoneSyncDoneRef.current !==
-          `${payload.account.id}:${payload.account.lastPhoneSyncAt ?? ""}`
-      ) {
-        phoneSyncDoneRef.current = `${payload.account.id}:${payload.account.lastPhoneSyncAt ?? ""}`;
-        invalidateCache(convCacheKey(payload.account.id));
-        if (payload.account.id === selectedAccountId) {
-          listSyncedAtRef.current = null;
-          void refreshConversations(payload.account.id, {
-            syncFriends: true,
-            replace: true,
-          }).catch(() => undefined);
-        }
-      }
       if (payload.account.status === "CONNECTED") {
         const fitsSlot =
-          !branchSlot ||
-          matchDeskAccountForBranch([payload.account], branchSlot)?.id ===
-            payload.account.id ||
+          (!selectedAccountId && (!branchSlot ||
+            matchDeskAccountForBranch([payload.account], branchSlot)?.id === payload.account.id)) ||
           payload.account.id === selectedAccountId;
-        if (fitsSlot) {
+        if (fitsSlot && (!prevOwnId || !accountOnline || identityChanged)) {
           setSelectedAccountId(payload.account.id);
           setQr(null);
           setNickPanelOpen(false);
@@ -1456,13 +1479,11 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     setError(null);
     try {
       let list = accounts;
-      let accountId =
-        selectedAccountId ??
-        (branchSlot
-          ? matchDeskAccountForBranch(list, branchSlot)?.id
-          : null) ??
-        list[0]?.id ??
-        null;
+      // Branch desks must only ever log in their own nick; falling back to another
+      // branch's (possibly CONNECTED) nick returns no QR and used to cause a request loop.
+      let accountId = branchSlot
+        ? (matchDeskAccountForBranch(list, branchSlot)?.id ?? null)
+        : (selectedAccountId ?? list[0]?.id ?? null);
 
       if (!accountId) {
         setBusy(true);
@@ -1482,7 +1503,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         accountId = created.id;
         setSelectedAccountId(accountId);
         setBusy(false);
-      } else if (!selectedAccountId) {
+      } else if (selectedAccountId !== accountId) {
         setSelectedAccountId(accountId);
       }
 
@@ -1508,7 +1529,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       }
       setQr(qrData.qrImageBase64);
     } catch (e) {
-      loginBootRef.current = false;
+      // Keep loginBootRef=true: auto-bootstrap must not retry on failure (manual retry only).
       setError(e instanceof Error ? e.message : "QR_FAILED");
       setQr(null);
     } finally {
@@ -1551,6 +1572,37 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       setContacts([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "DISCONNECT_FAILED");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAccount() {
+    if (!selectedAccountId || !isAdmin || busy) return;
+    const target = accounts.find((a) => a.id === selectedAccountId);
+    const label = target?.displayName || target?.label || "nick này";
+    const ok = window.confirm(
+      `Xoá "${label}"? Toàn bộ hội thoại và tin nhắn đã lưu của nick sẽ bị xoá, không hoàn tác.`,
+    );
+    if (!ok) return;
+    const id = selectedAccountId;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/zalo-desk/accounts/${id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.code || "DELETE_FAILED");
+      invalidateCache(convCacheKey(id));
+      setAccounts((prev) => prev.filter((a) => a.id !== id));
+      setSelectedAccountId(null);
+      setQr(null);
+      clearConversationUi();
+      setContacts([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "DELETE_FAILED");
     } finally {
       setBusy(false);
     }
@@ -2109,7 +2161,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         qr={qr}
         busy={busy}
         error={error}
-        accounts={accounts}
+        accounts={slotAccounts}
         selectedAccountId={selectedAccountId}
         onRetry={() => {
           loginBootRef.current = true;
@@ -2244,6 +2296,14 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                 <h1 className="text-[17px] font-semibold text-[#081c36]">
                   {branchSlot ? `Zalo ${branchSlot}` : "Chat"}
                 </h1>
+                {accountOnline && selectedAccountId ? (
+                  <button type="button" disabled={syncingPhone} onClick={() => void requestPhoneSync()}
+                    title="Đồng bộ tin nhắn từ điện thoại"
+                    className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-60">
+                    <RefreshCw className={syncingPhone ? "h-3.5 w-3.5 motion-safe:animate-spin" : "h-3.5 w-3.5"} />
+                    {syncingPhone ? "Đang đồng bộ" : "Đồng bộ"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   title="QR đăng nhập nick"
@@ -2277,7 +2337,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                     </span>
                   )}
                   {selectedAccount.historyCatchUpRunning ? (
-                    <span className="text-sky-600"> · đang bắt tin…</span>
+                    <span className="text-sky-600"> · đang nhận tin…</span>
                   ) : null}
                 </p>
               ) : null}
@@ -2300,17 +2360,17 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
             {selectedAccount?.status === "CONNECTED" &&
             selectedAccount.historyCatchUpRunning ? (
               <div className="mx-3 mt-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-[12px] text-sky-900">
-                Đang catch-up hàng đợi offline Zalo (preload + old_messages)…
+                Đang nhận tin nhắn trong thời gian mất kết nối…
               </div>
             ) : null}
             {selectedAccount?.status === "CONNECTED" &&
             !selectedAccount.historyCatchUpRunning &&
-            !selectedAccount.historySyncedAt &&
+            !selectedAccount.lastPhoneSyncAt &&
+            (!selectedAccount.historySyncedAt || selectedAccount.lastCatchUpInserted === 0) &&
             !phoneSyncPhase &&
             !phoneSyncEmpty ? (
               <div className="mx-3 mt-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 text-[12px] text-zinc-600">
-                Chưa hoàn tất catch-up đầu — mở lại nick sau vài giây nếu thiếu
-                tin gần đây.
+                Nếu thiếu tin nhắn cũ, bấm Đồng bộ rồi xác nhận trên điện thoại.
               </div>
             ) : null}
             {selectedAccount?.status === "CONNECTED" &&
@@ -2333,19 +2393,13 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       : "Đang đồng bộ tin nhắn cũ từ điện thoại…")}
                 </p>
                 {phoneSyncEmpty ||
-                phoneSyncPhase === "awaiting_confirm" ||
                 phoneSyncPhase === "error" ||
                 phoneSyncPhase === "declined" ? (
                   <button
                     type="button"
                     className="mt-1 font-medium underline"
-                    onClick={() => {
-                      if (!selectedAccountId) return;
-                      phoneSyncKicked.current.add(selectedAccountId);
-                      void requestPhoneSync(selectedAccountId, true).catch(
-                        () => undefined,
-                      );
-                    }}
+                    disabled={syncingPhone}
+                    onClick={() => void requestPhoneSync()}
                   >
                     Đồng bộ lại
                   </button>
@@ -2513,18 +2567,8 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       <button type="button" title="Đồng bộ lại từ điện thoại"
                         aria-label="Đồng bộ lại từ điện thoại"
                         className="grid h-9 w-9 place-items-center rounded-lg hover:bg-[#f0f2f5] disabled:opacity-50"
-                        disabled={busy || phoneSyncPhase === "packaging" || phoneSyncPhase === "importing" || phoneSyncPhase === "awaiting_confirm"}
-                        onClick={async () => {
-                          setBusy(true);
-                          setError(null);
-                          try {
-                            await requestPhoneSync(selectedAccountId, true);
-                          } catch {
-                            setError("Không thể gửi yêu cầu đồng bộ đến Zalo.");
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}>
+                        disabled={busy || syncingPhone}
+                        onClick={() => void requestPhoneSync()}>
                         <RefreshCw className="h-4 w-4" />
                       </button>
                     ) : null}
@@ -3340,6 +3384,17 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                   <Unplug className="h-4 w-4" />
                   Ngắt kết nối
                 </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void deleteAccount()}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2.5 text-[13px] font-medium text-rose-600 ring-1 ring-rose-200 disabled:opacity-60"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Xoá tài khoản
+                  </button>
+                ) : null}
                 {isAdmin ? (
                   <button
                     type="button"

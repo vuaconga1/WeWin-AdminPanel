@@ -8,7 +8,6 @@ import {
   phoneSyncExtras,
   requestPhoneMessageSync,
 } from "@/lib/zalo-desk/phone-sync";
-import { repairPhoneSyncProfiles } from "@/lib/zalo-desk/profile";
 import { zaloDeskAccountIdSchema } from "@/lib/zalo-desk/schemas";
 import { getLiveApi, restoreAccount } from "@/lib/zalo-desk/session-manager";
 import { leanAccountSelect, toAccountDto } from "@/lib/zalo-desk/store";
@@ -57,19 +56,9 @@ export async function POST(request: Request, ctx: Ctx) {
     return jsonError("NOT_CONNECTED", 409);
   }
 
-  // Kick pull in the background; do not await requestSyncFromPhone here.
-  void requestPhoneMessageSync(id, api, {
-    force: parsed.data.force,
-  })
-    .then(() =>
-      repairPhoneSyncProfiles(api, id).catch((err) => {
-        console.warn("[zalo-desk] phone sync profile repair soft-fail", id, err);
-      }),
-    )
-    .catch((err) => {
-      console.warn("[zalo-desk] phone sync kick soft-fail", id, err);
-    });
-
+  // Wait only for the bounded handshake. Confirmation and import run on sync_event.
+  const result = await requestPhoneMessageSync(id, api, { force: parsed.data.force });
+  const status = result.reason === "request_failed" ? 502 : result.reason === "not_connected" ? 409 : 200;
   const row = await prisma.zaloDeskAccount.findUnique({
     where: { id },
     select: leanAccountSelect,
@@ -78,15 +67,13 @@ export async function POST(request: Request, ctx: Ctx) {
 
   return NextResponse.json(
     {
-      ok: true,
-      started: true,
-      skipped: false,
-      reason: null,
+      ok: status === 200,
+      ...result,
       account: toAccountDto(row, {
         historyCatchUpRunning: isHistorySyncRunning(id),
         ...phoneSyncExtras(id),
       }),
     },
-    { headers: NO_STORE },
+    { status, headers: NO_STORE },
   );
 }

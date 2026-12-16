@@ -29,6 +29,7 @@ import {
 } from "@/lib/zalo-desk/store";
 import { DESK_SESSION_EXPIRED, isDeskSessionExpired } from "./session-error";
 import { createDeskZalo } from "@/lib/zalo-desk/zalo-factory";
+import { withSyncTimeout } from "./sync-timeout";
 
 type LiveState = {
   api: API | null;
@@ -118,7 +119,7 @@ function extractSession(api: API): ZaloDeskSessionPayload | null {
   }
 }
 
-function wireListener(api: API, accountId: string): void {
+function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   // Prevent stacked handlers when attachApi runs again on the same API object.
   try {
     api.listener.removeAllListeners("message");
@@ -126,12 +127,20 @@ function wireListener(api: API, accountId: string): void {
     api.listener.removeAllListeners("disconnected");
     api.listener.removeAllListeners("reconnecting");
     api.listener.removeAllListeners("sync_event");
+    api.listener.removeAllListeners("cipher_key");
+    api.listener.removeAllListeners("error");
   } catch {
     /* EventEmitter may omit removeAllListeners in typed stubs */
   }
 
+  // EventEmitter throws on an unhandled WS error, before retryOnClose can run.
+  api.listener.on("error", () => {
+    if (getLive(accountId).api === api) console.warn("[zalo-desk] socket error", accountId);
+  });
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.listener.on("message", async (message: any) => {
+    if (getLive(accountId).api !== api) return;
     try {
       const isGroup = message.type === ThreadType.Group;
       const data = message.data ?? {};
@@ -173,6 +182,7 @@ function wireListener(api: API, accountId: string): void {
         title = fromName || threadId;
       }
 
+      if (getLive(accountId).api !== api) return;
       await upsertInboundMessage({
         accountId,
         threadId,
@@ -215,12 +225,20 @@ function wireListener(api: API, accountId: string): void {
   });
 
   api.listener.on("disconnected", (code: number, reason: string) => {
+    if (getLive(accountId).api !== api) return;
+    cancelHistorySync(accountId);
     console.warn(
       `[zalo-desk] listener disconnected account=${accountId} code=${code} reason=${reason || "-"}`,
     );
   });
 
-  attachPhoneSyncListener(accountId, api);
+  attachPhoneSyncListener(accountId, api, qrLogin);
+  api.listener.on("cipher_key", () => {
+    if (getLive(accountId).api !== api) return;
+    void startConnectHistoryCatchUp(accountId, api).catch(() => {
+      console.warn("[zalo-desk] history catch-up failed", accountId);
+    });
+  });
 
   api.listener.on("closed", (code: number, reason: string) => {
     const live = getLive(accountId);
@@ -239,20 +257,20 @@ function wireListener(api: API, accountId: string): void {
   });
 }
 
-async function attachApi(accountId: string, api: API): Promise<void> {
+async function attachApi(accountId: string, api: API, qrLogin: boolean): Promise<void> {
   const live = getLive(accountId);
-  if (live.api) {
+  const attempt = live.attempt;
+  cancelHistorySync(accountId);
+  cancelPhoneSync(accountId);
+  const previous = live.api;
+  live.api = null;
+  if (previous) {
     try {
-      live.api.listener.stop();
+      previous.listener.stop();
     } catch {
       /* ignore */
     }
   }
-  live.api = api;
-  live.qrImageBase64 = null;
-  live.status = ZaloDeskAccountStatus.CONNECTED;
-  live.error = null;
-
   const prev = await prisma.zaloDeskAccount.findUnique({
     where: { id: accountId },
     select: { zaloOwnId: true },
@@ -270,7 +288,7 @@ async function attachApi(accountId: string, api: API): Promise<void> {
     /* ignore */
   }
   try {
-    const info = await api.fetchAccountInfo();
+    const info = await withSyncTimeout(api.fetchAccountInfo(), 8000);
     const profile = info?.profile;
     if (profile) {
       displayName =
@@ -285,6 +303,7 @@ async function attachApi(accountId: string, api: API): Promise<void> {
     /* profile enrich is best-effort */
   }
 
+  if (live.attempt !== attempt) return;
   // Same Desk slot reused with a different Zalo identity must not keep old threads.
   const identityChanged =
     Boolean(prev?.zaloOwnId) &&
@@ -299,8 +318,9 @@ async function attachApi(accountId: string, api: API): Promise<void> {
     );
   }
 
-  wireListener(api, accountId);
-  api.listener.start({ retryOnClose: true });
+  if (live.attempt !== attempt) return;
+  live.qrImageBase64 = null;
+  wireListener(api, accountId, qrLogin);
 
   await persistAccountStatus(accountId, {
     status: ZaloDeskAccountStatus.CONNECTED,
@@ -311,10 +331,9 @@ async function attachApi(accountId: string, api: API): Promise<void> {
     sessionCipher: cipher ?? null,
   });
 
-  // Every connect: catch-up offline queue + preload. Desk keeps msgs forever after ingest.
-  void startConnectHistoryCatchUp(accountId, api).catch((err) => {
-    console.warn("[zalo-desk] history catch-up start failed", accountId, err);
-  });
+  if (live.attempt !== attempt) return;
+  live.api = api;
+  api.listener.start({ retryOnClose: true });
 }
 
 export function getQrImage(accountId: string): string | null {
@@ -473,7 +492,7 @@ export async function startQrLogin(
       })
       .then(async (api) => {
         if (live.attempt !== attempt) return;
-        await attachApi(accountId, api);
+        await attachApi(accountId, api, true);
       })
       .catch(async (err: unknown) => {
         if (live.attempt !== attempt) return;
@@ -552,7 +571,7 @@ async function restoreStoredAccount(accountId: string, live: LiveState, attempt:
       userAgent: data.userAgent,
     });
     if (live.attempt !== attempt) return false;
-    await attachApi(accountId, api);
+    await attachApi(accountId, api, false);
     return true;
   } catch (err) {
     if (live.attempt !== attempt) return false;

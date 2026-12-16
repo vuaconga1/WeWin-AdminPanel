@@ -524,6 +524,7 @@ async function ingestSqliteFile(opts: {
   fileName: string;
   cutoffMs: number;
   remaining: number;
+  signal: AbortSignal;
 }): Promise<{ inserted: number; updated: number; threadId: string | null }> {
   const db = await openSqlite(opts.filePath);
   let inserted = 0;
@@ -534,7 +535,7 @@ async function ingestSqliteFile(opts: {
   const toWeb = (id: string) => opts.idMap.get(id) || id;
   try {
     const table = findMessageTable(db);
-    if (!table) return { inserted: 0, updated: 0, threadId };
+    if (!table) return { inserted: 0, updated: 0, threadId: null };
     const columns = db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all();
     const timeColumn = columns
       .map((col) => String(col.name ?? ""))
@@ -574,6 +575,7 @@ async function ingestSqliteFile(opts: {
 
     const ordered = [...rows].reverse();
     for (const row of ordered) {
+      opts.signal.throwIfAborted();
       if (inserted >= take) break;
       const sentAt = toSentAt(
         column(row, "TimeStamp", "Timestamp", "ts", "SendTime", "Time"),
@@ -659,6 +661,7 @@ async function ingestSqliteFile(opts: {
  */
 export async function importPhoneBackup(opts: {
   api: API;
+  signal: AbortSignal;
   accountId: string;
   cryptBytes: Buffer;
   privateKey: string;
@@ -681,13 +684,12 @@ export async function importPhoneBackup(opts: {
   const xzBytes = plain.subarray(toc.xzOffset);
   opts.onProgress?.(`Đang giải nén ${toc.entries.length} hội thoại từ điện thoại…`);
   const unpacked = await decompressXz(xzBytes, opts.maxPlainBytes);
+  opts.signal.throwIfAborted();
 
   const refs: Array<BackupFileRef & { offset: number; size: number }> = [];
   let offset = 0;
-  const sampleNames: string[] = [];
   for (const entry of toc.entries) {
     const size = Number(entry.size) || 0;
-    if (sampleNames.length < 12) sampleNames.push(String(entry.name || ""));
     const ref = parseBackupFileName(entry.name);
     if (ref && size > 0 && offset + size <= unpacked.length) {
       refs.push({ ...ref, offset, size });
@@ -789,7 +791,7 @@ export async function importPhoneBackup(opts: {
   }
 
   console.info(
-    `[zalo-desk] phone backup toc account=${opts.accountId} entries=${toc.entries.length} refs=${refs.length} mapped=${mapped.length} unresolved=${unresolved.length} sample=${JSON.stringify(sampleNames)}`,
+    `[zalo-desk] phone backup toc account=${opts.accountId} entries=${toc.entries.length} refs=${refs.length} mapped=${mapped.length} unresolved=${unresolved.length}`,
   );
 
   const cutoffMs = Date.now() - getHistoryDays() * 86_400_000;
@@ -799,6 +801,7 @@ export async function importPhoneBackup(opts: {
   let filesUsed = 0;
   try {
     for (let index = 0; index < work.length; index += 1) {
+      opts.signal.throwIfAborted();
       if (inserted >= MAX_TOTAL) break;
       const item = work[index];
       if (!item) continue;
@@ -810,6 +813,7 @@ export async function importPhoneBackup(opts: {
       try {
         const result = await ingestSqliteFile({
           api: opts.api,
+          signal: opts.signal,
           filePath,
           accountId: opts.accountId,
           ownId,
@@ -836,6 +840,7 @@ export async function importPhoneBackup(opts: {
           if (fresh) publishDeskConversationUpsert(toConversationDto(fresh));
         }
       } catch (err) {
+        opts.signal.throwIfAborted();
         console.warn(
           "[zalo-desk] phone sync thread soft-fail",
           item.fileName,
@@ -852,6 +857,8 @@ export async function importPhoneBackup(opts: {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 
+  opts.signal.throwIfAborted();
+  if (toc.entries.length && !filesUsed) throw new Error("NO_READABLE_THREADS");
   opts.onProgress?.("Đang cập nhật tên và avatar hội thoại…");
   try {
     await repairPhoneSyncProfiles(opts.api, opts.accountId);
