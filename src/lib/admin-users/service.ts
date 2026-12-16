@@ -125,7 +125,7 @@ export async function listAdminUsers(query: ListAdminUsersQuery): Promise<{
     prisma.adminUser.count({ where }),
     prisma.adminUser.findMany({
       where,
-      orderBy: [{ role: "asc" }, { createdAt: "desc" }],
+      orderBy: [{ role: "asc" }, { createdAt: "desc" }, { id: "asc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
       select: leanUserSelect,

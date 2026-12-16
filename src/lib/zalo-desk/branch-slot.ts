@@ -1,6 +1,6 @@
 export type ZaloDeskBranchSlot = "XVNT" | "NTL";
 
-/** Hub tabs: OA inbox, campus Desk slots (admin), or personal Desk (office). */
+/** Hub tabs: OA inbox, shared campus Desk slots, and the legacy personal Desk URL. */
 export type ZaloHubTab = "oa" | "xvnt" | "ntl" | "desk";
 
 export const ZALO_DESK_BRANCH_SLOTS: ZaloDeskBranchSlot[] = ["XVNT", "NTL"];
@@ -12,6 +12,7 @@ export function isZaloDeskCampusLabel(label: string | null | undefined): boolean
 
 export type ParseZaloHubTabOpts = {
   canCampus: boolean;
+  campus?: ZaloDeskBranchSlot | null;
   canPersonalDesk: boolean;
 };
 
@@ -22,6 +23,7 @@ export function parseZaloHubTab(
   if (raw === "oa") return "oa";
 
   if (opts.canCampus) {
+    if (opts.campus) return opts.campus === "NTL" ? "ntl" : "xvnt";
     if (raw === "ntl") return "ntl";
     // Legacy `desk` maps to XVNT campus slot for admins.
     if (raw === "xvnt" || raw === "desk") return "xvnt";
@@ -43,21 +45,11 @@ type AccountLike = {
   status: string;
 };
 
-/** Prefer exact label, then any label/displayName containing the branch key. */
+/** All campus members select the same exact shared slot, even with legacy duplicates. */
 export function matchDeskAccountForBranch(
   accounts: AccountLike[],
   branch: ZaloDeskBranchSlot,
 ): AccountLike | null {
-  const key = branch.toUpperCase();
-  const exact = accounts.find(
-    (a) => a.label.trim().toUpperCase() === key,
-  );
-  if (exact) return exact;
-
-  const loose = accounts.filter((a) => {
-    const hay = `${a.label} ${a.displayName ?? ""}`.toUpperCase();
-    return hay.includes(key);
-  });
-  const connected = loose.find((a) => a.status === "CONNECTED");
-  return connected ?? loose[0] ?? null;
+  return accounts.filter((account) => account.label === branch)
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)[0] ?? null;
 }

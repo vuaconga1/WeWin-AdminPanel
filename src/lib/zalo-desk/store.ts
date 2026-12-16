@@ -161,35 +161,24 @@ const existingMessageSelect = {
 async function findExistingByZaloMsgId(zaloMsgId: string) {
   return prisma.zaloDeskMessage.findUnique({
     where: { zaloMsgId },
-    select: existingMessageSelect,
+    select: {
+      ...existingMessageSelect,
+      conversationId: true,
+      conversation: { select: { accountId: true, threadId: true } },
+    },
   });
 }
 
-/** Account-scoped cliMsgId lookup (outbound before echo / self from phone). */
-async function findExistingByCliMsgId(accountId: string, cliMsgId: string) {
+/** A client ID can repeat in other threads, even under the same login. */
+async function findExistingByCliMsgId(accountId: string, threadId: string, cliMsgId: string) {
   return prisma.zaloDeskMessage.findFirst({
     where: {
       cliMsgId,
-      conversation: { accountId },
+      conversation: { accountId, threadId },
     },
     select: existingMessageSelect,
     orderBy: { sentAt: "desc" },
   });
-}
-
-async function findExistingMessageRow(opts: {
-  zaloMsgId?: string;
-  accountId: string;
-  cliMsgId?: string;
-}) {
-  if (opts.zaloMsgId) {
-    const byZalo = await findExistingByZaloMsgId(opts.zaloMsgId);
-    if (byZalo) return byZalo;
-  }
-  if (opts.cliMsgId) {
-    return findExistingByCliMsgId(opts.accountId, opts.cliMsgId);
-  }
-  return null;
 }
 
 /**
@@ -331,11 +320,17 @@ export async function upsertInboundMessage(input: {
   const countAsUnread = input.countAsUnread !== false;
   const silent = Boolean(input.silent);
 
-  const existing = await findExistingMessageRow({
-    zaloMsgId: input.zaloMsgId,
-    accountId: input.accountId,
-    cliMsgId: input.cliMsgId,
-  });
+  let byGlobal = input.zaloMsgId ? await findExistingByZaloMsgId(input.zaloMsgId) : null;
+  if (byGlobal && (byGlobal.conversation.accountId !== input.accountId ||
+      byGlobal.conversation.threadId !== input.threadId)) {
+    // Global IDs are unique across Desk slots. Never update a different slot's copy.
+    if (!input.cliMsgId) return "unchanged";
+    byGlobal = null;
+    input = { ...input, zaloMsgId: undefined };
+  }
+  const existing = byGlobal ?? (input.cliMsgId
+    ? await findExistingByCliMsgId(input.accountId, input.threadId, input.cliMsgId)
+    : null);
   if (existing) {
     const updated = await backfillExistingMessage(existing, {
       mediaUrl: input.mediaUrl,
@@ -570,12 +565,14 @@ export async function recordOutboundMessage(input: {
 
   const convMeta = await prisma.zaloDeskConversation.findUnique({
     where: { id: input.conversationId },
-    select: { accountId: true },
+    select: { accountId: true, threadId: true },
   });
 
   if (input.zaloMsgId) {
     const existing = await findExistingByZaloMsgId(input.zaloMsgId);
-    if (existing) {
+    if (existing && existing.conversationId !== input.conversationId) {
+      input = { ...input, zaloMsgId: null };
+    } else if (existing) {
       await backfillExistingMessage(existing, {
         mediaUrl: input.mediaUrl || undefined,
         mediaType: input.mediaType || undefined,
@@ -606,6 +603,7 @@ export async function recordOutboundMessage(input: {
   if (input.cliMsgId && convMeta?.accountId) {
     const existing = await findExistingByCliMsgId(
       convMeta.accountId,
+      convMeta.threadId,
       input.cliMsgId,
     );
     if (existing) {

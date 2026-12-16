@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import {
+  getZaloDeskCampus,
   canAccessZaloCampusSlots,
   canAccessZaloDesk,
   canAccessZaloPersonalDesk,
@@ -16,7 +17,8 @@ export default async function ZaloDeskPage() {
     redirect(defaultHomePath(user.role));
   }
   if (canAccessZaloCampusSlots(user.role)) {
-    redirect("/zalo?tab=xvnt");
+    const campus = await getZaloDeskCampus(user);
+    redirect(user.role === "ADMIN" ? "/zalo?tab=xvnt" : campus ? `/zalo?tab=${campus.toLowerCase()}` : "/zalo?tab=oa");
   }
   if (canAccessZaloPersonalDesk(user.role)) {
     redirect("/zalo?tab=desk");

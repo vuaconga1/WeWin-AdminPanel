@@ -17,8 +17,9 @@ async function backup(publicKey: string) {
   try {
     const db = new DatabaseSync(path);
     try {
-      db.exec("CREATE TABLE ChatContent (TimeStamp INTEGER, MsgId INTEGER, SenderID INTEGER, MsgContent TEXT)");
-      db.prepare("INSERT INTO ChatContent VALUES (?, 9007199254741123, 1234567, 'from phone')").run(Date.now());
+      db.exec("CREATE TABLE ChatContent (TimeStamp INTEGER, MsgId INTEGER, SenderID INTEGER, MsgContent TEXT, global_msg_id INTEGER, CliMsgId INTEGER, client_msg_id INTEGER)");
+      db.prepare("INSERT INTO ChatContent VALUES (?, 9007199254741123, 1234567, 'from phone', NULL, NULL, NULL)").run(Date.now());
+      db.prepare("INSERT INTO ChatContent VALUES (?, 0, 1234567, 'both IDs', 1234567890123, 0, 1760000000000)").run(Date.now());
     } finally {
       db.close();
     }
@@ -48,7 +49,8 @@ async function main() {
   process.env.ZALO_DESK_PHONE_SYNC = "1";
   const id = "test-desk";
   const account = { id, status: "CONNECTED", updatedAt: new Date(), historySyncedAt: null, lastCatchUpInserted: 0 };
-  const stored = new Map<string, { body: string }>();
+  const stored = new Map<string | null, { conversationId: string; body: string; cliMsgId: string | null }>();
+  let scoped = false;
   const change = async ({ data }: { data: object }) => Object.assign(account, data);
   // Install an in-memory store before importing any server modules. No DB or Zalo login required.
   Object.assign(globalThis, { prisma: {
@@ -61,8 +63,17 @@ async function main() {
       },
     },
     zaloDeskMessage: {
-      findUnique: async ({ where }) => stored.get(where.zaloMsgId),
-      findFirst: async () => null,
+      findUnique: async ({ where }) => {
+        const row = stored.get(where.zaloMsgId);
+        return row && { ...row, conversation: { accountId: id, threadId: row.conversationId } };
+      },
+      findFirst: async ({ where }) => {
+        if (where.conversation.accountId === "another") {
+          assert.equal(where.conversation.threadId, "other-peer");
+          scoped = true;
+        }
+        return null;
+      },
       create: async ({ data }) => stored.set(data.zaloMsgId, data),
     },
   } });
@@ -121,6 +132,17 @@ async function main() {
     } });
     await waitForPhase("done");
     assert.equal(stored.get("9007199254741123")?.body, "from phone");
+    assert.equal(stored.get("1234567890123")?.cliMsgId, "1760000000000");
+    const { upsertInboundMessage } = await import("../src/lib/zalo-desk/store");
+    await upsertInboundMessage({
+      accountId: "another", threadId: "other-peer", threadType: "USER",
+      fromId: "other-peer", fromName: "other", title: "other", body: "another copy",
+      zaloMsgId: "1234567890123", cliMsgId: "1760000000000", sentAt: new Date(),
+      isSelf: false, silent: true, countAsUnread: false,
+    });
+    assert.ok(scoped);
+    assert.equal(stored.get("1234567890123")?.body, "both IDs");
+    assert.equal(stored.get(null)?.body, "another copy");
     assert.equal((await phone.requestPhoneMessageSync(id, api)).reason, "cooldown");
     fail = true;
     assert.equal((await phone.requestPhoneMessageSync(id, api, { force: true })).reason, "request_failed");

@@ -18,13 +18,13 @@ require("@next/env").loadEnvConfig(process.cwd());
 const ZALO_SOCKET_PATH = "/api/zalo/realtime";
 const ZALO_DESK_SOCKET_PATH = "/api/zalo-desk/realtime";
 const ZALO_ROOM_PANEL = "panel:zalo";
-const ZALO_DESK_ROOM_PANEL = "panel:zalo-desk";
 const COOKIE_NAME = "wewin_session";
 
 const PANEL_ROLES = new Set([
   "ADMIN",
   "OFFICE",
   "ACA",
+  "MARKETING",
   "ACCOUNTANT",
   "LEADER",
   "TEACHER",
@@ -144,33 +144,9 @@ function attachZaloDeskRealtime(io) {
   globalThis.__wewinZaloDeskIo = io;
   attachAuth(io, ZALO_DESK_ROLES);
 
-  io.on("connection", (socket) => {
-    void socket.join(ZALO_DESK_ROOM_PANEL);
+  // Desk publishers deliver directly to sockets after checking current campus.
+  // Client-selected account/conversation rooms never authorize data delivery.
 
-    socket.on("conversation:join", (conversationId) => {
-      if (typeof conversationId !== "string" || !conversationId.trim()) return;
-      const id = conversationId.trim().slice(0, 64);
-      void socket.join(`conversation:${id}`);
-    });
-
-    socket.on("conversation:leave", (conversationId) => {
-      if (typeof conversationId !== "string" || !conversationId.trim()) return;
-      const id = conversationId.trim().slice(0, 64);
-      void socket.leave(`conversation:${id}`);
-    });
-
-    socket.on("account:join", (accountId) => {
-      if (typeof accountId !== "string" || !accountId.trim()) return;
-      const id = accountId.trim().slice(0, 64);
-      void socket.join(`account:${id}`);
-    });
-
-    socket.on("account:leave", (accountId) => {
-      if (typeof accountId !== "string" || !accountId.trim()) return;
-      const id = accountId.trim().slice(0, 64);
-      void socket.leave(`account:${id}`);
-    });
-  });
 }
 
 function isSocketPath(url, socketPath) {

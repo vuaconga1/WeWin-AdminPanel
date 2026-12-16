@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
-import { stickerCdnUrl } from "@/lib/zalo-desk/media-parse";
 import { stickersQuerySchema } from "@/lib/zalo-desk/schemas";
+import {
+  loadStickerCatalog,
+  loadStickerPack,
+  searchDeskStickers,
+} from "@/lib/zalo-desk/sticker-catalog";
 import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 
 export const runtime = "nodejs";
@@ -15,6 +19,7 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const parsed = stickersQuerySchema.safeParse({
     q: url.searchParams.get("q") || undefined,
+    cateId: url.searchParams.get("cateId") || undefined,
     take: url.searchParams.get("take") || undefined,
   });
   if (!parsed.success) return jsonError("INVALID_QUERY", 400);
@@ -33,23 +38,19 @@ export async function GET(request: Request) {
   if (!api) return jsonError("ACCOUNT_NOT_CONNECTED", 409);
 
   try {
-    const ids = await api.getStickers(parsed.data.q);
-    const slice = (Array.isArray(ids) ? ids : []).slice(0, parsed.data.take);
-    if (slice.length === 0) {
-      return NextResponse.json({ ok: true, stickers: [] }, { headers: NO_STORE });
+    if (parsed.data.q) {
+      const stickers = await searchDeskStickers(api, parsed.data.q, parsed.data.take);
+      return NextResponse.json({ ok: true, stickers }, { headers: NO_STORE });
     }
-
-    const details = await api.getStickersDetail(slice);
-    const stickers = (details ?? []).map((d) => ({
-      id: d.id,
-      cateId: d.cateId,
-      type: d.type,
-      text: d.text || "",
-      thumbUrl:
-        (d.stickerWebpUrl || d.stickerUrl || "").trim() || stickerCdnUrl(d.id),
-    }));
-
-    return NextResponse.json({ ok: true, stickers }, { headers: NO_STORE });
+    if (parsed.data.cateId) {
+      const stickers = await loadStickerPack(accountId, api, parsed.data.cateId);
+      return NextResponse.json(
+        { ok: true, cateId: parsed.data.cateId, stickers },
+        { headers: NO_STORE },
+      );
+    }
+    const categories = await loadStickerCatalog(accountId, api);
+    return NextResponse.json({ ok: true, categories }, { headers: NO_STORE });
   } catch (err) {
     if (await retireRejectedSession(accountId, api, err)) {
       return jsonError("ZALO_SESSION_EXPIRED", 409);

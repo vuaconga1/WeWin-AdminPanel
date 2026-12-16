@@ -160,30 +160,33 @@ async function readError(res: Response): Promise<string> {
   return body?.message || body?.code || `HTTP ${res.status}`;
 }
 
-export function WorkspaceApp() {
+export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const [board, setBoard] = useState<Board | null>(() =>
-    peekCache<Board>(BOARD_CACHE_KEY),
+  const [board, setBoard] = useState<Board | null>(null);
+  const [page, setPage] = useState<PageKey>(() =>
+    tabParam === "teams" && !canViewTeams ? "dashboard" : parseWorkspacePage(tabParam),
   );
-  const [page, setPage] = useState<PageKey>(() => parseWorkspacePage(tabParam));
   const goToPage = useCallback(
     (next: PageKey) => {
+      if (next === "teams" && !canViewTeams) next = "dashboard";
       setPage(next);
       router.replace(`${pathname}?tab=${next}`, { scroll: false });
     },
-    [pathname, router],
+    [pathname, router, canViewTeams],
   );
 
   useEffect(() => {
-    const next = parseWorkspacePage(tabParam);
+    const next = tabParam === "teams" && !canViewTeams
+      ? "dashboard"
+      : parseWorkspacePage(tabParam);
     if (next !== page) setPage(next);
     if (tabParam !== next) {
       router.replace(`${pathname}?tab=${next}`, { scroll: false });
     }
-  }, [tabParam, page, pathname, router]);
+  }, [tabParam, page, pathname, router, canViewTeams]);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(
@@ -209,6 +212,22 @@ export function WorkspaceApp() {
     hrTeams: [] as HrTeamOption[],
   });
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const boardReady = Boolean(board);
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !active) return;
+    const observer = new ResizeObserver(() => {
+      const bounds = nav.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.left < bounds.left || tab.right > bounds.right) {
+        nav.scrollLeft += tab.left - bounds.left - (bounds.width - tab.width) / 2;
+      }
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [page, boardReady]);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((text: string, error = false) => {
@@ -635,7 +654,7 @@ export function WorkspaceApp() {
 
   const isAdmin = board.user.admin;
   const visiblePages = (Object.keys(PAGES) as PageKey[]).filter(
-    (key) => key !== "tasks" || isAdmin,
+    (key) => (key !== "tasks" || isAdmin) && (key !== "teams" || canViewTeams),
   );
 
   return (
@@ -646,7 +665,7 @@ export function WorkspaceApp() {
             <small>Workspace</small>
           </div>
 
-          <nav className="nav" aria-label="Workspace">
+          <nav ref={navRef} className="nav" aria-label="Workspace">
             {visiblePages.map((key) => (
               <button
                 key={key}
@@ -679,6 +698,7 @@ export function WorkspaceApp() {
                 board={board}
                 canCreate={canCreate}
                 canViewAllTasks={isAdmin}
+                canViewTeams={canViewTeams}
                 overdue={overdue}
                 peopleNames={peopleNames}
                 onNewTask={() => void openEditor("tasks", {})}
@@ -749,7 +769,7 @@ export function WorkspaceApp() {
                 projectName={projectName}
               />
             ) : null}
-            {page === "teams" ? (
+            {page === "teams" && canViewTeams ? (
               <TeamsPage
                 board={board}
                 peopleNames={peopleNames}
@@ -1021,6 +1041,7 @@ function Dashboard({
   board,
   canCreate,
   canViewAllTasks,
+  canViewTeams,
   overdue,
   peopleNames,
   onNewTask,
@@ -1032,6 +1053,7 @@ function Dashboard({
   board: Board;
   canCreate: boolean;
   canViewAllTasks?: boolean;
+  canViewTeams: boolean;
   overdue: (t: Task) => boolean;
   peopleNames: (emails: string[]) => string;
   onNewTask: () => void;
@@ -1203,9 +1225,11 @@ function Dashboard({
         <section className="panel">
           <div className="panel-head">
             <h2>Hiệu suất theo team</h2>
-            <button type="button" className="text-button" onClick={() => onGo("teams")}>
-              Xem team →
-            </button>
+            {canViewTeams ? (
+              <button type="button" className="text-button" onClick={() => onGo("teams")}>
+                Xem team →
+              </button>
+            ) : null}
           </div>
           <ProgressList
             records={board.teams.filter((t) => !team || t.id === team).slice(0, 6)}
@@ -2750,7 +2774,7 @@ function RecordEditor({
   const isNewTask = kind === "tasks" && !item.id;
 
   return (
-    <form noValidate onSubmit={onSubmit}>
+    <form className="workspace-editor" noValidate onSubmit={onSubmit}>
       <div className="dialog-head">
         <div>
           <h2>
@@ -2760,7 +2784,6 @@ function RecordEditor({
                 ? `Chỉnh sửa ${labels[kind]}`
                 : `Tạo ${labels[kind]}`}
           </h2>
-          {isNewTask ? <p>New Task Assignment</p> : null}
         </div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Đóng">
           <X className="h-4 w-4" aria-hidden />
@@ -2892,6 +2915,7 @@ function RecordEditor({
               </legend>
               <input
                 type="search"
+                aria-label="Tìm nhân sự theo tên hoặc email"
                 placeholder="Tìm theo tên hoặc email"
                 value={personQuery}
                 onChange={(e) => setPersonQuery(e.target.value)}
@@ -2949,7 +2973,7 @@ function RecordEditor({
                 />
               </label>
             </div>
-            <label className="field">
+            <label className="field editor-description">
               {kind === "tasks"
                 ? "Mô tả và kết quả cần bàn giao"
                 : "Mô tả"}
@@ -2968,9 +2992,9 @@ function RecordEditor({
           </>
         )}
 
-        {error ? <div className="alert">{error}</div> : null}
       </div>
       <div className="dialog-actions">
+        {error ? <div className="alert" role="alert">{error}</div> : null}
         <button type="button" className="secondary" onClick={onClose}>
           Hủy
         </button>

@@ -38,6 +38,13 @@ thead th{background:#f8fafc;color:#64748b;position:sticky;top:0;z-index:1;font-s
 .bar-track{height:7px;border-radius:999px;background:#e8eefc;overflow:hidden}.bar-fill{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#1a2b55);border-radius:inherit}.bar-fill.bad{background:#e11d48}.help{margin-top:10px}
 @media(max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat{padding:10px}.stat:last-child{grid-column:1/-1}.stat strong{font-size:1.4rem}.panels{grid-template-columns:minmax(0,1fr)}.filters label:has(input){order:-1;width:100%}.filters input{width:100%}}
+@media(max-width:640px){
+  .toolbar label,.hero>*,.panel-head>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .toolbar label{flex:1 1 145px}
+  .toolbar label:has(input){flex-basis:100%}
+  .toolbar input,.toolbar select{min-width:0;max-width:100%;font-size:16px}
+  .panel-head{flex-wrap:wrap;gap:6px}
+}
 @media(hover:hover){button:not(:disabled):hover{border-color:var(--focus)}tbody tr:hover td{background:#f8fafc}}
 </style>
 </head>

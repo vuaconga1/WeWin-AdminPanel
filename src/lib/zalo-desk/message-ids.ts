@@ -1,23 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 
-function isReactionId(value: string | null | undefined): value is string {
-  // The SDK converts both IDs to JS numbers when building the Zalo request.
-  return Boolean(value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)));
-}
-
-export async function resolveDeskReactionIds(conversationId: string, messageId: string) {
-  const row = await prisma.zaloDeskMessage.findFirst({
-    where: { id: messageId, conversationId },
-    select: { zaloMsgId: true, cliMsgId: true },
-  });
-  if (!row) return { ok: false, code: "MESSAGE_NOT_FOUND" } as const;
-  if (!isReactionId(row.zaloMsgId) || !isReactionId(row.cliMsgId)) {
-    return { ok: false, code: "MISSING_ZALO_MSG_ID" } as const;
-  }
-  return { ok: true, msgId: row.zaloMsgId, cliMsgId: row.cliMsgId } as const;
-}
-
 type IdRow = {
   id: string;
   zaloMsgId: string | null;

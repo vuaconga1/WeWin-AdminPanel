@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -48,6 +49,8 @@ import type {
 } from "@/lib/zalo/realtime-events";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
+import { ZaloDaySeparator } from "@/components/zalo/zalo-day-separator";
+import { formatZaloDayLabel, zaloCalendarDayKey } from "@/lib/zalo/day-label";
 
 type MobilePane = "inbox" | "thread";
 type Props = {
@@ -698,7 +701,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
 
   return (
     <div
-      className="flex h-full max-h-full min-h-0 overflow-hidden bg-white"
+      className="@container relative flex h-full max-h-full min-h-0 overflow-hidden bg-white"
       style={
         {
           "--zd-blue": "#0068ff",
@@ -709,7 +712,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
         } as CSSProperties
       }
     >
-      <aside className="relative z-10 flex h-full min-h-0 w-[64px] shrink-0 flex-col items-center overflow-hidden bg-[var(--zd-rail)] py-3 text-white">
+      <aside className={`relative z-10 h-full min-h-0 w-14 shrink-0 flex-col items-center overflow-y-auto bg-[var(--zd-rail)] py-3 text-white ${mobilePane === "thread" ? "hidden @min-[680px]:flex" : "flex"}`}>
         <div className="mb-5 grid h-10 w-10 place-items-center rounded-full bg-[var(--zd-blue)] text-sm font-bold tracking-tight shadow-sm">
           OA
         </div>
@@ -740,8 +743,8 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       </aside>
 
       <section
-        className={`h-full min-h-0 w-[min(100%,340px)] shrink-0 flex-col overflow-hidden border-r border-[#e5e7eb] bg-white ${
-          mobilePane === "thread" ? "hidden lg:flex" : "flex"
+        className={`h-full min-h-0 w-[calc(100%-56px)] shrink-0 flex-col overflow-hidden border-r border-[#e5e7eb] bg-white @min-[680px]:w-[clamp(248px,29%,340px)] ${
+          mobilePane === "thread" ? "hidden @min-[680px]:flex" : "flex"
         }`}
       >
         <div className="border-b border-[#eef0f2] px-3 pb-3 pt-3">
@@ -892,7 +895,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
 
       <section
         className={`relative h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
-          mobilePane === "inbox" ? "hidden lg:flex" : "flex"
+          mobilePane === "inbox" ? "hidden @min-[680px]:flex" : "flex"
         }`}
         onDragEnter={onDragEnter}
         onDragLeave={onDragLeave}
@@ -905,7 +908,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
               <button
                 type="button"
                 onClick={() => setMobilePane("inbox")}
-                className="grid h-9 w-9 place-items-center rounded-lg text-zinc-600 hover:bg-[#f0f2f5] lg:hidden"
+                className="grid h-9 w-9 place-items-center rounded-lg text-zinc-600 hover:bg-[#f0f2f5] @min-[680px]:hidden"
                 aria-label="Quay lại"
               >
                 <ChevronLeft className="h-5 w-5" />
@@ -928,7 +931,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
                 type="button"
                 title="Thông tin khách"
                 onClick={() => setInfoOpen((v) => !v)}
-                className={`grid h-9 w-9 place-items-center rounded-lg ${
+                className={`grid h-9 w-9 place-items-center rounded-lg @min-[1050px]:hidden ${
                   infoOpen
                     ? "bg-[var(--zd-blue-soft)] text-[var(--zd-blue)]"
                     : "text-zinc-600 hover:bg-[#f0f2f5]"
@@ -977,21 +980,29 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
                 </p>
               ) : null}
 
-              {threadMessages.map((msg) => {
+              {threadMessages.map((msg, index) => {
+                const prev = threadMessages[index - 1];
+                const dayKey = zaloCalendarDayKey(msg.at, "Asia/Bangkok");
+                const prevKey = prev ? zaloCalendarDayKey(prev.at, "Asia/Bangkok") : "";
+                const dayLabel =
+                  dayKey && dayKey !== prevKey
+                    ? formatZaloDayLabel(msg.at, new Date(), "Asia/Bangkok")
+                    : "";
                 if (msg.role === "system") {
                   return (
-                    <p
-                      key={msg.id}
-                      className="my-2 text-center text-[11px] text-zinc-400"
-                    >
-                      {msg.text}
-                    </p>
+                    <Fragment key={msg.id}>
+                      {dayLabel ? <ZaloDaySeparator label={dayLabel} /> : null}
+                      <p className="my-2 text-center text-[11px] text-zinc-400">
+                        {msg.text}
+                      </p>
+                    </Fragment>
                   );
                 }
                 const fromAgent = msg.role === "agent";
                 return (
+                  <Fragment key={msg.id}>
+                  {dayLabel ? <ZaloDaySeparator label={dayLabel} /> : null}
                   <div
-                    key={msg.id}
                     className={`mb-2 flex items-end gap-2 ${
                       fromAgent ? "justify-end" : "justify-start"
                     }`}
@@ -1053,6 +1064,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
                       </p>
                     </div>
                   </div>
+                  </Fragment>
                 );
               })}
               <div ref={messagesEndRef} />
@@ -1132,7 +1144,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
                   }
                   disabled={!canReply || sending}
                   maxLength={2000}
-                  className="max-h-28 min-h-[2.5rem] flex-1 resize-none rounded-2xl bg-[#ebecf0] px-3 py-2.5 text-[14px] text-[#081c36] outline-none disabled:opacity-60"
+                  className="max-h-28 min-h-[2.5rem] min-w-0 flex-1 resize-none rounded-2xl bg-[#ebecf0] px-3 py-2.5 text-[14px] text-[#081c36] outline-none disabled:opacity-60"
                 />
                 <button
                   type="submit"
@@ -1172,9 +1184,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       </section>
 
       <aside
-        className={`hidden w-[min(100%,300px)] shrink-0 border-l border-[#e5e7eb] bg-white lg:flex lg:flex-col ${
-          infoOpen || selected ? "" : ""
-        }`}
+        className="hidden w-[300px] shrink-0 flex-col border-l border-[#e5e7eb] bg-white @min-[1050px]:flex"
       >
         <ZaloOaInfoPanel
           customerName={selected?.customerName ?? null}
@@ -1189,14 +1199,14 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
       </aside>
 
       {infoOpen && selected ? (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="absolute inset-0 z-40 @min-[1050px]:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/30"
             aria-label="Đóng"
             onClick={() => setInfoOpen(false)}
           />
-          <div className="absolute inset-y-0 right-0 w-[min(100%,320px)] bg-white shadow-xl">
+          <div className="absolute inset-y-0 right-0 flex w-[min(100%,320px)] flex-col overflow-y-auto bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#eef0f2] px-3 py-2">
               <p className="text-sm font-semibold text-[#081c36]">Khách hàng</p>
               <button

@@ -15,7 +15,7 @@ Dùng khi onboard agent / review PR performance. Chi tiết cấu trúc: [`PROJE
 | Session HMAC, không query DB mỗi nav | Done | `src/lib/session.ts` |
 | `cachedFetch` dashboard / product panels | Done | TTL 30–45s |
 | `cachedFetch` workspace board | Done | Description hydrate riêng |
-| `cachedFetch` tickets / admin users / auth-logs | Done | Invalidate sau mutate |
+| `cachedFetch` tickets / auth-logs | Done | Invalidate sau mutate; danh sách tài khoản đọc `no-store`, refresh khi focus/visible và sau CRUD |
 | Poll ≥ 10s, không `force` mỗi tick, pause khi tab ẩn | Done | Shell + task notifications 60s |
 | `next/dynamic` chunk màn nặng | Done | workspace, tickets, admin, product panels |
 

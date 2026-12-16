@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Loader2, Play, X } from "lucide-react";
+import { zaloBrowserPhotoUrl } from "@/lib/zalo-desk/photo-url";
+
+const JXL_FILE = /\.jxl(?:[?#]|$)/i;
 
 export type LightboxItem = {
   url: string;
@@ -61,13 +64,23 @@ export function DeskImage({ src, alt, className, onError, loading }: {
 }) {
   const [failed, setFailed] = useState<string>();
   const [decoded, setDecoded] = useState<{ url: string; src: string | null }>();
-  const fallback = failed === src && /\.jxl(?:[?#]|$)/i.test(src);
+  const jpeg = zaloBrowserPhotoUrl(src);
+  const jxl = JXL_FILE.test(src);
+  // Never assign a .jxl URL to <img>. Firefox blocks image/jxl (ORB) and logs a 404.
+  const direct = jpeg ?? (jxl ? null : src);
+  const directFailed = failed === src;
+  const decoding = jxl && (!direct || directFailed);
   useEffect(() => {
-    if (fallback) return subscribePhoto(src, value => setDecoded({ url: src, src: value }));
-  }, [src, fallback]);
-  const image = failed !== src ? src : fallback && decoded?.url === src ? decoded.src : null;
+    if (!decoding) return;
+    return subscribePhoto(src, value => setDecoded({ url: src, src: value }));
+  }, [src, decoding]);
+  const image = !directFailed && direct
+    ? direct
+    : decoding && decoded?.url === src
+      ? decoded.src
+      : null;
   if (!image) {
-    return fallback && decoded?.url !== src
+    return decoding && decoded?.url !== src
       ? <Loader2 className="m-auto h-5 w-5 animate-spin" aria-label="Đang mở ảnh" />
       : <span className="text-xs">Ảnh không khả dụng</span>;
   }
@@ -76,7 +89,8 @@ export function DeskImage({ src, alt, className, onError, loading }: {
     <img src={image} alt={alt} className={className} loading={loading} referrerPolicy="no-referrer"
       onError={() => {
         setFailed(src);
-        if (image !== src || !/\.jxl(?:[?#]|$)/i.test(src)) onError?.();
+        if (direct && image === direct && jxl) return;
+        onError?.();
       }} />
   );
 }
@@ -123,14 +137,16 @@ function DownloadMedia({ item }: { item: LightboxItem }) {
     setBusy(true);
     try {
       // Cross-origin CDN links ignore the HTML download attribute.
-      const response = await fetch(item.url, {
+      // Prefer the JPEG sibling so a saved Zalo photo opens without a JXL decoder.
+      const source = zaloBrowserPhotoUrl(item.url) ?? item.url;
+      const response = await fetch(source, {
         credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(120_000),
       });
       if (!response.ok) throw new Error("DOWNLOAD_FAILED");
       const blob = await response.blob();
       const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      const extension = new URL(item.url).pathname.match(/\.(jxl|jpe?g|webp|png|gif|avif|mp4|mov|webm|m4v)$/i)?.[1]
+      const extension = new URL(source).pathname.match(/\.(jxl|jpe?g|webp|png|gif|avif|mp4|mov|webm|m4v)$/i)?.[1]
         || blob.type.match(/^(?:image|video)\/(jpeg|webp|png|gif|avif|jxl|mp4|webm)$/)?.[1]
         || (item.kind === "video" ? "mp4" : "jpg");
       link.download = `Zalo-${Date.now()}.${extension}`;

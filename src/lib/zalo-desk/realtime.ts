@@ -1,10 +1,8 @@
 import "server-only";
 import type { Server as SocketServer } from "socket.io";
+import { listCampusAccountUserIds } from "@/lib/zalo-desk/access";
 import {
-  ZALO_DESK_ROOM_PANEL,
   ZALO_DESK_SOCKET_EVENTS,
-  deskAccountRoom,
-  deskConversationRoom,
   type ZaloDeskAccountStatusPayload,
   type ZaloDeskConversationRemovedPayload,
   type ZaloDeskMessageNewPayload,
@@ -20,51 +18,44 @@ export function getZaloDeskIo(): SocketServer | null {
   return globalThis.__wewinZaloDeskIo ?? null;
 }
 
-export function publishDeskAccountStatus(payload: ZaloDeskAccountStatusPayload): void {
+/** Recheck campus on delivery, including sockets opened before an account edit. */
+async function publishForAccount(accountId: string, event: string, payload: unknown): Promise<void> {
   const io = getZaloDeskIo();
   if (!io) return;
-  io.to(ZALO_DESK_ROOM_PANEL).emit(ZALO_DESK_SOCKET_EVENTS.accountStatus, payload);
-  io.to(deskAccountRoom(payload.account.id)).emit(
-    ZALO_DESK_SOCKET_EVENTS.accountStatus,
-    payload,
-  );
+  const sockets = await io.fetchSockets();
+  const officeIds = [...new Set(sockets.filter(socket => socket.data.user?.role === "OFFICE")
+    .map(socket => socket.data.user.id as string))];
+  const allowed = new Set(await listCampusAccountUserIds(accountId, officeIds));
+  for (const socket of sockets) {
+    const user = socket.data.user;
+    if (user?.role === "ADMIN" || (user?.role === "OFFICE" && allowed.has(user.id))) {
+      socket.emit(event, payload);
+    }
+  }
+}
+
+function publish(accountId: string, event: string, payload: unknown): void {
+  void publishForAccount(accountId, event, payload).catch((error) => {
+    console.error("[zalo-desk/realtime] delivery failed", error);
+  });
+}
+
+export function publishDeskAccountStatus(payload: ZaloDeskAccountStatusPayload): void {
+  publish(payload.account.id, ZALO_DESK_SOCKET_EVENTS.accountStatus, payload);
 }
 
 export function publishDeskConversationUpsert(conversation: ZaloDeskConversationDto): void {
-  const io = getZaloDeskIo();
-  if (!io) return;
-  io.to(ZALO_DESK_ROOM_PANEL).emit(ZALO_DESK_SOCKET_EVENTS.conversationUpsert, conversation);
-  io.to(deskAccountRoom(conversation.accountId)).emit(
-    ZALO_DESK_SOCKET_EVENTS.conversationUpsert,
-    conversation,
-  );
+  publish(conversation.accountId, ZALO_DESK_SOCKET_EVENTS.conversationUpsert, conversation);
 }
 
-export function publishDeskConversationRemoved(
-  payload: ZaloDeskConversationRemovedPayload,
-): void {
-  const io = getZaloDeskIo();
-  if (!io) return;
-  io.to(ZALO_DESK_ROOM_PANEL).emit(
-    ZALO_DESK_SOCKET_EVENTS.conversationRemoved,
-    payload,
-  );
-  io.to(deskAccountRoom(payload.accountId)).emit(
-    ZALO_DESK_SOCKET_EVENTS.conversationRemoved,
-    payload,
-  );
+export function publishDeskConversationRemoved(payload: ZaloDeskConversationRemovedPayload): void {
+  publish(payload.accountId, ZALO_DESK_SOCKET_EVENTS.conversationRemoved, payload);
 }
 
 export function publishDeskMessageNew(payload: ZaloDeskMessageNewPayload): void {
-  const io = getZaloDeskIo();
-  if (!io) return;
-  io.to(ZALO_DESK_ROOM_PANEL).emit(ZALO_DESK_SOCKET_EVENTS.messageNew, payload);
-  io.to(deskAccountRoom(payload.conversation.accountId)).emit(
-    ZALO_DESK_SOCKET_EVENTS.messageNew,
-    payload,
-  );
-  io.to(deskConversationRoom(payload.conversationId)).emit(
-    ZALO_DESK_SOCKET_EVENTS.messageNew,
-    payload,
-  );
+  publish(payload.conversation.accountId, ZALO_DESK_SOCKET_EVENTS.messageNew, payload);
+}
+
+export function publishDeskPollChange(accountId: string): void {
+  publish(accountId, ZALO_DESK_SOCKET_EVENTS.pollChange, undefined);
 }

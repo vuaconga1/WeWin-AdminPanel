@@ -10,6 +10,13 @@ academic lookup (`/academic`), working schedule (`/working-schedule`) and IT Tic
 (`/tickets`). Other panel pages redirect home; product data APIs and SSO bridges return
 403. Own password/avatar and ticket sidebar notices remain available.
 
+`MARKETING` can sign in as a non-admin panel operator and sees the Marketing GPT under
+`/wewin-agent`. `OFFICE` maps to the Sale GPT and `ACA` to the Academic GPT. ADMIN
+sees all team links; Telegram is limited to ACA/ADMIN. MARKETING cannot access
+Zalo, Sale Pipeline, Contracts or account administration. Existing product SSO
+guards remain in effect. This page launches each custom GPT in the member's own
+ChatGPT account; it does not share conversation history between panel users.
+
 Cookie flags: `HttpOnly`, `SameSite=Lax`, `Secure` (prod / when Domain set), `Path=/`, `Max-Age=14d`.
 
 | Variable | Notes |

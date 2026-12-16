@@ -230,6 +230,15 @@ function column(
   return undefined;
 }
 
+// A zero placeholder in one column must not mask a real ID in another.
+function backupMessageId(row: Record<string, unknown>, ...names: string[]) {
+  for (const name of names) {
+    const id = idText(column(row, name));
+    if (/^[1-9]\d*$/.test(id)) return id;
+  }
+  return undefined;
+}
+
 function toSentAt(raw: unknown): Date | null {
   const text = cellText(raw).trim();
   if (!text) return null;
@@ -603,11 +612,11 @@ async function ingestSqliteFile(opts: {
       );
       const body = sanitizeText(parsed.body || "").slice(0, 8_000);
       if (!body && !parsed.mediaUrl) continue;
-      const zaloMsgId = idText(
-        column(row, "MsgId", "GlobalMsgId", "globalMsgId", "msgId"),
+      const zaloMsgId = backupMessageId(
+        row, "GlobalMsgId", "global_msg_id", "MsgGlobalId", "GMsgId", "MsgId",
       );
-      const cliMsgId = idText(
-        column(row, "CliMsgId", "cliMsgId", "ClientMsgId"),
+      const cliMsgId = backupMessageId(
+        row, "CliMsgId", "ClientMsgId", "client_msg_id", "CMsgId",
       );
       const isSelf =
         Boolean(opts.ownId) &&

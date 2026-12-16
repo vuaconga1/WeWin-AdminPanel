@@ -224,7 +224,7 @@ export function PanelTaskNotifications() {
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-50 mt-2 w-[min(100vw-1.5rem,22rem)] overflow-hidden rounded-xl border border-wewin-border bg-white text-zinc-900 shadow-xl">
+        <div className="fixed right-3 top-16 z-50 max-h-[calc(100dvh-5rem)] w-[min(100vw-1.5rem,22rem)] overflow-y-auto rounded-xl border border-wewin-border bg-white text-zinc-900 shadow-xl md:absolute md:right-0 md:top-full md:mt-2">
           <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2.5">
             <div>
               <p className="text-sm font-semibold text-wewin-navy">
@@ -259,7 +259,7 @@ export function PanelTaskNotifications() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="task-notify-title"
-            className="relative z-[81] w-[min(100%,28rem)] overflow-hidden rounded-2xl border border-wewin-border bg-white shadow-2xl"
+            className="relative z-[81] max-h-[calc(100dvh-2rem)] w-[min(100%,28rem)] overflow-y-auto rounded-2xl border border-wewin-border bg-white shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
               <div>

@@ -330,7 +330,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
       <div className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-5 sm:p-6">
       {tab !== "archive" ? (
         <div className="flex flex-wrap gap-2 rounded-xl border border-wewin-border bg-white p-3 shadow-sm">
-          <div className="inline-flex items-center gap-1">
+          <div className="inline-flex w-full min-w-0 items-center gap-1 sm:w-auto">
             <button
               type="button"
               className={monthStepBtn}
@@ -344,7 +344,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
             <input
               type="month"
               aria-label="Tháng"
-              className={`${inputClass} !w-auto`}
+              className={`${inputClass} min-w-0 flex-1 sm:max-w-52`}
               value={month}
               onChange={(e) => changeFilter(() => setMonth(e.target.value))}
             />
@@ -363,7 +363,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
             <>
               <select
                 aria-label="Team"
-                className={`${inputClass} !w-auto`}
+                className={`${inputClass} sm:w-auto`}
                 value={team}
                 onChange={(e) => changeFilter(() => setTeam(e.target.value))}
               >
@@ -374,7 +374,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
               </select>
               <select
                 aria-label="Trạng thái"
-                className={`${inputClass} !w-auto`}
+                className={`${inputClass} sm:w-auto`}
                 value={status}
                 onChange={(e) => changeFilter(() => setStatus(e.target.value))}
               >

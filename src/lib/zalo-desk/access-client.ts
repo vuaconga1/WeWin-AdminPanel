@@ -10,18 +10,19 @@ export function canAccessZaloDesk(role: string | null | undefined): boolean {
   return canAccessZalo(role);
 }
 
-/** Shared campus slots (Zalo XVNT / Zalo NTL tabs) — ADMIN only. */
+/** Shared campus slots (Zalo XVNT / Zalo NTL tabs) — ADMIN and OFFICE (filtered by campus). */
 export function canAccessZaloCampusSlots(
   role: string | null | undefined,
 ): boolean {
-  return role === "ADMIN";
+  return role === "ADMIN" || role === "OFFICE";
 }
 
-/** OFFICE personal Desk tab (own nicks only via grants). */
+/** Personal Desk tabs are retired in favor of shared campus accounts. */
 export function canAccessZaloPersonalDesk(
   role: string | null | undefined,
 ): boolean {
-  return role === "OFFICE";
+  void role;
+  return false;
 }
 
 export function canManageZaloDeskGrants(role: string | null | undefined): boolean {

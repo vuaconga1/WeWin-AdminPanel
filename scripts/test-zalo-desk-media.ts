@@ -5,6 +5,7 @@ import { parseBackupMedia } from "../src/lib/zalo-desk/backup-media";
 import { parseDeskMessageContent } from "../src/lib/zalo-desk/media-parse";
 import { formatDeskMessageBody, splitDeskFileBody } from "../src/lib/zalo-desk/message-body";
 import { findStoreAttachment, groupAttachments, normalizeStoreItem, storePatch } from "../src/lib/zalo-desk/media-store";
+import { zaloBrowserPhotoUrl } from "../src/lib/zalo-desk/photo-url";
 
 const image = "https://example.org/original.jpg";
 const thumb = "https://example.org/thumb.jpeg";
@@ -72,6 +73,16 @@ assert.equal(normalizeStoreItem({ ...raw, sub_type: 2, src_url: jxl }, "media").
 assert.equal(normalizeStoreItem({ ...raw, src_url: jxl, videoUrl: video }, "media").url, video);
 assert.equal(parseBackupMedia(0, caption, [JSON.stringify({ href: jxl })], {}).mediaType, "image");
 assert.equal(parseDeskMessageContent({ content: { attachment: { url: jxl } } }).mediaType, "image");
+assert.equal(
+  zaloBrowserPhotoUrl("https://photo-stal-23.zdn.vn/no/jxl/abc/file.jxl?x=1"),
+  "https://photo-stal-23.zdn.vn/no/jpg/abc/file.jpg?x=1",
+);
+assert.equal(
+  zaloBrowserPhotoUrl("https://photo-stal-9.zadn.vn/gr/jxl/abc/file.jxl"),
+  "https://photo-stal-9.zadn.vn/gr/jpg/abc/file.jpg",
+);
+assert.equal(zaloBrowserPhotoUrl(jxl), null);
+assert.equal(zaloBrowserPhotoUrl("https://photo-stal-3.zdn.vn/no/abc/file.jpg"), null);
 const row = { cliMsgId: raw.client_msg_id, zaloMsgId: null, fromId: "314", body: "[Video]",
   sentAt, mediaType: "video", mediaUrl: null };
 assert.equal(findStoreAttachment(row, [item]), item);

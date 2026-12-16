@@ -8,7 +8,7 @@ Adoption checklist (current repo status): [`docs/EPES-CHECKLIST.md`](docs/EPES-C
 
 Unified internal hub at `admin.wewin.edu.vn` connecting WeWIN learning products (IELTS, Cambridge, TOEIC, VSTEP, DailyTalk, Chinese) plus internal modules:
 - **SSO & Hub BFF:** Issues `wewin_session` and mints short-lived embed SSO tokens (`/api/sso/embed`, `/api/cambridge-sso`, `/api/sso/attempt`) — see [`docs/SSO.md`](docs/SSO.md).
-- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Zalo (sidebar **ADMIN + OFFICE only**): `/zalo?tab=oa` (OA); ADMIN campus Desk `/zalo?tab=xvnt|ntl`; OFFICE personal Desk `/zalo?tab=desk` (own nicks via grants / Softtynet `zca-js`; offline catch-up + phone ZDB sync; media URL purge ~60d; ToS risk; `/zalo-desk` redirects by role). AdminUser has optional `campus` (NTL/XVNT). Academic / Sale Pipeline / Working Schedule sync & views.
+- **Internal tools:** Admin accounts & auth audit logs, Bug/Feature Tickets (with Google Drive attachments & monthly cleanup cron), Workspace/HR tasks, FastBots webhook/chats, Zalo (sidebar **ADMIN + OFFICE only**): `/zalo?tab=oa` (OA); ADMIN campus Desk `/zalo?tab=xvnt|ntl`; OFFICE shared campus Desk `/zalo?tab=xvnt|ntl` (current AdminUser.campus; legacy `desk` selects own campus / Softtynet `zca-js`; offline catch-up + phone ZDB sync; media URL purge ~60d; ToS risk; `/zalo-desk` redirects by role). AdminUser has optional `campus` (NTL/XVNT); OFFICE without campus has no Desk access. **WeWIN Agent** `/wewin-agent`: Telegram for ACA/ADMIN (`WEWIN_AGENT_TELEGRAM_URL`); custom GPT per team ACA/MARKETING/OFFICE (Sale), ADMIN sees all. GPT links: `WEWIN_AGENT_{ACA|MARKETING|SALE}_CHATGPT_URL`; each member opens their own ChatGPT conversation. `MARKETING` is a separate panel role (no Zalo, Sale Pipeline, Contracts or account administration). Academic / Sale Pipeline / Working Schedule sync & views.
 - **Deployment:** Superdata VPS `27.0.15.229` (Nginx + PM2 `wewin-admin` :3002) + PostgreSQL 18 on the same host (`wewin_admin`). Deploy notes: [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md). Cron: ticket photos + `/api/cron/cleanup-zalo-desk-media` (default media retention 60 days).
 
 ## Stack
@@ -56,7 +56,7 @@ docs/
 
 1. **Auth & role guards on every protected surface:**
    - RSC pages: `requirePanelPage(returnPath)` or `requireAdminPage(returnPath)` (`src/lib/require-admin-page.ts`).
-   - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `TEACHER` / `TA` are rejected from Sale Pipeline.
+   - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `MARKETING` / `TEACHER` / `TA` are rejected from Sale Pipeline.
    - Never trust `userId` or `role` sent from client requests.
    - `TEACHER` / `TA`: only `/` (dashboard overview, no Chat History), `/academic`, `/working-schedule`, `/tickets`. `requirePanelApi()` rejects these roles by default; use `{ allowTeaching: true }` only for `/api/dashboard`, tickets, working schedule, own account and filtered sidebar notices. No product admin APIs or SSO bridges.
 2. **Server vs Client boundaries:**

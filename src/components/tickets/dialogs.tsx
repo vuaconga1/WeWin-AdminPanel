@@ -78,7 +78,7 @@ function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-wewin-navy/50 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-wewin-navy/50 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -86,8 +86,8 @@ function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="my-4 w-full max-w-2xl rounded-2xl border border-wewin-border bg-white shadow-2xl">
-        <header className="flex items-center justify-between gap-3 border-b border-wewin-border px-5 py-4">
+      <div className="flex max-h-full w-full min-w-0 max-w-2xl flex-col overflow-hidden rounded-2xl border border-wewin-border bg-white shadow-2xl">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-wewin-border px-4 py-3">
           <h2 className="text-lg font-bold text-zinc-900">{title}</h2>
           <button
             type="button"
@@ -98,7 +98,7 @@ function Modal({
             <X className="h-5 w-5" />
           </button>
         </header>
-        <div className="px-5 py-4">{children}</div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5">{children}</div>
       </div>
     </div>
   );
@@ -578,7 +578,7 @@ export function BugCreateDialog({
 
         <FormError message={general} />
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="sticky -bottom-3 flex flex-wrap justify-end gap-2 border-t border-wewin-border bg-white py-3">
           <button type="button" className={ghostBtn} onClick={onClose}>
             Hủy
           </button>
@@ -797,7 +797,7 @@ export function BugDetailDialog({
                 />
               </Field>
               <FormError message={general} />
-              <div className="flex justify-end gap-2">
+              <div className="sticky -bottom-3 flex flex-wrap justify-end gap-2 border-t border-wewin-border bg-white py-3">
                 <button type="button" className={ghostBtn} onClick={onClose}>
                   Đóng
                 </button>
@@ -1022,7 +1022,7 @@ export function FeatureDialog({
           mới» và đánh dấu chưa đọc cho từng người dùng.
         </p>
         <FormError message={general} />
-        <div className="flex flex-wrap justify-between gap-2 pt-2">
+        <div className="sticky -bottom-3 flex flex-wrap justify-between gap-2 border-t border-wewin-border bg-white py-3">
           <div>
             {feature ? (
               <button

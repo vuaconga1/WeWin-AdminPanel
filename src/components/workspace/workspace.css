@@ -10,6 +10,7 @@
   --gold-soft: var(--wewin-gold-soft, #e8d48b);
   --accent: var(--wewin-accent-blue, #2d74da);
   --accent-bg: var(--wewin-accent-blue-bg, #e6f0ff);
+  container: workspace / inline-size;
   color: var(--ink);
   background: transparent;
   font-size: 15px;
@@ -138,14 +139,15 @@
 
 .workspace-root .nav button:focus,
 .workspace-root .nav button:focus-visible {
-  outline: none;
+  outline: 2px solid var(--gold-soft);
+  outline-offset: -2px;
 }
 
 .workspace-root .nav button[aria-current] {
   background: transparent;
   color: #fff;
   font-weight: 700;
-  box-shadow: none;
+  box-shadow: inset 0 -2px var(--gold-soft);
 }
 
 .workspace-root .topbar-end {
@@ -749,8 +751,8 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   color: var(--ink);
-  width: min(590px, calc(100vw - 24px));
-  max-height: calc(100dvh - 32px);
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
   /* Tailwind/preflight resets dialog margin — keep centered in viewport */
   margin: auto;
   position: fixed;
@@ -764,6 +766,67 @@
 
 .workspace-root dialog:not([open]) {
   display: none;
+}
+
+.workspace-root .workspace-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100dvh - 26px);
+}
+
+.workspace-root dialog .dialog-head h2 {
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  max-height: 16dvh;
+  overflow: auto;
+}
+
+.workspace-root .workspace-editor .dialog-body {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  align-content: start;
+  gap: 12px 16px;
+  overscroll-behavior: contain;
+}
+
+.workspace-root .workspace-editor :is(.pair, .people-picker, .editor-description) {
+  grid-column: 1 / -1;
+}
+.workspace-root .workspace-editor .pair { gap: 12px 16px; }
+.workspace-root .workspace-editor :is(label, fieldset) { min-width: 0; }
+.workspace-root .workspace-editor :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  width: 100%;
+  font-size: 14px;
+  font-weight: 400;
+}
+.workspace-root .workspace-editor .priority-radios {
+  margin: 0;
+  padding: 8px 12px;
+  min-height: 62px;
+  align-items: center;
+}
+.workspace-root .workspace-editor .people-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  max-height: clamp(75px, 15dvh, 132px);
+  margin-top: 4px;
+}
+.workspace-root .person-option { overflow-wrap: anywhere; cursor: pointer; }
+.workspace-root .person-option input { flex: none; accent-color: var(--accent); }
+.workspace-root .workspace-editor .dialog-actions {
+  align-items: center;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  background: var(--white);
+}
+.workspace-root .workspace-editor .dialog-actions button { min-width: 92px; }
+.workspace-root .workspace-editor .alert {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 13px;
+  overflow: auto;
+  max-height: 16dvh;
 }
 
 .workspace-root dialog::backdrop {
@@ -831,7 +894,7 @@
   gap: 12px;
   overflow: auto;
   min-height: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .workspace-root .dialog-actions {
@@ -1118,21 +1181,24 @@
   border-color: transparent;
 }
 
-@media (max-width: 1080px) {
+@container workspace (max-width: 1080px) {
   .workspace-root .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 980px) {
+@container workspace (max-width: 980px) {
   .workspace-root .topbar {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0,1fr) auto;
     justify-items: stretch;
-    gap: 10px;
-    padding: 12px 14px;
+    gap: 4px 8px;
+    padding: 8px 12px;
   }
 
   .workspace-root .nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
     justify-content: flex-start;
     justify-self: stretch;
     overflow-x: auto;
@@ -1141,7 +1207,7 @@
   }
 
   .workspace-root .topbar-end {
-    justify-content: space-between;
+    grid-area: 1 / 2;
   }
 }
 
@@ -1518,7 +1584,7 @@
   font-weight: 700;
 }
 
-@media (max-width: 1100px) {
+@container workspace (max-width: 1100px) {
   .workspace-root .metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1530,7 +1596,7 @@
   }
 }
 
-@media (max-width: 850px) {
+@container workspace (max-width: 850px) {
   .workspace-root .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1546,7 +1612,14 @@
   }
 }
 
-@media (max-width: 600px) {
+@container workspace (max-width: 600px) {
+  .workspace-root .ws-main { padding: 12px; }
+  .workspace-root :is(.heading, .panel-head) { flex-wrap: wrap; gap: 8px; }
+  .workspace-root .heading-actions { justify-content: start; }
+  .workspace-root :is(.metric, .panel, .panel-head > *) { min-width: 0; }
+  .workspace-root .metric { padding: 12px; }
+  .workspace-root :is(.metrics, .perf-metrics) { gap: 8px; }
+  .workspace-root .metric span:first-child { flex-wrap: wrap; }
   .workspace-root .account-text {
     display: none;
   }
@@ -1557,9 +1630,6 @@
   .workspace-root .cards {
     grid-template-columns: 1fr;
   }
-  .workspace-root .pair {
-    grid-template-columns: 1fr;
-  }
   .workspace-root .filters > * {
     width: 100%;
     max-width: none !important;
@@ -1567,4 +1637,21 @@
   .workspace-root .kanban {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 680px) {
+  .workspace-root .workspace-editor :is(.dialog-body, .pair) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-root dialog :is(.dialog-head, .dialog-actions, .dialog-body) { padding: 12px; }
+  .workspace-root .workspace-editor .dialog-actions { flex-wrap: wrap; }
+  .workspace-root .workspace-editor .dialog-actions button { flex: 1; }
+  .workspace-root .workspace-editor .alert { flex-basis: 100%; }
+  .workspace-root .workspace-editor :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (max-height: 640px) {
+  .workspace-root dialog :is(.dialog-head, .dialog-actions) { padding-block: 8px; }
+  .workspace-root .workspace-editor .dialog-body { gap: 9px 14px; padding-block: 10px; }
 }

@@ -18,36 +18,61 @@ export {
   canManageZaloDeskGrants,
 };
 
-/** Create nick slots: ADMIN always; OFFICE may create personal nicks only. */
+/** Only ADMIN creates shared campus slots. */
 export function canCreateZaloDeskAccount(role: string | null | undefined): boolean {
-  return canAccessZaloDesk(role);
+  return isAdminRole(role);
 }
 
-/**
- * ADMIN sees all nicks. Others only granted accounts.
- * Returns account ids the user may operate.
- */
+/** Read current campus from the database; client parameters and old grants cannot widen access. */
+export async function getZaloDeskCampus(user: SessionUser): Promise<"NTL" | "XVNT" | null> {
+  if (user.role !== "OFFICE") return null;
+  const row = await prisma.adminUser.findUnique({
+    where: { id: user.id },
+    select: { role: true, campus: true },
+  });
+  return row?.role === "OFFICE" && (row.campus === "NTL" || row.campus === "XVNT")
+    ? row.campus : null;
+}
+
+/** ADMIN sees all nicks; OFFICE sees the shared nick for their current campus. */
 export async function listAccessibleAccountIds(user: SessionUser): Promise<string[] | "all"> {
   if (isAdminRole(user.role)) return "all";
-  const grants = await prisma.zaloDeskAccountGrant.findMany({
-    where: { userId: user.id },
-    select: { accountId: true },
+  if (!canAccessZaloDesk(user.role)) return [];
+  const campus = await getZaloDeskCampus(user);
+  if (!campus) return [];
+  const accounts = await prisma.zaloDeskAccount.findMany({
+    where: { label: campus },
+    select: { id: true },
+    orderBy: { id: "asc" },
+    take: 1,
   });
-  return grants.map((g) => g.accountId);
+  return accounts.map((account) => account.id);
 }
 
 export async function assertAccountAccess(
   user: SessionUser,
   accountId: string,
 ): Promise<{ ok: true } | { ok: false; status: 403; code: string }> {
-  if (!canAccessZaloDesk(user.role)) {
-    return { ok: false, status: 403, code: "ZALO_DESK_FORBIDDEN" };
-  }
-  if (isAdminRole(user.role)) return { ok: true };
-  const grant = await prisma.zaloDeskAccountGrant.findUnique({
-    where: { accountId_userId: { accountId, userId: user.id } },
-    select: { id: true },
+  const access = await listAccessibleAccountIds(user);
+  if (access === "all" || access.includes(accountId)) return { ok: true };
+  return { ok: false, status: 403, code: "ZALO_DESK_ACCOUNT_FORBIDDEN" };
+}
+
+/** Resolve current OFFICE recipients in a batch for realtime and sidebar delivery. */
+export async function listCampusAccountUserIds(accountId: string, userIds: string[]): Promise<string[]> {
+  if (!userIds.length) return [];
+  const account = await prisma.zaloDeskAccount.findUnique({
+    where: { id: accountId }, select: { label: true },
   });
-  if (!grant) return { ok: false, status: 403, code: "ZALO_DESK_ACCOUNT_FORBIDDEN" };
-  return { ok: true };
+  if (account?.label !== "NTL" && account?.label !== "XVNT") return [];
+  const canonical = await prisma.zaloDeskAccount.findFirst({
+    where: { label: account.label }, orderBy: { id: "asc" }, select: { id: true },
+  });
+  if (canonical?.id !== accountId) return [];
+  const users = await prisma.adminUser.findMany({
+    where: { id: { in: userIds }, role: "OFFICE", campus: account.label },
+    select: { id: true },
+    take: userIds.length,
+  });
+  return users.map(user => user.id);
 }

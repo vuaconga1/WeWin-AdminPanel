@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -16,6 +17,8 @@ import {
   Contact,
   FileText,
   PanelRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   Link2,
   Loader2,
   MessageSquare,
@@ -42,6 +45,9 @@ import { DeskPollCard, useDeskPolls } from "./desk-poll";
 import { pollNotice, pollTimeline } from "@/lib/zalo-desk/polls";
 import { DeskImage, MediaLightbox, type LightboxItem, type MediaPreview } from "./desk-media";
 import { DeskMessageText } from "./desk-message-text";
+import { DeskStickerPanel, type DeskSticker } from "./desk-sticker-panel";
+import { ZaloDaySeparator } from "@/components/zalo/zalo-day-separator";
+import { formatZaloDayLabel, zaloCalendarDayKey } from "@/lib/zalo/day-label";
 import {
   DeskMessageHover,
   type DeskReactionIcon,
@@ -96,22 +102,6 @@ type ContactDto = {
   updatedAt: string;
 };
 
-type GrantUser = {
-  userId: string;
-  username: string;
-  fullName: string | null;
-  email: string | null;
-  role: string;
-};
-
-type LeanUser = {
-  id: string;
-  username: string;
-  fullName: string | null;
-  email: string | null;
-  role: string;
-};
-
 const STAGES = ["NEW", "CONTACTED", "INTERESTED", "CONVERTED", "LOST"] as const;
 
 type Props = {
@@ -147,20 +137,22 @@ function formatMsgTime(iso: string): string {
   return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
 
+function timelineSentAt(
+  row:
+    | { message: { sentAt: string } }
+    | { poll: { createdAt: number }; notices: { sentAt: string }[] },
+): string {
+  if ("message" in row) return row.message.sentAt;
+  if (row.notices[0]?.sentAt) return row.notices[0].sentAt;
+  return row.poll.createdAt > 0 ? new Date(row.poll.createdAt).toISOString() : "";
+}
+
 function statusDotClass(status: string): string {
   if (status === "CONNECTED") return "bg-emerald-500";
   if (status === "PENDING_QR") return "bg-amber-400";
   if (status === "ERROR") return "bg-rose-500";
   return "bg-zinc-400";
 }
-
-type StickerItem = {
-  id: number;
-  cateId: number;
-  type: number;
-  text: string;
-  thumbUrl: string;
-};
 
 function isVisualMedia(mediaType: string | null | undefined): boolean {
   return (
@@ -311,6 +303,11 @@ function MediaMissingCard({
   );
 }
 
+function formatMessage(message: ZaloDeskMessageDto) {
+  const fromPhone = !message.mediaType && !message.mediaUrl && !message.zaloMsgId && message.cliMsgId;
+  return formatDeskMessageBody(message.body, fromPhone ? "phone-sync" : message.mediaType ?? undefined);
+}
+
 function CallMessageCard({
   body,
   outbound,
@@ -318,9 +315,9 @@ function CallMessageCard({
   body: string;
   outbound?: boolean;
 }) {
-  const formatted = formatDeskMessageBody(body);
-  const kind = formatted.call?.kind ?? "missed";
-  const label = formatted.display || "Cuộc gọi nhỡ";
+  const { call } = formatDeskMessageBody(body, "call");
+  const kind = call?.kind ?? "zalo";
+  const [label, duration] = (call?.label || "Cuộc gọi Zalo").split(" · ");
   const Icon =
     kind === "missed" ? PhoneMissed : kind === "video" ? Video : Phone;
   const tone =
@@ -330,17 +327,17 @@ function CallMessageCard({
         ? "text-[var(--zd-blue)]"
         : "text-emerald-600";
   return (
-    <div className="flex min-w-[168px] items-center gap-2.5 py-0.5">
+    <div className="flex max-w-full items-center gap-2 py-1">
       <span
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/80 ${tone}`}
       >
-        <Icon className="h-4 w-4" />
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <div className="min-w-0">
-        <div className="text-[13.5px] font-medium text-[#081c36]">{label}</div>
-        {kind === "missed" ? (
-          <div className="text-[11px] text-zinc-500">Không bắt máy</div>
-        ) : null}
+        <div className="text-[13px] font-semibold text-[#081c36]">{label}</div>
+        <div className="text-xs text-slate-600 tabular-nums">
+          {outbound ? "Gọi đi" : "Gọi đến"}{duration ? ` · ${duration}` : ""}
+        </div>
       </div>
     </div>
   );
@@ -495,15 +492,9 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   const loginBootRef = useRef(false);
   const [tab, setTab] = useState<"chat" | "crm">("chat");
   const [contacts, setContacts] = useState<ContactDto[]>([]);
-  const [grantsOpen, setGrantsOpen] = useState(false);
   const [nickPanelOpen, setNickPanelOpen] = useState(false);
-  const [grantUsers, setGrantUsers] = useState<LeanUser[]>([]);
-  const [selectedGrantIds, setSelectedGrantIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [stickerOpen, setStickerOpen] = useState(false);
-  const [stickerQuery, setStickerQuery] = useState("hello");
-  const [stickers, setStickers] = useState<StickerItem[]>([]);
-  const [stickersLoading, setStickersLoading] = useState(false);
   const [localMediaPreview, setLocalMediaPreview] = useState<
     Record<string, string>
   >({});
@@ -566,6 +557,8 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     ...Array.from(mentions.byId.values(), m => readableName(m.displayName)),
   ].filter(Boolean))] : [], [groupId, messages, mentions.byId]);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [listCollapsed, setListCollapsed] = useState(false);
+  const [dismissedSync, setDismissedSync] = useState<string | null>(null);
   useEffect(() => {
     const desk = deskRef.current;
     if (!desk) return;
@@ -579,6 +572,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   const timeline = useMemo(() => pollTimeline(messages, polls.items), [messages, polls.items]);
   const selectedOwnId = selectedAccount?.zaloOwnId;
   const phoneSyncPhase = selectedAccount?.phoneSyncPhase;
+  const syncKey = `${selectedAccount?.id}:${selectedAccount?.lastPhoneSyncAt}:${phoneSyncPhase}`;
   const phoneSyncEmpty =
     phoneSyncPhase === "done"
       ? selectedAccount?.phoneSyncInserted === 0 && !selectedAccount.phoneSyncUpdated
@@ -994,7 +988,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         if (cancelled) return;
         if (branchSlot) {
           let matched = matchDeskAccountForBranch(list, branchSlot);
-          if (!matched && !branchBootRef.current) {
+          if (!matched && isAdmin && !branchBootRef.current) {
             branchBootRef.current = true;
             const created = await createAccountForBranch(branchSlot);
             if (cancelled) return;
@@ -1008,7 +1002,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
             setSelectedAccountId(matched.id);
           } else {
             setError(
-              `Chưa có nick ${branchSlot}. Admin tạo slot và gắn quyền.`,
+              `Chưa có nick ${branchSlot}. Liên hệ Admin để tạo tài khoản dùng chung.`,
             );
           }
         } else {
@@ -1376,6 +1370,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
         : (selectedAccountId ?? list[0]?.id ?? null);
 
       if (!accountId) {
+        if (!isAdmin) throw new Error("Liên hệ Admin để tạo tài khoản Zalo dùng chung cho cơ sở.");
         setBusy(true);
         const res = await fetch("/api/zalo-desk/accounts", {
           method: "POST",
@@ -1425,7 +1420,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     } finally {
       setBusy(false);
     }
-  }, [accounts, selectedAccountId, branchSlot]);
+  }, [accounts, selectedAccountId, branchSlot, isAdmin]);
 
   useEffect(() => {
     if (hasConnectedAccount) {
@@ -1561,7 +1556,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   }
 
   function buildReplyQuote(m: ZaloDeskMessageDto): ReplyQuote {
-    const preview = formatDeskMessageBody(m.body).display || m.body || "[Tin nhắn]";
+    const preview = formatMessage(m).display || m.body || "[Tin nhắn]";
     return {
       messageId: m.id,
       // Empty msgId → local reply banner only (no Zalo quote wire) for phone-sync rows.
@@ -1662,7 +1657,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       setError("Ghim tin nhắn hiện chỉ hỗ trợ hội thoại 1-1");
       return;
     }
-    const preview = formatDeskMessageBody(m.body).display || m.body || "[Tin nhắn]";
+    const preview = formatMessage(m).display || m.body || "[Tin nhắn]";
     const data = await runMessageAction({
       action: "pin",
       messageId: m.id,
@@ -1678,7 +1673,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   async function submitForward() {
     if (!forwardMsg || forwardTargets.size === 0) return;
     const preview =
-      formatDeskMessageBody(forwardMsg.body).display ||
+      formatMessage(forwardMsg).display ||
       forwardMsg.body ||
       "[Tin nhắn]";
     const data = await runMessageAction({
@@ -1696,7 +1691,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
   }
 
   function copyMessage(m: ZaloDeskMessageDto) {
-    const textBody = formatDeskMessageBody(m.body).display || m.body || "";
+    const textBody = formatMessage(m).display || m.body || "";
     if (!textBody.trim()) {
       setError("Không có nội dung văn bản để copy");
       return;
@@ -1889,32 +1884,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
     await sendText();
   }
 
-  async function searchStickers(q: string) {
-    if (!selectedAccountId) return;
-    const query = q.trim();
-    if (!query) return;
-    setStickersLoading(true);
-    try {
-      const res = await fetch(
-        `/api/zalo-desk/stickers?accountId=${encodeURIComponent(selectedAccountId)}&q=${encodeURIComponent(query)}&take=16`,
-        { credentials: "include" },
-      );
-      const data = await res.json();
-      if (data.code === "ZALO_SESSION_EXPIRED") {
-        await refreshAccounts();
-        return false;
-      }
-      if (!res.ok) throw new Error(data.message || data.code || "STICKERS_FAILED");
-      setStickers(data.stickers ?? []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "STICKERS_FAILED");
-      setStickers([]);
-    } finally {
-      setStickersLoading(false);
-    }
-  }
-
-  async function sendSticker(sticker: StickerItem) {
+  async function sendSticker(sticker: DeskSticker) {
     if (!selectedConvId) return;
     setBusy(true);
     setError(null);
@@ -1948,48 +1918,6 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       setStickerOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "SEND_STICKER_FAILED");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function openGrants() {
-    if (!selectedAccountId || !isAdmin) return;
-    setGrantsOpen(true);
-    const [usersRes, grantsRes] = await Promise.all([
-      fetch("/api/zalo-desk/users", { credentials: "include" }),
-      fetch(`/api/zalo-desk/accounts/${selectedAccountId}/grants`, {
-        credentials: "include",
-      }),
-    ]);
-    const usersData = await usersRes.json();
-    const grantsData = await grantsRes.json();
-    if (usersRes.ok) setGrantUsers(usersData.users);
-    if (grantsRes.ok) {
-      setSelectedGrantIds(
-        new Set((grantsData.grants as GrantUser[]).map((g) => g.userId)),
-      );
-    }
-  }
-
-  async function saveGrants() {
-    if (!selectedAccountId) return;
-    setBusy(true);
-    try {
-      const res = await fetch(
-        `/api/zalo-desk/accounts/${selectedAccountId}/grants`,
-        {
-          method: "PUT",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userIds: [...selectedGrantIds] }),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.code || "SAVE_GRANTS_FAILED");
-      setGrantsOpen(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "SAVE_GRANTS_FAILED");
     } finally {
       setBusy(false);
     }
@@ -2083,7 +2011,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       }
     >
       {/* Zalo PC-like icon rail */}
-      <aside className="relative z-10 flex h-full min-h-0 w-[56px] shrink-0 flex-col items-center overflow-hidden bg-[var(--zd-rail)] py-3 text-white">
+      <aside className={`relative z-10 h-full min-h-0 w-[56px] shrink-0 flex-col items-center overflow-y-auto bg-[var(--zd-rail)] py-3 text-white ${tab === "chat" && selectedConv ? "hidden @min-[680px]:flex" : "flex"}`}>
         <div className="mb-5 grid h-10 w-10 place-items-center rounded-full bg-[var(--zd-blue)] text-sm font-bold tracking-tight shadow-sm">
           Z
         </div>
@@ -2091,7 +2019,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
           <button
             type="button"
             title="Tin nhắn"
-            onClick={() => setTab("chat")}
+            onClick={() => { setTab("chat"); setListCollapsed(false); }}
             className={`relative grid h-11 w-11 place-items-center rounded-xl transition ${
               tab === "chat"
                 ? "bg-white/15 text-white"
@@ -2176,11 +2104,12 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
       {tab === "chat" ? (
         <>
           {/* Conversation list */}
-          <section className={`relative z-0 h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[#e5e7eb] bg-white ${
+          <section id="desk-conversations" className={`relative z-0 h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-[#e5e7eb] bg-white ${
             selectedConv
-              ? "hidden w-[min(29%,320px)] @min-[680px]:flex"
-              : "flex w-[calc(100%-56px)] @min-[680px]:w-[min(29%,320px)]"
+              ? listCollapsed ? "hidden" : "hidden w-[clamp(248px,29%,320px)] @min-[680px]:flex"
+              : "flex w-[calc(100%-56px)] @min-[680px]:w-[clamp(248px,29%,320px)]"
           }`}>
+            <div className="max-h-[65%] shrink-0 overflow-y-auto">
             <div className="shrink-0 border-b border-[#e8eaed] bg-white px-3 pb-3 pt-3">
               <div className="mb-3 flex items-center justify-between px-1">
                 <h1 className="text-[17px] font-semibold text-[#081c36]">
@@ -2264,9 +2193,10 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
               </div>
             ) : null}
             {selectedAccount?.status === "CONNECTED" &&
+            dismissedSync !== syncKey &&
             (phoneSyncPhase || phoneSyncEmpty) ? (
               <div
-                className={`mx-3 mt-2 rounded-lg border px-2.5 py-2 text-[12px] ${
+                className={`relative mx-3 mt-2 rounded-lg border py-2 pl-2.5 pr-8 text-[12px] ${
                   phoneSyncEmpty ||
                   phoneSyncPhase === "error" ||
                   phoneSyncPhase === "declined"
@@ -2276,6 +2206,13 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       : "border-sky-200 bg-sky-50 text-sky-950"
                 }`}
               >
+                {phoneSyncPhase === "done" || phoneSyncEmpty ? (
+                  <button type="button" aria-label="Ẩn thông báo đồng bộ" title="Ẩn thông báo đồng bộ"
+                    onClick={() => setDismissedSync(syncKey)}
+                    className="absolute right-0.5 top-0.5 grid size-7 place-items-center rounded-md hover:bg-black/5">
+                    <X size={15} aria-hidden />
+                  </button>
+                ) : null}
                 <p>
                   {selectedAccount.phoneSyncDetail ||
                     (phoneSyncEmpty
@@ -2310,7 +2247,8 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
               </div>
             ) : null}
 
-            <div className="flex gap-4 border-b border-[#e5e7eb] px-4 text-[13px] font-medium">
+            </div>
+            <div className="flex shrink-0 gap-4 border-b border-[#e5e7eb] px-4 text-[13px] font-medium">
               {["Tất cả", "Chưa đọc"].map((label, i) => (
                 <button key={label} type="button" onClick={() => setUnreadOnly(i === 1)}
                   aria-pressed={unreadOnly === (i === 1)}
@@ -2328,7 +2266,12 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                   : latest && c.threadType === "GROUP"
                     ? readableName(mentions.byId.get(latest.fromId)?.displayName) || readableName(latest.fromName)
                     : "";
-                const preview = c.preview === "[Sticker]" ? "Sticker" : formatDeskMessageBody(c.preview || "").display;
+                // Conversation summaries lack message IDs. Never infer a phone import after the last sync.
+                const mayBeImported = c.threadType === "USER" && selectedAccount?.lastPhoneSyncAt &&
+                  c.updatedAt <= selectedAccount.lastPhoneSyncAt;
+                const preview = c.preview === "[Sticker]" ? "Sticker" : latest?.body === c.preview
+                  ? formatMessage(latest).display
+                  : formatDeskMessageBody(c.preview || "", mayBeImported ? "phone-sync" : undefined).display;
                 return (
                   <li key={c.id}>
                     <button
@@ -2430,7 +2373,14 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                     </div>
                   </div>
                 ) : null}
-                <header className="flex h-[62px] shrink-0 items-center gap-3 border-b border-[#e5e7eb] px-4">
+                <header className="flex h-[62px] shrink-0 items-center gap-2 border-b border-[#e5e7eb] px-2 @min-[680px]:px-3">
+                  <button type="button" aria-controls="desk-conversations" aria-expanded={!listCollapsed}
+                    aria-label={listCollapsed ? "Mở rộng danh sách hội thoại" : "Thu gọn danh sách hội thoại"}
+                    title={listCollapsed ? "Mở rộng danh sách hội thoại" : "Thu gọn danh sách hội thoại"}
+                    onClick={() => setListCollapsed(v => !v)}
+                    className="hidden size-8 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-100 @min-[680px]:grid">
+                    {listCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+                  </button>
                   <button type="button" className="@min-[680px]:hidden" aria-label="Danh sách hội thoại" onClick={() => setSelectedConvId(null)}>
                     <ChevronLeft className="h-5 w-5" />
                   </button>
@@ -2519,10 +2469,20 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                     </div>
                   ) : null}
                   {timeline.map((row, index) => {
+                    const sentAt = timelineSentAt(row);
+                    const dayKey = sentAt ? zaloCalendarDayKey(sentAt) : "";
+                    const prevRow = index > 0 ? timeline[index - 1] : undefined;
+                    const prevAt = prevRow ? timelineSentAt(prevRow) : "";
+                    const dayLabel =
+                      dayKey && dayKey !== (prevAt ? zaloCalendarDayKey(prevAt) : "")
+                        ? formatZaloDayLabel(sentAt)
+                        : "";
                     if ("poll" in row) {
                       const { poll, notices } = row;
                       return (
-                        <div key={`poll:${poll.id}:${notices[0]?.id ?? "board"}`} className="mx-auto w-full max-w-[360px] py-2">
+                        <Fragment key={`poll:${poll.id}:${notices[0]?.id ?? "board"}`}>
+                        {dayLabel ? <ZaloDaySeparator label={dayLabel} /> : null}
+                        <div className="mx-auto w-full max-w-[360px] py-2">
                           <DeskPollCard poll={poll} controls={polls} disabled={!accountOnline} />
                           {notices.length > 0 && !poll.anonymous && (
                             <details className="mt-1 text-center text-xs text-zinc-500">
@@ -2531,6 +2491,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                             </details>
                           )}
                         </div>
+                        </Fragment>
                       );
                     }
                     const m = row.message;
@@ -2545,7 +2506,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                     const sender = readableName(member?.displayName) || readableName(m.fromName) || "Thành viên";
                     const out = m.direction === "OUT";
                     const file = m.mediaType === "file" ? splitDeskFileBody(m.body) : null;
-                    const formattedBody = formatDeskMessageBody(file ? file.caption : m.body);
+                    const formattedBody = file ? formatDeskMessageBody(file.caption) : formatMessage(m);
                     const isCallMsg = m.mediaType === "call" || (!m.mediaType && Boolean(formattedBody.call));
                     const visual = isVisualMedia(m.mediaType);
                     const localPreview = localMediaPreview[m.id] ?? null;
@@ -2563,8 +2524,9 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                           ? "rounded-md border border-[#c8def5] bg-[var(--zd-blue-bubble)] px-2.5 py-1.5 text-[#081c36]"
                           : "rounded-md border border-[#dce1e6] bg-white px-2.5 py-1.5 text-[#081c36]";
                     return (
+                      <Fragment key={m.id}>
+                      {dayLabel ? <ZaloDaySeparator label={dayLabel} /> : null}
                       <div
-                        key={m.id}
                         className={`flex gap-2.5 ${first ? "pt-1" : ""} ${out ? "justify-end" : "justify-start"}`}
                       >
                         {!out ? (
@@ -2584,7 +2546,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                           </div>
                         ) : null}
                         <div
-                          className={`flex min-w-0 w-full max-w-[min(72%,520px)] flex-col overflow-visible ${
+                          className={`flex min-w-0 w-full max-w-[min(100%,540px)] flex-col overflow-visible ${
                             out ? "items-end" : "items-start"
                           }`}
                         >
@@ -2651,6 +2613,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                           </DeskMessageHover>
                         </div>
                       </div>
+                      </Fragment>
                     );
                   })}
                   {timeline.length === 0 ? (
@@ -2703,65 +2666,14 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                       </button>
                     </div>
                   ) : null}
-                  {stickerOpen ? (
-                    <div className="absolute bottom-full left-2 right-2 mb-2 overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl">
-                      <div className="flex items-center gap-2 border-b border-[#eef0f2] px-3 py-2">
-                        <Search className="h-4 w-4 text-zinc-400" />
-                        <input
-                          value={stickerQuery}
-                          onChange={(e) => setStickerQuery(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void searchStickers(stickerQuery);
-                            }
-                          }}
-                          placeholder="Tìm sticker (vd: hello, love)…"
-                          className="flex-1 bg-transparent text-[13px] outline-none"
-                        />
-                        <button
-                          type="button"
-                          disabled={stickersLoading}
-                          onClick={() => void searchStickers(stickerQuery)}
-                          className="rounded-lg bg-[var(--zd-blue-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--zd-blue)]"
-                        >
-                          {stickersLoading ? "…" : "Tìm"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setStickerOpen(false)}
-                          className="grid h-7 w-7 place-items-center rounded-lg hover:bg-[#f0f2f5]"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <div className="grid max-h-[220px] grid-cols-4 gap-2 overflow-y-auto p-3 sm:grid-cols-6">
-                        {stickers.map((s) => (
-                          <button
-                            key={`${s.cateId}-${s.id}`}
-                            type="button"
-                            disabled={busy}
-                            title={s.text || String(s.id)}
-                            onClick={() => void sendSticker(s)}
-                            className="grid place-items-center rounded-xl p-1 hover:bg-[var(--zd-blue-soft)] disabled:opacity-50"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={s.thumbUrl}
-                              alt={s.text || "sticker"}
-                              className="h-14 w-14 object-contain"
-                              referrerPolicy="no-referrer"
-                              loading="lazy"
-                            />
-                          </button>
-                        ))}
-                        {!stickersLoading && stickers.length === 0 ? (
-                          <p className="col-span-full py-6 text-center text-[12px] text-zinc-400">
-                            Nhập từ khóa rồi bấm Tìm
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
+                  {stickerOpen && selectedAccountId ? (
+                    <DeskStickerPanel
+                      accountId={selectedAccountId}
+                      busy={busy}
+                      onClose={() => setStickerOpen(false)}
+                      onSend={(sticker) => void sendSticker(sticker)}
+                      onSessionExpired={() => void refreshAccounts()}
+                    />
                   ) : null}
                   {pendingAttaches.length > 0 ? (
                     <div className="mb-2 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-2">
@@ -2930,13 +2842,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                           : "text-zinc-500"
                       }`}
                       title="Sticker"
-                      onClick={() => {
-                        const next = !stickerOpen;
-                        setStickerOpen(next);
-                        if (next && stickers.length === 0) {
-                          void searchStickers(stickerQuery || "hello");
-                        }
-                      }}
+                      onClick={() => setStickerOpen((open) => !open)}
                     >
                       <Smile className="h-5 w-5" />
                     </button>
@@ -3316,14 +3222,10 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                   </button>
                 ) : null}
                 {isAdmin ? (
-                  <button
-                    type="button"
-                    onClick={() => void openGrants()}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2.5 text-[13px] font-medium text-[#081c36] ring-1 ring-[#e5e7eb]"
-                  >
+                  <a href="/admin/accounts" className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2.5 text-[13px] font-medium text-[#081c36] ring-1 ring-[#e5e7eb]">
                     <Users className="h-4 w-4" />
-                    Phân quyền
-                  </button>
+                    Phân quyền theo cơ sở
+                  </a>
                 ) : null}
                 {selectedAccount.lastError ? (
                   <p className="text-[11px] text-rose-600">
@@ -3332,68 +3234,6 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                 ) : null}
               </div>
             ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {grantsOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
-          <div className="max-h-[80vh] w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#e5e7eb] px-4 py-3">
-              <div className="flex items-center gap-2 text-[15px] font-semibold text-[#081c36]">
-                <Settings2 className="h-4 w-4" />
-                Phân quyền nick
-              </div>
-              <button
-                type="button"
-                className="text-sm text-zinc-500"
-                onClick={() => setGrantsOpen(false)}
-              >
-                Đóng
-              </button>
-            </div>
-            <ul className="max-h-[50vh] overflow-y-auto p-3">
-              {grantUsers.map((u) => {
-                const checked = selectedGrantIds.has(u.id);
-                return (
-                  <li key={u.id} className="mb-1">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-2 hover:bg-[#f5f6f8]">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          setSelectedGrantIds((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(u.id)) next.delete(u.id);
-                            else next.add(u.id);
-                            return next;
-                          });
-                        }}
-                      />
-                      <span className="text-sm">
-                        <span className="font-medium">
-                          {u.fullName || u.username}
-                        </span>
-                        <span className="text-zinc-500">
-                          {" "}
-                          · {u.username} · {u.role}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="border-t border-[#e5e7eb] p-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void saveGrants()}
-                className="w-full rounded-full bg-[var(--zd-blue)] py-2.5 text-sm font-medium text-white"
-              >
-                Lưu phân quyền
-              </button>
-            </div>
           </div>
         </div>
       ) : null}
@@ -3417,7 +3257,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
               </button>
             </div>
             <p className="truncate border-b border-[#eef0f2] px-4 py-2 text-[12px] text-[#52647c]">
-              {formatDeskMessageBody(forwardMsg.body).display ||
+              {formatMessage(forwardMsg).display ||
                 forwardMsg.body ||
                 "[Tin nhắn]"}
             </p>

@@ -26,10 +26,13 @@ async function main() {
   assert.equal(decodeSession("invalid"), null);
   for (const path of ["/", "/academic", "/working-schedule", "/tickets", "/tickets?tab=bugs"]) assert.equal(isTeachingAllowedPath(path), true, path);
   for (const path of ["/workspace", "/contracts", "/admin", "/p/ielts", "/zalo", "/classes", "/classes-other", "//example.com"]) assert.equal(isTeachingAllowedPath(path), false, path);
-  for (const role of ["ADMIN", "OFFICE", "ACA", "LEADER", "ACCOUNTANT"]) {
+  for (const role of ["ADMIN", "OFFICE", "ACA", "MARKETING", "LEADER", "ACCOUNTANT"]) {
     assert.equal(isPanelRole(role), true);
     assert.equal(isTeachingRole(role), false);
   }
+  assert.equal(decodeSession(tokenFor("MARKETING"))?.role, "MARKETING");
+  assert.equal(canViewSalePipeline("MARKETING"), false);
+  assert.equal(canViewContracts("MARKETING"), false);
   console.log("Session signatures, expiry and teaching role policy passed.");
 
   const base = process.env.SESSION_TEST_BASE_URL;

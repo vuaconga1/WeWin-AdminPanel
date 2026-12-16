@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { canAccessWeWinAgent } from "@/lib/wewin-agent-access";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
   Briefcase,
@@ -11,6 +12,9 @@ import {
   KeyRound,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Send,
   MessageCircle,
   Shield,
   Ticket,
@@ -37,7 +41,6 @@ import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
 import {
   canAccessZalo,
-  canAccessZaloCampusSlots,
 } from "@/lib/zalo-desk/access-client";
 import type { NoticeSlice } from "@/lib/sidebar-notices-types";
 import { useSidebarNotices } from "@/hooks/use-sidebar-notices";
@@ -53,6 +56,7 @@ type ActiveNav =
   | "zalo"
   | "zalo-oa"
   | "zalo-desk"
+  | "wewin-agent"
   | "admin"
   | "admin-accounts"
   | ProductId;
@@ -125,6 +129,15 @@ export function AdminShell({
 }: Props) {
   const m = getMessages(locale);
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem("wewin-sidebar-collapsed") === "1"); } catch {}
+  }, []);
+  function toggleSidebar() {
+    setCollapsed(!collapsed);
+    try { localStorage.setItem("wewin-sidebar-collapsed", collapsed ? "0" : "1"); } catch {}
+  }
+  const toggleLabel = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
   const [passwordOpen, setPasswordOpen] = useState(false);
   const notices = useSidebarNotices(user.id, user.role);
 
@@ -133,6 +146,7 @@ export function AdminShell({
   const displayName = user.fullName || user.username;
   const isAdmin = isAdminRole(user.role);
   const isAca = isAcaRole(user.role);
+  const isMarketing = user.role === "MARKETING";
   const isAccountant = isAccountantRole(user.role);
   const isLeader = isLeaderRole(user.role);
   const isTeacher = isTeacherRole(user.role);
@@ -140,7 +154,6 @@ export function AdminShell({
   const isTeaching = isTeachingRole(user.role);
   const showContracts = canViewContracts(user.role);
   const showZalo = canAccessZalo(user.role);
-  const showZaloCampus = canAccessZaloCampusSlots(user.role);
   const homeHref = defaultHomePath(user.role);
   const roleLabel = isAdmin
     ? t(m, "roleAdmin")
@@ -154,7 +167,9 @@ export function AdminShell({
             ? t(m, "roleTa")
             : isAca
               ? t(m, "roleAca")
-              : t(m, "roleOffice");
+              : isMarketing
+                ? t(m, "roleMarketing")
+                : t(m, "roleOffice");
   const accountStatus = isAdmin
     ? t(m, "accountStatusAdmin")
     : isAccountant
@@ -167,7 +182,9 @@ export function AdminShell({
             ? t(m, "accountStatusTa")
             : isAca
               ? t(m, "accountStatusAca")
-              : t(m, "accountStatusOffice");
+              : isMarketing
+                ? t(m, "accountStatusMarketing")
+                : t(m, "accountStatusOffice");
   const navProducts = isAccountant || isTeaching ? [] : products;
   const initials =
     displayName
@@ -207,23 +224,23 @@ export function AdminShell({
         aria-label={title}
       >
         <span className="relative shrink-0">{opts.icon}</span>
-        <span className="min-w-0 flex-1 truncate">{opts.title}</span>
+        <span className="wewin-link-label min-w-0 flex-1 truncate">{opts.title}</span>
         <NoticeBadge count={count} />
       </Link>
     );
   }
 
-  function renderSidebarBody() {
+  function renderSidebarBody(compact = false) {
     return (
-      <div className="flex h-full min-h-0 flex-col">
+      <div className="wewin-nav-body flex h-full min-h-0 flex-col">
         <div className="shrink-0 border-b border-wewin-border/70 px-1 pb-3 pt-2">
           <div className="flex items-center gap-3">
             <SidebarAvatar
               initials={initials}
               changeLabel={t(m, "changeAvatar")}
-              compact={false}
+              compact={compact}
             />
-            <div className="min-w-0">
+            <div hidden={compact} className="min-w-0">
               <p className="truncate text-sm font-semibold text-wewin-navy">
                 {displayName}
               </p>
@@ -238,7 +255,7 @@ export function AdminShell({
               </span>
             </div>
           </div>
-          <div className="mt-3 space-y-2">
+          <div hidden={compact} className="mt-3 space-y-2">
             <div className="rounded-xl border border-wewin-border/80 bg-white/70 px-3 py-2 text-xs text-zinc-600">
               {accountStatus}
             </div>
@@ -301,7 +318,7 @@ export function AdminShell({
             : null}
           {showZalo
             ? renderNavItem({
-                href: showZaloCampus ? "/zalo?tab=xvnt" : "/zalo?tab=oa",
+                href: "/zalo",
                 itemActive:
                   active === "zalo" ||
                   active === "zalo-oa" ||
@@ -317,6 +334,15 @@ export function AdminShell({
                     }
                   : undefined,
                 noticeKind: "zalo",
+              })
+            : null}
+
+          {canAccessWeWinAgent(user.role)
+            ? renderNavItem({
+                href: "/wewin-agent",
+                itemActive: active === "wewin-agent",
+                title: "WeWIN Agent",
+                icon: <Send className="h-4 w-4 shrink-0" aria-hidden />,
               })
             : null}
 
@@ -337,7 +363,7 @@ export function AdminShell({
             </>
           ) : null}
 
-          {!isAccountant && !isTeaching ? (
+          {!compact && !isAccountant && !isTeaching ? (
             <p className="mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
               {t(m, "navAdminProducts")}
             </p>
@@ -350,7 +376,8 @@ export function AdminShell({
               href: p.href,
               itemActive: active === p.id,
               title: label,
-              icon: <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
+              icon: compact ? <span className="text-[10px] font-bold uppercase">{label.length > 5 ? label.slice(0, 3) : label}</span>
+                : <BookOpen className="h-4 w-4 shrink-0" aria-hidden />,
               notice: notices?.products[p.id],
               noticeKind: "product",
             });
@@ -367,17 +394,24 @@ export function AdminShell({
       }`}
     >
       <header className="wewin-site-header sticky top-0 z-40 shrink-0 border-b border-white/10 bg-wewin-navy text-white">
-        <div className="flex h-full items-center gap-3 px-3 sm:px-5">
+        <div className="flex h-full items-center gap-1 px-2 sm:gap-3 sm:px-5">
+          <button type="button" onClick={toggleSidebar} aria-label={toggleLabel} title={toggleLabel}
+            aria-controls="wewin-desktop-nav" aria-expanded={!collapsed}
+            className="hidden size-10 shrink-0 place-items-center rounded-lg text-white/90 hover:bg-white/10 lg:grid">
+            {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+          </button>
           <button
             type="button"
             className="grid h-10 w-10 place-items-center rounded-lg text-white/90 hover:bg-white/10 lg:hidden"
             aria-label="Menu"
+            aria-expanded={open}
+            aria-controls={open ? "wewin-mobile-nav" : undefined}
             onClick={() => setOpen(true)}
           >
             <Menu className="h-5 w-5" />
           </button>
 
-          <div className="min-w-0 shrink-0">
+          <div className={headerCenter ? "hidden lg:block" : "min-w-0"}>
             <img
               src="/wewin-logo.png"
               alt="WeWIN Education"
@@ -385,13 +419,13 @@ export function AdminShell({
             />
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-center px-2">
+          <div className="flex min-w-0 flex-1 items-center justify-center">
             {headerCenter}
           </div>
 
           {!isTeaching ? <PanelTaskNotifications /> : null}
 
-          <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 sm:inline-flex">
+          <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 md:inline-flex">
             <Globe className="h-3.5 w-3.5 text-wewin-gold" aria-hidden />
             WeWIN Admin
           </div>
@@ -403,7 +437,8 @@ export function AdminShell({
           <form action="/api/logout" method="post">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/10"
+              aria-label={t(m, "logout")}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-2 py-2 text-sm font-medium text-white hover:bg-white/10 sm:px-3"
             >
               <LogOut className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">{t(m, "logout")}</span>
@@ -413,13 +448,13 @@ export function AdminShell({
       </header>
 
       <div
-        className={`flex min-h-0 flex-1 overflow-hidden ${
-          flush ? "h-[calc(100dvh-4rem)] max-h-[calc(100dvh-4rem)]" : ""
+        className={`flex min-h-0 flex-1 ${
+          flush ? "overflow-hidden" : ""
         }`}
       >
-        <aside className="wewin-sidebar-rail wewin-sidebar-surface sticky top-16 z-30 hidden h-[calc(100vh-4rem)] shrink-0 flex-col lg:flex">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-3 pt-0">
-            {renderSidebarBody()}
+        <aside id="wewin-desktop-nav" data-compact={collapsed} className="wewin-sidebar-rail wewin-sidebar-surface sticky top-16 z-30 hidden h-[calc(100dvh-4rem)] shrink-0 flex-col lg:flex">
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden pb-2 ${collapsed ? "px-1.5" : "px-3"}`}>
+            {renderSidebarBody(collapsed)}
           </div>
         </aside>
 
@@ -428,14 +463,15 @@ export function AdminShell({
             <button
               type="button"
               className="absolute inset-0 bg-wewin-navy/40"
-              aria-label="Close"
+              aria-label="Đóng menu"
               onClick={() => setOpen(false)}
             />
-            <aside className="wewin-sidebar-surface absolute inset-y-0 left-0 flex w-[min(100%,280px)] flex-col shadow-xl">
+            <aside id="wewin-mobile-nav" className="wewin-sidebar-surface absolute inset-y-0 left-0 flex w-[min(100%,280px)] flex-col shadow-xl">
               <div className="flex items-center justify-between border-b border-wewin-border px-3 py-3">
                 <p className="text-sm font-bold text-wewin-navy">Menu</p>
                 <button
                   type="button"
+                  aria-label="Đóng menu"
                   className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/70"
                   onClick={() => setOpen(false)}
                 >
@@ -453,7 +489,7 @@ export function AdminShell({
           className={
             flush
               ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-              : "min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-7"
+              : "wewin-page min-w-0 flex-1"
           }
         >
           {flush ? (

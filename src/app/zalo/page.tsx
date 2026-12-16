@@ -8,6 +8,7 @@ import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import { defaultHomePath, isAdminRole } from "@/lib/session";
 import {
+  getZaloDeskCampus,
   canAccessZalo,
   canAccessZaloCampusSlots,
   canAccessZaloPersonalDesk,
@@ -51,10 +52,11 @@ export default async function ZaloPage({ searchParams }: PageProps) {
     oauthCallbackUrl: zaloOAuthCallbackUrl(),
     webhookUrl: zaloWebhookUrl(),
   };
-  const canCampus = canAccessZaloCampusSlots(user.role);
+  const campus = await getZaloDeskCampus(user);
+  const canCampus = canAccessZaloCampusSlots(user.role) && (isAdminRole(user.role) || !!campus);
   const canPersonalDesk = canAccessZaloPersonalDesk(user.role);
   const sp = await searchParams;
-  const initialTab = parseZaloHubTab(sp.tab, { canCampus, canPersonalDesk });
+  const initialTab = parseZaloHubTab(sp.tab, { canCampus, campus, canPersonalDesk });
 
   return (
     <AdminShell
@@ -66,6 +68,7 @@ export default async function ZaloPage({ searchParams }: PageProps) {
         <Suspense fallback={null}>
           <ZaloHubTabs
             canCampus={canCampus}
+            campus={campus}
             canPersonalDesk={canPersonalDesk}
             initialTab={initialTab}
           />
@@ -79,6 +82,7 @@ export default async function ZaloPage({ searchParams }: PageProps) {
           zalo={zalo}
           isAdmin={isAdminRole(user.role)}
           canCampus={canCampus}
+          campus={campus}
           canPersonalDesk={canPersonalDesk}
           userRole={user.role}
           initialTab={initialTab}

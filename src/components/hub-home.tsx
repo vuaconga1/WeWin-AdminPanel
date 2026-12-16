@@ -313,9 +313,7 @@ export function HubHome({
     }
   }, [tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly, section, pathname]);
 
-  const [data, setData] = useState<DashboardOverview | null>(() =>
-    peekCache<DashboardOverview>(DASHBOARD_CACHE_KEY),
-  );
+  const [data, setData] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(() => !data);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -534,7 +532,7 @@ export function HubHome({
               className="block w-full border-0"
               style={{
                 height: "calc(100dvh - 12.5rem)",
-                minHeight: 520,
+                minHeight: "min(520px, 75dvh)",
               }}
             />
           </section>
@@ -549,7 +547,7 @@ export function HubHome({
               className="block w-full border-0"
               style={{
                 height: "calc(100dvh - 12.5rem)",
-                minHeight: 520,
+                minHeight: "min(520px, 75dvh)",
               }}
             />
           </section>

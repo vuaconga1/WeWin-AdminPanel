@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { isAdminRole } from "@/lib/roles";
 import {
   canCreateZaloDeskAccount,
   listAccessibleAccountIds,
 } from "@/lib/zalo-desk/access";
-import { isZaloDeskCampusLabel } from "@/lib/zalo-desk/branch-slot";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { createAccountBodySchema } from "@/lib/zalo-desk/schemas";
 import { ensureRestoreStarted } from "@/lib/zalo-desk/session-manager";
@@ -42,11 +40,6 @@ export async function POST(request: Request) {
   if (!parsed.success) return jsonError("INVALID_BODY", 400);
 
   const label = parsed.data.label ?? "Zalo nick";
-  // Campus shared slots (XVNT / NTL) are ADMIN-only.
-  if (isZaloDeskCampusLabel(label) && !isAdminRole(auth.user.role)) {
-    return jsonError("ZALO_DESK_CREATE_FORBIDDEN", 403);
-  }
-
   const row = await prisma.zaloDeskAccount.create({
     data: {
       label,
@@ -54,13 +47,6 @@ export async function POST(request: Request) {
     },
     select: leanAccountSelect,
   });
-
-  // Creator (non-admin) gets an automatic grant so they can use the nick.
-  if (!isAdminRole(auth.user.role)) {
-    await prisma.zaloDeskAccountGrant.create({
-      data: { accountId: row.id, userId: auth.user.id },
-    });
-  }
 
   return NextResponse.json(
     { ok: true, account: toAccountDto(row) },

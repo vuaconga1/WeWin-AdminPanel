@@ -126,7 +126,7 @@ export function LoginForm() {
   }
 
   return (
-    <div className="rounded-2xl border border-wewin-border bg-wewin-white p-8 shadow-sm">
+    <div className="rounded-2xl border border-wewin-border bg-wewin-white p-5 shadow-sm sm:p-8">
       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-wewin-gold">
         WeWIN
       </p>

@@ -42,7 +42,14 @@
     .shift b { font-size: 12px }
     .shift-hours { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right }
     @media(max-width: 600px) { main { padding: 10px } section { padding: 10px } th,td { padding: 8px } input { width: 100% } }
-    @media(max-width: 450px) { #week { min-width: 0; padding-inline: 6px } .week-control button { padding-inline: 6px } }
+    @media(max-width: 450px) {
+      .toolbar label, .week-control { width: 100%; min-width: 0 }
+      .toolbar input { min-width: 0; font-size: 16px }
+      .week-control { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+      #week { grid-column: 1/-1; grid-row: 1; min-width: 0; border: 0; border-bottom: 1px solid #e0e6ee }
+      .week-control button { padding-inline: 6px }
+      th:first-child, td:first-child { min-width: 104px; max-width: 120px; overflow-wrap: anywhere }
+    }
   </style>
 </head>
 <body>

@@ -15,6 +15,9 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 - Transaction **ngắn**: không gọi HTTP ngoài (hub, Drive, mail, OpenAI) trong `$transaction` đang mở.
 - Connection budget trên VPS Postgres: Prisma + `sale-pipeline-server.mjs` + `working-schedule-server.mjs` (`pg.Pool({ max: 1 })`) + cron — giữ tổng pool dưới `max_connections` local.
 - Production dùng Postgres local (`127.0.0.1`); `DATABASE_URL` và `DIRECT_URL` cùng host. Local/dev có thể dùng Postgres riêng (xem `.env.example`).
+- Hai máy chạy `localhost:3000` với PostgreSQL local riêng có dữ liệu tài khoản riêng. Để dùng chung tài khoản, các máy truy cập cùng ứng dụng tại `admin.wewin.edu.vn`; CRUD tài khoản ghi vào PostgreSQL của server xử lý request, không tự đồng bộ database giữa các máy.
+- Danh sách `/admin/accounts` đọc trực tiếp API với `no-store`, tải lại khi quay về tab/cửa sổ và sau CRUD. Request cũ bị huỷ khi đổi bộ lọc; tạo tài khoản xong xoá bộ lọc để tránh ẩn tài khoản vừa tạo.
+- Kiểm tra CRUD local: chạy dev server, sau đó `npx tsx scripts/test-admin-users.ts`. Script tạo tài khoản tạm, kiểm tra API + dữ liệu PostgreSQL và dọn tài khoản/HR thử nghiệm khi kết thúc.
 
 ---
 
@@ -68,7 +71,7 @@ export async function GET(request: Request) {
 lịch làm việc, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
 Sidebar notices cho GV/TA chỉ tính tickets; các slice Workspace/Zalo/products trả rỗng.
 
-Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. ACCOUNTANT không tham gia. Chỉ ADMIN và OFFICE nhận tín hiệu Zalo, với OFFICE giới hạn theo quyền của từng nick Desk. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
+Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. ACCOUNTANT không tham gia. Chỉ ADMIN và OFFICE nhận tín hiệu Zalo, với OFFICE giới hạn theo cơ sở hiện tại trong DB. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
 
 Tab nền giữ tiêu đề báo tin đến khi người dùng quay lại. Tab đang hoạt động hiển thị tối đa 8 giây. Web Audio phát tiếng báo sau khi trình duyệt cho phép. Các tab cùng tài khoản dùng chung mốc thời gian phát âm thanh trong 1,5 giây. Khi mất Socket.IO, trình duyệt kiểm tra số chưa đọc theo từng nguồn mỗi 60 giây, kể cả ở tab nền. Lần tải đầu làm mốc và không báo lại tin cũ.
 
@@ -135,6 +138,7 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ## 7. Workspace description contract
 
+- Tab **Team & nhân sự** (`/workspace?tab=teams`) chỉ hiển thị cho **ADMIN / OFFICE**, theo role trong server session; role khác truy cập URL này được chuyển về tổng quan Workspace. Quyền quản lý dữ liệu Workspace vẫn theo các guard hiện có.
 - `GET /api/workspace/board` trả project/task với `description: ""` (payload lean).
 - Trước khi mở editor / detail: `GET /api/workspace/descriptions?kind=tasks|projects&id=...` (cùng quyền xem board).
 - Lưu vẫn gửi full `description` trong POST `/api/workspace/records` — **không** để form lưu chuỗi rỗng vì chưa hydrate.
@@ -155,28 +159,41 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 ## 8b. Zalo Desk (personal multi-nick, zca-js) — tách OA
 
 - **Không** dùng `/zalo`, `/api/zalo/*`, webhook OA, hay models `ZaloConversation` / `ZaloMessage` OA.
-- UI: ADMIN → `/zalo?tab=oa|xvnt|ntl` (campus shared slots); OFFICE → `/zalo?tab=oa|desk` (personal nicks only). `/zalo-desk` redirects by role. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
+- UI: ADMIN → `/zalo?tab=oa|xvnt|ntl` (campus shared slots); OFFICE → OA + `/zalo?tab=xvnt|ntl` theo `AdminUser.campus` (cùng một nick cho cả cơ sở). `/zalo-desk` redirects by role. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
 - Unofficial personal Zalo via `zca-js` (QR + encrypted session cipher). **Rủi ro ToS/ban nick** — rate limit gửi (`ZALO_DESK_SEND_PER_MINUTE` / `ZALO_DESK_SEND_PER_DAY`).
-- Roles: `ADMIN` | `OFFICE` only (LEADER removed). `ADMIN` bypass grant + campus XVNT/NTL slots; `OFFICE` only granted/own nicks (auto-grant on create); campus labels XVNT/NTL create = ADMIN-only.
-- Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Rooms `panel:zalo-desk`, `account:{id}`, `conversation:{id}`. Events `account:status`, `conversation:upsert`, `message:new`.
+- Roles: `ADMIN` | `OFFICE` only (LEADER removed). `ADMIN` xem mọi nick; `OFFICE` chỉ nick có label chính xác bằng campus hiện tại trong DB. Nếu có nick trùng label từ trước, chọn ID tăng dần đầu tiên cho cả UI/API/realtime. Grant cũ không mở rộng quyền. OFFICE thiếu campus không có Desk. Tạo nick = ADMIN-only.
+- Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Publish trực tiếp từng socket sau khi kiểm tra campus hiện tại; không dùng room do client chọn để cấp quyền. Events `account:status`, `conversation:upsert`, `message:new`.
 - Session blob never returned to client; encrypt with `SESSION_SECRET` prefix `wewin-zalo-desk:`.
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
 - Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
 - Package: `zca-js` npm-aliased → `@softtynet/zca-js` (preload + `requestOldMessages`).
 - Bình chọn nhóm dùng `GET /api/zalo-desk/conversations/:id/board?polls=1` để lấy bình chọn trong 40 mục đầu của bảng tin Zalo. Desk ghép theo ID hoặc tiêu đề duy nhất trong nhóm đối với thông báo cũ từ điện thoại. Khi không ghép được, Desk giữ nguyên tin nhắn. Sự kiện `poll:change` chỉ yêu cầu tải lại dữ liệu qua API có kiểm tra quyền.
 - `POST /api/zalo-desk/conversations/:id/actions` hỗ trợ `createPoll` và `votePoll`. Máy chủ kiểm tra ID bình chọn, trạng thái và phương án theo bảng tin của nhóm trước khi gọi `votePoll` của zca-js. Mảng `optionIds` rỗng dùng để rút phiếu. DTO không trả danh sách người bỏ phiếu và ẩn kết quả trước khi bình chọn nếu nhóm yêu cầu. Chạy kiểm thử bằng `node --conditions=react-server --import tsx scripts/test-zalo-desk-polls.ts`.
-- Ảnh và video trong tin nhắn, thanh thông tin và kho nhóm dùng chung trình xem trong tab. Chỉ khi trình duyệt không hiển thị được ảnh `.jxl`, Desk mới tải bộ giải mã `@jsquash/jxl` qua Web Worker. Nút **Tải về** lấy tệp gốc từ CDN.
-- Thả cảm xúc: `POST /api/zalo-desk/conversations/:id/message-actions` với `action: "react"`, ID bản ghi và emoji. Server lấy cặp `msgId` / `cliMsgId` đã lưu của tin nhắn trong hội thoại được cấp quyền, rồi gọi `addReaction` của Zalo Web bằng phiên của nick đang kết nối. Desk chỉ hiện emoji khi Zalo trả về ID xác nhận. Tin nhập từ điện thoại còn thiếu một trong hai ID gốc cần được đồng bộ bổ sung trước khi thả cảm xúc.
+- Ảnh và video trong tin nhắn, thanh thông tin và kho nhóm dùng chung trình xem trong tab. Ảnh Zalo `.jxl` được hiển thị bằng bản JPEG cùng object (`/jxl/….jxl` → `/jpg/….jpg`) để Firefox không chặn `image/jxl` (Opaque Response Blocking). Bộ giải mã `@jsquash/jxl` chỉ chạy khi bản JPEG lỗi. Nút **Tải về** lấy bản JPEG đó từ CDN.
+- Khi thả cảm xúc, `POST /api/zalo-desk/conversations/:id/message-actions` nhận `action: "react"`, ID bản ghi và emoji. Server lấy cặp `msgId` / `cliMsgId` trong hội thoại được cấp quyền. Nếu thiếu mã, Desk tra tin gần đây (DM qua `preloadConversations`, nhóm qua `getGroupChatHistory`), trích dẫn và lịch sử cảm xúc của phiên Zalo hiện tại. Kết quả tra mã dùng lại tối đa 15 giây trong cùng phiên. Desk cũng nhận cặp mã đích từ sự kiện cảm xúc trực tiếp.
+- Desk chỉ bổ sung mã khi khớp mã còn lại trong đúng hội thoại, không đoán theo nội dung hoặc thời gian. Nếu không xác định được cặp mã an toàn cho SDK, Desk trả 409 và không gửi cảm xúc. Tin cũ có thể nằm ngoài dữ liệu Zalo trả về. Desk chỉ hiện emoji sau khi `addReaction` trả ID xác nhận. Kiểm thử bằng `node --conditions=react-server --import tsx scripts/test-zalo-desk-reaction-ids.ts`.
 - Sau đăng nhập QR, Desk ưu tiên `tempKey` khi người dùng đã chọn đồng bộ trên điện thoại. Nếu chưa nhận lựa chọn sau 4 giây kể từ `cipher_key`, server gửi một yêu cầu xác nhận. Mở lại tab hoặc khôi phục socket không tự phát yêu cầu mới. Thời gian nghỉ tính từ lần nhập thành công gần nhất theo `ZALO_DESK_PHONE_SYNC_COOLDOWN_MIN` (mặc định 30 phút).
 - Nút **Đồng bộ** gọi `POST /api/zalo-desk/accounts/:id/phone-sync` với `force: true` để bỏ thời gian nghỉ. API trả `started` theo kết quả gửi yêu cầu và `reason` nếu chưa gửi được. Lần bấm khi đang đồng bộ trả `in_flight`. Điện thoại cần xác nhận trong 2 phút, đóng gói trong 3 phút. DTO trả `phoneSyncPhase` (`awaiting_confirm` | `packaging` | `importing` | `done` | `declined` | `error`). Sau khi nhập ZDB4.0, Desk ghi `lastPhoneSyncAt` và `lastPhoneSyncInserted`. Tắt bằng `ZALO_DESK_PHONE_SYNC=0`. Giới hạn file theo `ZALO_DESK_PHONE_SYNC_MAX_MB` (mặc định 80 MB), tối đa 80 hội thoại, 200 tin mỗi hội thoại và 3.000 tin mới mỗi lần nhập.
 - Sau mỗi `cipher_key`, kể cả khi socket tự kết nối lại, Desk chạy `preloadConversations` cùng hai hàng đợi `old_messages` cho cá nhân và nhóm. Phân trang theo `actionId`, thử lại một lần khi hết thời gian chờ hoặc trang đầu rỗng trong lần đồng bộ đầu tiên. `historySyncedAt` ghi khi xử lý xong cả hai hàng đợi lần đầu, kể cả khi Zalo không trả tin. `lastCatchUpAt` và `lastCatchUpInserted` cập nhật mỗi lần hoàn tất. Cửa sổ nhập tin theo `ZALO_DESK_HISTORY_DAYS` (mặc định 30 ngày) phụ thuộc dữ liệu Zalo cung cấp. Nhóm có thể nhận thêm tin qua `getGroupChatHistory` khi mở hội thoại.
 - Desk tải lại danh sách và tin của hội thoại đang mở khi hoàn tất đồng bộ. Tab đang hiển thị kiểm tra trạng thái mỗi 10 giây khi đồng bộ và mỗi 30 giây khi rảnh để dự phòng mất sự kiện Socket.IO. Kiểm thử mô phỏng với Node 22 có `node:sqlite` bằng `node --conditions=react-server --import tsx scripts/test-zalo-desk-sync.ts`.
-- Dedup: unique `zaloMsgId`; fallback `(accountId, cliMsgId)` khi thiếu/late `zaloMsgId` (outbound trước echo / self từ ĐT). Listener: `removeAllListeners` trước khi wire; `closed` → DISCONNECTED + lastError.
+- Desk đối chiếu `zaloMsgId` duy nhất và kiểm tra đúng hội thoại. Khi thiếu mã hoặc mã đã thuộc bản ghi ở hội thoại khác, Desk đối chiếu `(accountId, threadId, cliMsgId)`. Listener gọi `removeAllListeners` trước khi đăng ký lại và chuyển sang DISCONNECTED kèm lastError khi nhận `closed`.
 - Kill-switch: `ZALO_DESK_HISTORY_SYNC=0` tắt backfill. `GET /api/zalo-desk/realtime-health` → `ioAttached` + `entrypointHint`.
 - Conversation list: `GET .../conversations` đọc DB rồi trả ngay. `syncFriends=1` chỉ lần đầu mở nick — đồng bộ bạn + nhóm **nền** (batch), không chặn response. Poll gửi `since` (ISO) để lấy dòng `updatedAt` mới hơn; không gọi Zalo pin API trên poll. Response có `syncedAt`. Sort list đầy đủ: pin, rồi `lastMessageAt desc, id desc`.
 - Media: inbound parse `content` + `content.params` (hd/rawUrl/href/thumb) → `mediaUrl`; gửi `POST .../send-media` / `send-sticker`. Cron `GET /api/cron/cleanup-zalo-desk-media` (Bearer `CRON_SECRET`) xóa `mediaUrl` cũ hơn `ZALO_DESK_MEDIA_RETENTION_DAYS` (default **60** / ~2 tháng) — **giữ nguyên text**.
+- Sticker picker: `GET /api/zalo-desk/stickers?accountId=` trả toàn bộ bộ sticker (`getStickerCategoriesV2`, bộ đã cài xếp trước). `&cateId=` trả mọi sticker trong bộ (tối đa 240). `&q=` tìm theo từ khóa (tối đa 48). Ảnh dùng URL CDN Zalo; cache trong tiến trình 30 phút.
 
 ---
+
+## 8c. WeWIN Agent
+
+- `/wewin-agent`: sidebar ngay dưới vị trí Zalo; quyền ACA, MARKETING, OFFICE (Sale), ADMIN.
+- Server lọc team trước khi render: ACA → ACA, MARKETING → Marketing, OFFICE → Sale; ADMIN xem cả ba. Không gửi link GPT team khác vào HTML/RSC của thành viên.
+- `WEWIN_AGENT_TELEGRAM_URL`: link HTTPS `t.me/<bot_username>`, chỉ ACA/ADMIN.
+- `WEWIN_AGENT_ACA_CHATGPT_URL`, `WEWIN_AGENT_MARKETING_CHATGPT_URL`, `WEWIN_AGENT_SALE_CHATGPT_URL`: link custom GPT HTTPS `chatgpt.com/g/g-…` (hoặc `chat.openai.com/g/g-…`). Thiếu/sai URL thì hiện chờ cấu hình.
+- Cùng một GPT cho mỗi team; người dùng mở bằng tài khoản ChatGPT cá nhân và trò chuyện riêng. Panel không lưu hoặc chia sẻ lịch sử chat. Quyền truy cập GPT ở phía ChatGPT cần được chủ GPT cấu hình riêng.
+- Role MARKETING có trong Prisma enum, form tạo/sửa/lọc tài khoản, phiên đăng nhập và danh bạ HR. Không có quyền Zalo/Sale Pipeline/Contracts/admin accounts.
+- Migrations: `20261216090000_zalo_desk_campus_access` thêm index Desk; `20261216100000_add_marketing_role` bổ sung enum MARKETING. Chạy `prisma migrate deploy` trước khi tạo/chuyển tài khoản Marketing.
+- Kiểm thử: `node --conditions=react-server --import tsx scripts/test-wewin-agent.ts`.
 
 ## 9. Anti-patterns (cấm)
 
@@ -200,3 +217,6 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 ### Sale Pipeline: lớp cần bổ sung
 
 `GET /api/admin/sale-pipeline/low-enrollment` dùng `requireSalePipelineApi`, chỉ đọc hai bản directory ACA mới nhất. Loại tên chứa Tutor, lớp chưa xác minh và lớp từ 5 học viên. Không trả roster, ID file hay kết quả học tập. Nhóm 0 cần xác minh (thiếu mã, chưa bắt đầu...); nếu nguồn thiếu thì không suy ra sĩ số. Chạy `node --import tsx --test docs/sale-pipeline/test-low-enrollment.ts`.
+
+
+Kiểm thử phân quyền Desk/WeWIN Agent và thu hồi realtime khi đổi cơ sở: `node --conditions=react-server --import tsx scripts/test-zalo-desk-access.ts`.

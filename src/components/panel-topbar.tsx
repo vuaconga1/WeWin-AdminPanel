@@ -35,7 +35,7 @@ export function PanelTopbar({
 }: Props) {
   return (
     <header className="border-b border-white/10 bg-[linear-gradient(180deg,#0d1b3e_0%,#142852_70%,#0a1530_100%)] text-[#eef2ff] shadow-none">
-      <div className="grid items-center gap-2.5 px-3.5 py-3 sm:px-[18px] lg:grid-cols-[minmax(140px,1fr)_auto_minmax(160px,1fr)] lg:gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-3 py-2 sm:px-[18px] xl:grid-cols-[minmax(100px,1fr)_auto_minmax(100px,1fr)] xl:gap-3 xl:py-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <small className="block truncate text-[10px] font-bold uppercase tracking-[0.04em] text-[rgb(232_212_139/0.85)]">
             {kicker}
@@ -45,7 +45,7 @@ export function PanelTopbar({
         <nav
           role="tablist"
           aria-label={ariaLabel}
-          className="-mx-0.5 flex min-w-0 items-center gap-1 overflow-x-auto px-0.5 lg:mx-0 lg:flex-wrap lg:justify-center lg:overflow-visible lg:px-0"
+          className="col-span-full row-start-2 flex min-w-0 items-center gap-1 overflow-x-auto xl:col-span-1 xl:col-start-2 xl:row-start-1 xl:flex-wrap xl:justify-center"
         >
           {tabs.map((tab) => {
             const active = tab.id === activeId;
@@ -56,7 +56,7 @@ export function PanelTopbar({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChange(tab.id)}
-                className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-none border-0 px-3.5 py-2 text-[13px] outline-none transition-colors focus-visible:outline-none ${
+                className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap border-b-2 px-2.5 py-2 text-[13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-wewin-gold aria-selected:border-wewin-gold-soft sm:px-3.5 ${
                   active ? activeTab : idleTab
                 }`}
               >

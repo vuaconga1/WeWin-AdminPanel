@@ -91,8 +91,9 @@ export const sendStickerBodySchema = z.object({
 });
 
 export const stickersQuerySchema = z.object({
-  q: z.string().trim().min(1).max(40),
-  take: z.coerce.number().int().min(1).max(24).optional().default(16),
+  q: z.string().trim().min(1).max(40).optional(),
+  cateId: z.coerce.number().int().positive().max(2_000_000_000).optional(),
+  take: z.coerce.number().int().min(1).max(48).optional().default(24),
 });
 
 export const contactsQuerySchema = z.object({

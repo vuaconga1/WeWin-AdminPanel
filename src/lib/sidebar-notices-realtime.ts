@@ -1,6 +1,6 @@
 import "server-only";
 import type { Namespace } from "socket.io";
-import { prisma } from "@/lib/db";
+import { listCampusAccountUserIds } from "@/lib/zalo-desk/access";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -24,13 +24,12 @@ export async function notifyDeskTabs(accountId: string) {
   if (!notices?.sockets.size) return;
   notices.to("desk:admin").emit("notice:new", "zaloDesk");
   try {
-    // Recheck grants at delivery time so removing a grant takes effect without reconnecting.
-    const grants = await prisma.zaloDeskAccountGrant.findMany({
-      where: { accountId },
-      select: { userId: true },
-    });
-    if (grants.length) {
-      notices.to(grants.map(g => `desk:office:${g.userId}`)).emit("notice:new", "zaloDesk");
+    const sockets = await notices.fetchSockets();
+    const officeIds = [...new Set(sockets.filter(socket => socket.data.user?.role === "OFFICE")
+      .map(socket => socket.data.user.id as string))];
+    const userIds = await listCampusAccountUserIds(accountId, officeIds);
+    if (userIds.length) {
+      notices.to(userIds.map(id => `desk:office:${id}`)).emit("notice:new", "zaloDesk");
     }
   } catch {
     // Fail closed. The authenticated sidebar count remains the fallback.

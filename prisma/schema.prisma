@@ -14,6 +14,8 @@ enum AdminRole {
   ADMIN
   OFFICE
   ACA
+  /// Marketing team — separate agent access from OFFICE (Sale).
+  MARKETING
   /// Sale Pipeline only (kế toán).
   ACCOUNTANT
   /// Full panel except /admin and /admin/accounts.
@@ -618,6 +620,7 @@ model ZaloDeskAccount {
   conversations ZaloDeskConversation[]
   contacts      ZaloDeskContact[]     @relation("ContactPrimaryAccount")
 
+  @@index([label, id])
   @@index([status])
   @@index([zaloOwnId])
   @@index([updatedAt])

@@ -11,20 +11,12 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import {
-  cachedFetch,
-  invalidateCachePrefix,
-  isCacheFresh,
-  peekCache,
-} from "@/lib/client-cache";
-
-const USERS_CACHE_PREFIX = "/api/admin/users";
-const USERS_TTL_MS = 30_000;
 
 type AdminRole =
   | "ADMIN"
   | "OFFICE"
   | "ACA"
+  | "MARKETING"
   | "ACCOUNTANT"
   | "LEADER"
   | "TEACHER"
@@ -74,8 +66,9 @@ const EMPTY_FORM: FormState = {
 
 const ROLE_LABEL: Record<AdminRole, string> = {
   ADMIN: "Admin",
-  OFFICE: "Office",
+  OFFICE: "Sale (Office)",
   ACA: "ACA",
+  MARKETING: "Marketing",
   ACCOUNTANT: "Kế toán",
   LEADER: "Leader",
   TEACHER: "Teacher",
@@ -86,6 +79,7 @@ const ROLE_CLASS: Record<AdminRole, string> = {
   ADMIN: "bg-amber-100 text-amber-800 border-amber-200",
   OFFICE: "bg-sky-100 text-sky-800 border-sky-200",
   ACA: "bg-violet-100 text-violet-800 border-violet-200",
+  MARKETING: "bg-pink-100 text-pink-800 border-pink-200",
   ACCOUNTANT: "bg-emerald-100 text-emerald-800 border-emerald-200",
   LEADER: "bg-orange-100 text-orange-800 border-orange-200",
   TEACHER: "bg-teal-100 text-teal-800 border-teal-200",
@@ -140,6 +134,7 @@ export function AdminAccounts({ currentUserId }: Props) {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listRequest = useRef<AbortController | null>(null);
 
   function showToast(text: string, isError = false) {
     setToast({ text, error: isError });
@@ -147,43 +142,29 @@ export function AdminAccounts({ currentUserId }: Props) {
     toastTimer.current = setTimeout(() => setToast(null), 4200);
   }
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async () => {
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     const params = new URLSearchParams({
       page: String(page),
       pageSize: "30",
       role,
     });
     if (q.trim()) params.set("q", q.trim());
-    const cacheKey = `${USERS_CACHE_PREFIX}?${params}`;
-
-    if (!force) {
-      const cached = peekCache<ListResponse>(cacheKey);
-      if (cached) {
-        setData(cached);
-        setError(null);
-        setLoading(false);
-        if (isCacheFresh(cacheKey)) return;
-      }
-    }
-
-    if (force || !peekCache<ListResponse>(cacheKey)) setLoading(true);
+    setLoading(true);
     setError(null);
     try {
-      const body = await cachedFetch<ListResponse>(
-        cacheKey,
-        async () => {
-          const res = await fetch(cacheKey, { cache: "no-store" });
-          const json = (await res.json().catch(() => null)) as ListResponse | null;
-          if (!res.ok) {
-            throw new Error(messageFromBody(json));
-          }
-          return json as ListResponse;
-        },
-        USERS_TTL_MS,
-        { force },
-      );
+      const res = await fetch(`/api/admin/users?${params}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const body = (await res.json().catch(() => null)) as ListResponse | null;
+      if (controller.signal.aborted) return;
+      if (!res.ok || !body) throw new Error(messageFromBody(body));
       setData(body);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(
         err instanceof Error && err.message
           ? err.message
@@ -191,18 +172,23 @@ export function AdminAccounts({ currentUserId }: Props) {
       );
       setData(null);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [page, q, role]);
 
   useEffect(() => {
     void load();
+    const refresh = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      listRequest.current?.abort();
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [load]);
-
-  function bustUsersCacheAndReload() {
-    invalidateCachePrefix(USERS_CACHE_PREFIX);
-    void load(true);
-  }
 
   useEffect(() => {
     return () => {
@@ -295,9 +281,11 @@ export function AdminAccounts({ currentUserId }: Props) {
         }
         showToast("Đã tạo tài khoản.");
         setMode(null);
-        invalidateCachePrefix(USERS_CACHE_PREFIX);
-        if (page !== 1) setPage(1);
-        else void load(true);
+        setDraftQ("");
+        setQ("");
+        setRole("ALL");
+        setPage(1);
+        if (page === 1 && !q && role === "ALL") void load();
         return;
       }
 
@@ -319,6 +307,7 @@ export function AdminAccounts({ currentUserId }: Props) {
         }
         showToast("Đã đặt lại mật khẩu.");
         setMode(null);
+        void load();
         return;
       }
 
@@ -348,7 +337,7 @@ export function AdminAccounts({ currentUserId }: Props) {
       }
       showToast("Đã cập nhật tài khoản.");
       setMode(null);
-      bustUsersCacheAndReload();
+      void load();
     } catch {
       setFieldError("Không kết nối được máy chủ.");
     } finally {
@@ -381,7 +370,8 @@ export function AdminAccounts({ currentUserId }: Props) {
         return;
       }
       showToast("Đã xoá tài khoản.");
-      bustUsersCacheAndReload();
+      if (data?.items.length === 1 && page > 1) setPage((p) => p - 1);
+      else void load();
     } catch {
       showToast("Không kết nối được máy chủ.", true);
     } finally {
@@ -423,7 +413,7 @@ export function AdminAccounts({ currentUserId }: Props) {
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-2 rounded-lg bg-wewin-navy px-4 py-2 text-sm font-semibold text-white hover:bg-wewin-navy-hover"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-wewin-navy px-4 py-2.5 text-sm font-semibold text-white hover:bg-wewin-navy-hover sm:w-auto"
           >
             <Plus className="h-4 w-4" aria-hidden />
             Thêm tài khoản
@@ -461,8 +451,9 @@ export function AdminAccounts({ currentUserId }: Props) {
             >
               <option value="ALL">Tất cả</option>
               <option value="ADMIN">Admin</option>
-              <option value="OFFICE">Office</option>
+              <option value="OFFICE">Sale (Office)</option>
               <option value="ACA">ACA</option>
+              <option value="MARKETING">Marketing</option>
               <option value="ACCOUNTANT">Kế toán</option>
               <option value="LEADER">Leader</option>
               <option value="TEACHER">Teacher</option>
@@ -478,7 +469,7 @@ export function AdminAccounts({ currentUserId }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => void load(true)}
+              onClick={() => void load()}
               className="inline-flex items-center gap-2 rounded-lg border border-wewin-border bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
             >
               <RefreshCw className="h-4 w-4" aria-hidden />
@@ -630,7 +621,7 @@ export function AdminAccounts({ currentUserId }: Props) {
           if (busy) e.preventDefault();
         }}
       >
-        <form noValidate onSubmit={(e) => void submitForm(e)} className="p-5">
+        <form noValidate onSubmit={(e) => void submitForm(e)} className="px-5 pt-5">
           <h3 className="text-lg font-bold text-wewin-navy">{dialogTitle}</h3>
           <p className="mt-1 text-sm text-zinc-500">
             {mode === "password"
@@ -694,8 +685,9 @@ export function AdminAccounts({ currentUserId }: Props) {
                     }}
                     className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
                   >
-                    <option value="OFFICE">Office</option>
+                    <option value="OFFICE">Sale (Office)</option>
                     <option value="ACA">ACA</option>
+                    <option value="MARKETING">Marketing</option>
                     <option value="ACCOUNTANT">Kế toán</option>
                     <option value="LEADER">Leader</option>
                     <option value="TEACHER">Teacher</option>
@@ -754,7 +746,7 @@ export function AdminAccounts({ currentUserId }: Props) {
             </p>
           ) : null}
 
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="sticky bottom-0 -mx-5 mt-5 flex justify-end gap-2 border-t border-wewin-border bg-white px-5 py-3">
             <button
               type="button"
               disabled={busy}

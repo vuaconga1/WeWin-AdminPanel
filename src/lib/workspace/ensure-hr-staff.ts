@@ -134,7 +134,7 @@ export async function deactivateHrStaffByEmail(email: string): Promise<void> {
 /** Backfill all non-admin panel operator rows into HrStaff (idempotent). */
 export async function backfillStaffIntoHrDirectory(): Promise<number> {
   const staff = await prisma.adminUser.findMany({
-    where: { role: { in: ["OFFICE", "ACA", "ACCOUNTANT", "LEADER"] } },
+    where: { role: { in: ["OFFICE", "ACA", "MARKETING", "ACCOUNTANT", "LEADER"] } },
     select: { email: true, username: true, fullName: true },
   });
 

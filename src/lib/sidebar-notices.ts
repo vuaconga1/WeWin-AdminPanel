@@ -1,8 +1,9 @@
 import "server-only";
+import { listAccessibleAccountIds } from "@/lib/zalo-desk/access";
 
 import { prisma } from "@/lib/db";
 import { PRODUCT_IDS, type ProductId } from "@/lib/products";
-import { isAdminRole, isTeachingRole } from "@/lib/roles";
+import { isTeachingRole } from "@/lib/roles";
 import type { SessionUser } from "@/lib/session";
 import {
   canAccessZalo,
@@ -68,10 +69,9 @@ async function sumZaloOaUnread(): Promise<number> {
 /** Desk unread scoped to nicks the user may operate (ADMIN = all). */
 async function sumZaloDeskUnread(user: SessionUser): Promise<number> {
   if (!canAccessZaloDesk(user.role)) return 0;
+  const access = await listAccessibleAccountIds(user);
   const agg = await prisma.zaloDeskConversation.aggregate({
-    where: isAdminRole(user.role)
-      ? undefined
-      : { account: { grants: { some: { userId: user.id } } } },
+    where: access === "all" ? undefined : { accountId: { in: access } },
     _sum: { unreadCount: true },
   });
   return agg._sum.unreadCount ?? 0;

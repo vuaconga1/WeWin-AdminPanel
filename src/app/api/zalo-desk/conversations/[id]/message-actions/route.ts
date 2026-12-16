@@ -4,7 +4,9 @@ import { Reactions, ThreadType } from "zca-js";
 import { prisma } from "@/lib/db";
 import { requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
-import { resolveDeskMessageActionIds, resolveDeskReactionIds } from "@/lib/zalo-desk/message-ids";
+import { resolveDeskMessageActionIds } from "@/lib/zalo-desk/message-ids";
+import { resolveDeskReactionIds } from "@/lib/zalo-desk/reaction-ids";
+import { withSyncTimeout } from "@/lib/zalo-desk/sync-timeout";
 import { messageActionBodySchema } from "@/lib/zalo-desk/schemas";
 import { retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 
@@ -48,18 +50,21 @@ export async function POST(request: Request, ctx: Ctx) {
 
   try {
     if (action.action === "react") {
-      const ids = await resolveDeskReactionIds(conversation.id, action.messageId);
+      const ids = await resolveDeskReactionIds(api, {
+        conversationId: conversation.id, messageId: action.messageId,
+        threadId: conversation.threadId, threadType,
+      });
       if (!ids.ok) {
         if (ids.code === "MESSAGE_NOT_FOUND") return jsonError(ids.code, 404);
         return jsonError(ids.code, 409, {
-          message: "Tin nhắn chưa có đủ mã gốc từ Zalo để thả cảm xúc. Hãy thử lại sau khi Desk đồng bộ tin nhắn.",
+          message: "Desk chưa tìm được đủ mã gốc của tin này. Bạn có thể thả cảm xúc trực tiếp trên Zalo.",
         });
       }
-      const result = await api.addReaction(REACTION_MAP[action.icon], {
+      const result = await withSyncTimeout(api.addReaction(REACTION_MAP[action.icon], {
         data: { msgId: ids.msgId, cliMsgId: ids.cliMsgId },
         threadId: conversation.threadId,
         type: threadType,
-      });
+      }), 8000);
       if (!Array.isArray(result?.msgIds) || !result.msgIds.some((id) => /^[1-9]\d*$/.test(String(id)))) {
         return jsonError("REACTION_NOT_CONFIRMED", 502, {
           message: "Zalo chưa xác nhận đã thả cảm xúc cho tin nhắn này.",

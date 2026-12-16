@@ -113,7 +113,7 @@ SSO embed: xem [`SSO.md`](./SSO.md).
 |---|---|---|
 | `ADMIN` | Full panel + `/admin` + accounts | `requireAdminApi` / `requireAdminPage` |
 | `LEADER` | Panel gần full, không `/admin` accounts | `requirePanelApi` |
-| `OFFICE` / `ACA` | Operator panel | `requirePanelApi` |
+| `OFFICE` / `ACA` / `MARKETING` | Operator panel; MARKETING không có Sale Pipeline/Contracts/Zalo | `requirePanelApi` |
 | `ACCOUNTANT` | Chủ yếu Sale Pipeline | `requireSalePipelineApi` (ACA bị chặn) |
 | `TEACHER` / `TA` | Chỉ Tổng quan dashboard (`/`, không Chat History), Học vụ (`/academic`), Lịch làm việc (`/working-schedule`), IT Tickets (`/tickets`) | `requirePanelPage` kiểm tra allowlist; `requirePanelApi({ allowTeaching: true })` chỉ ở tickets, lịch, tài khoản cá nhân, sidebar notices |
 
@@ -134,7 +134,7 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 | Sale pipeline | admin sale-pipeline view | `sale-pipeline-server.mjs`, internal sync |
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |
-| Zalo OA / Desk (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa` · ADMIN `xvnt|ntl` · OFFICE `desk` | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` (`/zalo-desk` redirects by role) |
+| Zalo OA / Desk (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa` · ADMIN `xvnt|ntl` · OFFICE tab theo campus (NTL/XVNT) | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` (`/zalo-desk` redirects by role) |
 
 ---
 
@@ -159,3 +159,5 @@ Chi tiết env theo feature: `.env.example`, [`SSO.md`](./SSO.md), docs trong `d
 6. Outbound: timeout; webhook/cron idempotent.
 7. Cập nhật `AGENTS.md` / doc này nếu thêm module hoặc đổi ranh giới thư mục.
 8. Chạy `npm run typecheck` (và migrate nếu đổi schema).
+
+- WeWIN Agent: `src/app/wewin-agent/page.tsx`, policy `src/lib/wewin-agent-access.ts`, config server `src/lib/wewin-agent-config.ts`; GPT theo role ACA/MARKETING/OFFICE (Sale), ADMIN xem tất cả. Telegram chỉ ACA/ADMIN. URL cấu hình bằng `WEWIN_AGENT_*`.

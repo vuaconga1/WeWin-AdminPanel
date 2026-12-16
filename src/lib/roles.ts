@@ -11,6 +11,7 @@ export function isPanelRole(role: string | null | undefined): boolean {
     role === "ADMIN" ||
     role === "OFFICE" ||
     role === "ACA" ||
+    role === "MARKETING" ||
     role === "ACCOUNTANT" ||
     role === "LEADER" ||
     role === "TEACHER" ||
@@ -18,7 +19,7 @@ export function isPanelRole(role: string | null | undefined): boolean {
   );
 }
 
-/** Office operators (formerly STAFF) — same permissions as before. */
+/** Office operators (Sale team, formerly STAFF). */
 export function isOfficeRole(role: string | null | undefined): boolean {
   return role === "OFFICE";
 }
@@ -68,6 +69,7 @@ export function isHrDirectoryRole(role: string | null | undefined): boolean {
   return (
     role === "OFFICE" ||
     role === "ACA" ||
+    role === "MARKETING" ||
     role === "ACCOUNTANT" ||
     role === "LEADER"
   );

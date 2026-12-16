@@ -20,9 +20,9 @@ import {
   phoneSyncExtras,
 } from "@/lib/zalo-desk/phone-sync";
 import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { rememberReactionIds } from "@/lib/zalo-desk/reaction-ids";
 import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
-import { deskAccountRoom, ZALO_DESK_SOCKET_EVENTS } from "./realtime-events";
-import { getZaloDeskIo, publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
+import { publishDeskPollChange, publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
 import {
   leanAccountSelect,
   purgeAccountDeskData,
@@ -125,6 +125,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   // Prevent stacked handlers when attachApi runs again on the same API object.
   try {
     api.listener.removeAllListeners("message");
+    api.listener.removeAllListeners("reaction");
     api.listener.removeAllListeners("poll_event");
     api.listener.removeAllListeners("closed");
     api.listener.removeAllListeners("disconnected");
@@ -136,10 +137,17 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
     /* EventEmitter may omit removeAllListeners in typed stubs */
   }
 
+  api.listener.on("reaction", (reaction) => {
+    if (getLive(accountId).api !== api) return;
+    void rememberReactionIds(accountId, reaction).catch(() => {
+      console.warn("[zalo-desk] reaction ID sync failed", accountId);
+    });
+  });
+
   // Only signal a refresh. Never relay raw poll events or voter lists to browsers.
   api.listener.on("poll_event", () => {
     if (getLive(accountId).api === api) {
-      getZaloDeskIo()?.to(deskAccountRoom(accountId)).emit(ZALO_DESK_SOCKET_EVENTS.pollChange);
+      publishDeskPollChange(accountId);
     }
   });
 

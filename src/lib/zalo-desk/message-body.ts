@@ -4,7 +4,7 @@
  * (e.g. recommended.misscall JSON). Keep labels human-readable for UI + storage.
  */
 
-export type DeskCallKind = "missed" | "voice" | "video";
+export type DeskCallKind = "missed" | "voice" | "video" | "zalo";
 
 export type DeskCallInfo = {
   kind: DeskCallKind;
@@ -71,6 +71,24 @@ export function extractCallInfo(
   const raw = text?.trim() ?? "";
   if (!raw && !msgType) return null;
 
+  // Older phone imports kept only the compact duration. Do not parse live text as a call.
+  const compact = msgType === "phone-sync" || msgType === "call"
+    ? raw.match(/^([01]):([0-5]?\d)$/)
+    : null;
+  if (compact) {
+    const durationSec = Number(compact[1]) * 60 + Number(compact[2]);
+    return { kind: "zalo", durationSec, label: `Cuộc gọi Zalo · ${formatDuration(durationSec) || "0:00"}` };
+  }
+  const stored = raw.match(/^Cuộc gọi (nhỡ|thoại|video|Zalo)(?: · (\d+):([0-5]\d))?$/i);
+  if (stored) {
+    const type = stored[1].toLowerCase();
+    const durationSec = Number(stored[2] || 0) * 60 + Number(stored[3] || 0);
+    return {
+      kind: type === "nhỡ" ? "missed" : type === "video" ? "video" : type === "zalo" ? "zalo" : "voice",
+      durationSec, label: raw,
+    };
+  }
+
   const embedded = raw ? parseEmbeddedCallJson(raw) : null;
   // chat.recommended also covers contact cards — require call-specific markers.
   const hasCallMarker =
@@ -78,7 +96,6 @@ export function extractCallInfo(
     /recommene?d\.misscall/i.test(raw) ||
     /misscall/i.test(raw) ||
     /"callId"\s*:/i.test(raw) ||
-    /^cuộc gọi (?:nhỡ|thoại|video)(?: · \d+:\d+)?$/i.test(raw) ||
     ((msgType ?? "").toLowerCase().includes("recommended") &&
       /"calltype"\s*:/i.test(raw));
 

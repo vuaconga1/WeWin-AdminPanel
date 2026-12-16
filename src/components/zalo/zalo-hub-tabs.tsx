@@ -23,12 +23,14 @@ const TAB_ITEMS: TabItem[] = [
 
 type Props = {
   canCampus: boolean;
+  campus?: "NTL" | "XVNT" | null;
   canPersonalDesk: boolean;
   initialTab?: ZaloHubTab;
 };
 
 export function ZaloHubTabs({
   canCampus,
+  campus,
   canPersonalDesk,
   initialTab,
 }: Props) {
@@ -42,21 +44,22 @@ export function ZaloHubTabs({
     () =>
       parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
         canCampus,
+        campus,
         canPersonalDesk,
       }),
-    [searchParams, initialTab, canCampus, canPersonalDesk, defaultTab],
+    [searchParams, initialTab, canCampus, campus, canPersonalDesk, defaultTab],
   );
 
   const visibleTabs = TAB_ITEMS.filter((item) => {
     if (item.kind === "oa") return true;
-    if (item.kind === "campus") return canCampus;
+    if (item.kind === "campus") return canCampus && (!campus || item.id === campus.toLowerCase());
     if (item.kind === "personal") return canPersonalDesk;
     return false;
   });
 
   return (
     <nav
-      className="flex items-center justify-center gap-1"
+      className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1"
       aria-label="Zalo panels"
     >
       {visibleTabs.map((item) => {
@@ -65,13 +68,16 @@ export function ZaloHubTabs({
           <Link
             key={item.id}
             href={`/zalo?tab=${item.id}`}
-            className={`rounded-full px-3.5 py-1.5 text-[13px] font-medium transition ${
+            aria-current={active ? "page" : undefined}
+            aria-label={item.label}
+            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-2 text-xs font-medium transition sm:px-3.5 sm:text-[13px] ${
               active
                 ? "bg-white text-wewin-navy shadow-sm"
                 : "text-white/75 hover:bg-white/10 hover:text-white"
             }`}
           >
-            {item.label}
+            <span className="hidden sm:inline">{item.label}</span>
+            <span className="sm:hidden">{item.label.replace(/^Zalo /, "")}</span>
           </Link>
         );
       })}

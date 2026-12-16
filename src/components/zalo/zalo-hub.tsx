@@ -33,6 +33,7 @@ type Props = {
   zalo: ZaloPublicConfig;
   isAdmin: boolean;
   canCampus: boolean;
+  campus?: "NTL" | "XVNT" | null;
   canPersonalDesk: boolean;
   userRole: string;
   initialTab?: ZaloHubTab;
@@ -42,6 +43,7 @@ export function ZaloHub({
   zalo,
   isAdmin,
   canCampus,
+  campus,
   canPersonalDesk,
   userRole,
   initialTab,
@@ -56,9 +58,10 @@ export function ZaloHub({
     () =>
       parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
         canCampus,
+        campus,
         canPersonalDesk,
       }),
-    [searchParams, initialTab, canCampus, canPersonalDesk, defaultTab],
+    [searchParams, initialTab, canCampus, campus, canPersonalDesk, defaultTab],
   );
 
   const deskBranch: ZaloDeskBranchSlot | null =

@@ -109,15 +109,15 @@ Luôn hỗ trợ tiếng Việt (font đã load subset `vietnamese`).
 | Vùng | Spec |
 |---|---|
 | **Header** | Sticky top, `z-40`, `bg-wewin-navy`, border-b `white/10`, text trắng |
-| **Sidebar** | Desktop `lg+`: sticky dưới header, width `260px` / collapsed `68px`, transition 250ms |
+| **Sidebar** | Từ `lg`, thanh bên cố định dưới header, rộng `260px` hoặc `68px` khi thu gọn. Trình duyệt ghi nhớ lựa chọn. |
 | **Mobile nav** | Drawer trái `max 280px` + overlay `navy/40` |
 | **Main** | `flex-1`, content `max-w-[1400px]` |
 | **Login** | Không shell; card giữa màn `max-w-lg`, `min-h-screen` center |
 
 ### Header nội dung (trái → phải)
 
-1. Menu button (mobile only)
-2. Brand block: eyebrow gold `WeWIN Education` + title trắng
+1. Nút thu gọn hoặc mở rộng thanh bên trên desktop, nút mở menu trên mobile
+2. Logo WeWIN, ẩn trên màn hình hẹp khi cần dành chỗ cho các tab Zalo
 3. Chip `WeWIN Admin` (border `white/15`, bg `white/5`) — ẩn mobile nhỏ
 4. Locale label (vd. `VI`)
 5. Logout: border `white/20`, hover `white/10`
@@ -131,7 +131,6 @@ Với `TEACHER` / `TA`, nav chỉ gồm **Tổng quan → Lịch làm việc →
 1. Avatar initials (circle navy) + tên + badge `Admin`
 2. Box status tài khoản (compact ẩn khi collapse)
 3. Nav: Home → section label “Sản phẩm” → product links
-4. Nút collapse ở đáy
 
 ---
 
@@ -246,7 +245,7 @@ Disable khi đang submit; không double-submit.
 
 ### Motion
 
-Giữ tối giản: sidebar width 250ms ease, hover màu/background. Không animation ồn, không glow pulse.
+Thanh bên đổi chiều rộng trong 200ms khi người dùng cho phép chuyển động. Khi rê chuột, chỉ đổi màu chữ hoặc màu nền.
 
 ---
 
@@ -255,9 +254,14 @@ Giữ tối giản: sidebar width 250ms ease, hover màu/background. Không anim
 | Breakpoint | Hành vi |
 |---|---|
 | `< lg` | Ẩn sidebar rail; dùng drawer + overlay |
-| `sm+` | Hiện chip header, logout text, padding lớn hơn |
+| `sm+` | Hiện tên ngôn ngữ và chữ đăng xuất. Chip quản trị hiện từ `md`. |
 | `xl+` | Hub: list + aside 260px cạnh nhau |
 | Mọi size | Table `overflow-x-auto`, `min-w` hợp lý; tránh tràn ngang body |
+
+Khung nội dung chung dùng lề `clamp(10px, 1.8vw, 24px)`. Workspace và Zalo sắp xếp các cột theo chiều rộng còn lại sau khi trừ thanh bên.
+
+- Form giao việc chuyển từ hai cột sang một cột ở chiều rộng màn hình 680px trở xuống. Giữ tiêu đề và hàng nút Hủy, Lưu ngoài vùng cuộn của nội dung.
+- Zalo Desk cho phép thu gọn danh sách hội thoại khi đang xem tin nhắn trên màn hình rộng. Ở vùng hiển thị dưới 680px, nút quay lại chuyển từ cuộc trò chuyện về danh sách.
 
 ---
 
@@ -316,3 +320,9 @@ Giữ tối giản: sidebar width 250ms ease, hover màu/background. Không anim
 | `src/components/fastbots-chats.tsx` | List/filter/detail pattern phụ |
 
 Khi thiết kế Figma / wireframe: đặt **navy `#0D1B3E`** và **gold `#D4AF37`** làm cặp brand cố định; surface sáng `#F3F5F8` / trắng; radius 12–16px cho panel; nav active dạng pill gradient navy→gold.
+
+### Zalo và WeWIN Agent
+
+- Zalo: ADMIN có OA/XVNT/NTL; OFFICE có OA và đúng tab cơ sở NTL/XVNT đã gán trên tài khoản. Các thành viên cùng cơ sở dùng chung một nick; bỏ tab cá nhân.
+- Nhãn tài khoản: `MARKETING` → Marketing; `OFFICE` → Sale (Office), giữ giá trị role OFFICE để tương thích.
+- Sidebar: **WeWIN Agent** (biểu tượng Telegram/Send) ngay dưới vị trí Zalo, ACA/MARKETING/OFFICE/ADMIN; `/wewin-agent` hiển thị Telegram cho ACA/ADMIN và thẻ GPT theo team (ACA, Marketing, Sale). ADMIN thấy cả ba. Mỗi thành viên mở GPT bằng tài khoản ChatGPT riêng. Thiếu link thì hiện chờ cấu hình.
