@@ -1,4 +1,5 @@
 import "server-only";
+import { withSyncTimeout } from "./sync-timeout";
 import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
@@ -47,11 +48,11 @@ export async function fetchUserProfile(
   userId: string,
 ): Promise<{ displayName: string | null; avatarUrl: string | null } | null> {
   try {
-    const info = await api.getUserInfo(userId);
+    const info = await withSyncTimeout(api.getUserInfo(userId), 8000);
     return pickProfile(info, userId);
   } catch {
     try {
-      const urls = await api.getAvatarUrlProfile(userId);
+      const urls = await withSyncTimeout(api.getAvatarUrlProfile(userId), 8000);
       const avatarUrl = String(urls?.[userId]?.avatar || "").trim() || null;
       return avatarUrl ? { displayName: null, avatarUrl } : null;
     } catch {
@@ -69,7 +70,7 @@ export async function fetchGroupProfile(
   memberCount: number | null;
 } | null> {
   try {
-    const info = await api.getGroupInfo(groupId);
+    const info = await withSyncTimeout(api.getGroupInfo(groupId), 8000);
     const g = info?.gridInfoMap?.[groupId];
     if (!g) return null;
     const displayName = String(g.name || "").trim() || null;
@@ -108,7 +109,7 @@ export async function fetchMemberProfiles(
   for (let i = 0; i < unique.length; i += MEMBER_BATCH) {
     const batch = unique.slice(i, i + MEMBER_BATCH);
     try {
-      const res = await api.getGroupMembersInfo(batch);
+      const res = await withSyncTimeout(api.getGroupMembersInfo(batch), 8000);
       for (const [key, p] of Object.entries(res?.profiles ?? {})) {
         const id = String(p?.id || key || "").trim();
         if (!id) continue;
@@ -121,7 +122,7 @@ export async function fetchMemberProfiles(
     } catch (error) {
       if (await onFailure?.(error)) break;
       try {
-        const info = await api.getUserInfo(batch);
+        const info = await withSyncTimeout(api.getUserInfo(batch), 8000);
         for (const id of batch) {
           const picked = pickProfile(info, id);
           if (!picked) continue;
@@ -199,12 +200,12 @@ export async function fetchGroupDetail(
 
   // Prefer V2: includes paged currentMems with avatars.
   try {
-    const g = await api.getGroupInfoV2(groupId, {
+    const g = await withSyncTimeout(api.getGroupInfoV2(groupId, {
       mpage: memberPage,
       mcount: memberLimit,
       avatarSize: 120,
       memberAvatarSize: 120,
-    });
+    }), 8000);
     if (g) {
       const currentMems = Array.isArray(g.currentMems) ? g.currentMems : [];
       let members: DeskProfile[] = currentMems
@@ -264,7 +265,7 @@ export async function fetchGroupDetail(
   if (!basic) return null;
 
   try {
-    const info = await api.getGroupInfo(groupId);
+    const info = await withSyncTimeout(api.getGroupInfo(groupId), 8000);
     const g = info?.gridInfoMap?.[groupId];
     const memVerIds = (g?.memVerList ?? [])
       .map((raw) => memVerToUid(String(raw)))
@@ -420,7 +421,7 @@ const MOBILE_ID_CHUNK = 40;
  */
 export async function mapMobileIdsToWeb(
   api: API,
-  opts: { fids?: string[]; gids?: string[] },
+  opts: { fids?: string[]; gids?: string[]; signal?: AbortSignal },
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   // getNoisedIds parses ids with Number(). Only short mobile ids are safe;
@@ -430,9 +431,10 @@ export async function mapMobileIdsToWeb(
   const gids = [...new Set((opts.gids ?? []).map(String).filter(safe))];
 
   for (let i = 0; i < fids.length; i += MOBILE_ID_CHUNK) {
+    opts.signal?.throwIfAborted();
     const chunk = fids.slice(i, i + MOBILE_ID_CHUNK);
     try {
-      const res = await api.getNoisedIds({ fids: chunk });
+      const res = await withSyncTimeout(api.getNoisedIds({ fids: chunk }), 8000);
       chunk.forEach((id, index) => {
         const web = res.fids?.[index] ? String(res.fids[index]) : "";
         if (web) out.set(id, web);
@@ -442,9 +444,10 @@ export async function mapMobileIdsToWeb(
     }
   }
   for (let i = 0; i < gids.length; i += MOBILE_ID_CHUNK) {
+    opts.signal?.throwIfAborted();
     const chunk = gids.slice(i, i + MOBILE_ID_CHUNK);
     try {
-      const res = await api.getNoisedIds({ gids: chunk });
+      const res = await withSyncTimeout(api.getNoisedIds({ gids: chunk }), 8000);
       chunk.forEach((id, index) => {
         const web = res.gids?.[index] ? String(res.gids[index]) : "";
         if (web) out.set(id, web);
@@ -467,74 +470,35 @@ async function mergeConversationInto(
   accountId: string,
 ): Promise<void> {
   if (sourceId === targetId) return;
-  for (let guard = 0; guard < 40; guard += 1) {
-    const messages = await prisma.zaloDeskMessage.findMany({
-      where: { conversationId: sourceId },
-      select: {
-        id: true,
-        zaloMsgId: true,
-        cliMsgId: true,
-        direction: true,
-        fromId: true,
-        fromName: true,
-        body: true,
-        mediaUrl: true,
-        mediaType: true,
-        sentAt: true,
-      },
-      take: 400,
+  // Serialize merges against new messages. Only discard a source row when
+  // the destination already contains that exact ID in this same account.
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string; lastMessageAt: Date; lastPreview: string; unreadCount: number }>>`
+      SELECT id, "lastMessageAt", "lastPreview", "unreadCount"
+      FROM "ZaloDeskConversation"
+      WHERE "accountId" = ${accountId} AND id IN (${sourceId}, ${targetId})
+      ORDER BY id FOR UPDATE`;
+    const source = locked.find(row => row.id === sourceId);
+    const target = locked.find(row => row.id === targetId);
+    if (!source || !target) throw new Error("MERGE_CONVERSATION_MISSING");
+    await tx.$executeRaw`
+      DELETE FROM "ZaloDeskMessage" s USING "ZaloDeskMessage" t
+      WHERE s."conversationId" = ${sourceId} AND t."conversationId" = ${targetId}
+        AND s."zaloMsgId" = t."zaloMsgId"`;
+    await tx.zaloDeskMessage.updateMany({
+      where: { conversationId: sourceId }, data: { conversationId: targetId },
     });
-    if (messages.length === 0) break;
-    for (const msg of messages) {
-    try {
-      if (msg.zaloMsgId) {
-        const exists = await prisma.zaloDeskMessage.findUnique({
-          where: { zaloMsgId: msg.zaloMsgId },
-          select: { id: true },
-        });
-        if (exists) {
-          await prisma.zaloDeskMessage.delete({ where: { id: msg.id } });
-          continue;
-        }
-      }
-      await prisma.zaloDeskMessage.update({
-        where: { id: msg.id },
-        data: { conversationId: targetId },
-      });
-    } catch {
-      await prisma.zaloDeskMessage
-        .delete({ where: { id: msg.id } })
-        .catch(() => undefined);
-    }
-  }
-  }
-  const source = await prisma.zaloDeskConversation.findUnique({
-    where: { id: sourceId },
-    select: { lastMessageAt: true, lastPreview: true, unreadCount: true },
-  });
-  const target = await prisma.zaloDeskConversation.findUnique({
-    where: { id: targetId },
-    select: { lastMessageAt: true },
-  });
-  if (source && target) {
-    const newer =
-      source.lastMessageAt.getTime() > target.lastMessageAt.getTime();
-    await prisma.zaloDeskConversation.update({
+    await tx.zaloDeskConversation.update({
       where: { id: targetId },
       data: {
-        ...(newer
-          ? {
-              lastMessageAt: source.lastMessageAt,
-              lastPreview: source.lastPreview,
-            }
+        ...(source.lastMessageAt > target.lastMessageAt
+          ? { lastMessageAt: source.lastMessageAt, lastPreview: source.lastPreview }
           : {}),
         unreadCount: { increment: source.unreadCount },
       },
     });
-  }
-  await prisma.zaloDeskConversation
-    .delete({ where: { id: sourceId } })
-    .catch(() => undefined);
+    await tx.zaloDeskConversation.delete({ where: { id: sourceId } });
+  });
   publishDeskConversationRemoved({
     accountId,
     conversationId: sourceId,
@@ -641,6 +605,7 @@ export async function collapseDuplicateGroupTitles(
 export async function repairPhoneSyncProfiles(
   api: API,
   accountId: string,
+  signal?: AbortSignal,
 ): Promise<number> {
   const rows = await prisma.zaloDeskConversation.findMany({
     where: { accountId },
@@ -676,7 +641,7 @@ export async function repairPhoneSyncProfiles(
   const gids = mobileRows
     .filter((row) => row.threadType === ZaloDeskThreadType.GROUP)
     .map((row) => row.threadId);
-  const idMap = await mapMobileIdsToWeb(api, { fids, gids });
+  const idMap = await mapMobileIdsToWeb(api, { fids, gids, signal });
 
   let repaired = 0;
   const touchedIds: string[] = [];
@@ -684,6 +649,7 @@ export async function repairPhoneSyncProfiles(
   const alive = new Map(rows.map((row) => [row.id, row]));
 
   for (const row of [...alive.values()]) {
+    signal?.throwIfAborted();
     if (!suspectIds.has(row.id) && !looksLikeMobileId(row.threadId)) {
       continue;
     }
@@ -748,7 +714,7 @@ export async function repairPhoneSyncProfiles(
       ),
     ];
     if (mobileSenders.length > 0) {
-      const senderMap = await mapMobileIdsToWeb(api, { fids: mobileSenders });
+      const senderMap = await mapMobileIdsToWeb(api, { fids: mobileSenders, signal });
       const profiles = await fetchMemberProfiles(api, [
         ...new Set([...senderMap.values()]),
       ]);
@@ -756,6 +722,7 @@ export async function repairPhoneSyncProfiles(
         profiles.map((profile) => [profile.id, profile.displayName] as const),
       );
       for (const row of senderRows) {
+        signal?.throwIfAborted();
         const web = senderMap.get(row.fromId);
         if (!web || web === row.fromId) continue;
         const nextName =

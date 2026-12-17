@@ -1,4 +1,7 @@
 import "server-only";
+import { spawn } from "node:child_process";
+import { setImmediate as yieldToServer } from "node:timers/promises";
+import { withSyncTimeout } from "./sync-timeout";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,9 +14,7 @@ import {
   mapMobileIdsToWeb,
   repairPhoneSyncProfiles,
 } from "@/lib/zalo-desk/profile";
-import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import {
-  toConversationDto,
   upsertInboundMessage,
 } from "@/lib/zalo-desk/store";
 
@@ -35,9 +36,7 @@ type SqliteModule = {
   ) => SqliteDatabase;
 };
 
-const MAX_THREADS = 80;
-const MAX_PER_THREAD = 200;
-const MAX_TOTAL = 3_000;
+const PAGE_SIZE = 100;
 const NOISE_CHUNK = 40;
 
 export type BackupFileKind = "user" | "group";
@@ -160,7 +159,8 @@ async function decompressXzPayload(payload: Buffer): Promise<Buffer> {
   let lastErr: unknown;
   for (const candidate of candidates) {
     try {
-      return Buffer.from(await decompressXzNative(candidate));
+      const bytes = await decompressXzNative(candidate);
+      return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     } catch (err) {
       lastErr = err;
     }
@@ -187,6 +187,80 @@ export async function decompressXz(
     throw new Error("PHONE_SYNC_TOO_LARGE");
   }
   return plain;
+}
+
+// VPS runs xz with a bounded dictionary. Split output directly into private
+// SQLite files so the expanded archive is never held in the Node heap.
+async function* unpackChunks(payload: Buffer, limit: number, signal: AbortSignal) {
+  if (process.platform !== "linux") {
+    yield await decompressXz(payload, limit);
+    return;
+  }
+  const child = spawn("/usr/bin/xz", ["-dc", "--single-stream", "--memlimit-decompress=96MiB"], {
+    signal, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const finished = new Promise<boolean>(resolve => {
+    child.once("error", () => resolve(false));
+    child.once("close", code => resolve(code === 0));
+  });
+  // --single-stream can close stdin early when a phone appends padding.
+  child.stdin.on("error", () => undefined);
+  child.stdin.end(payload.subarray(findXzStart(payload)));
+  try {
+    let size = 0;
+    for await (const chunk of child.stdout) {
+      signal.throwIfAborted();
+      size += chunk.length;
+      if (size > limit) throw new Error("PHONE_SYNC_TOO_LARGE");
+      yield chunk as Buffer;
+    }
+    if (!await finished) throw new Error("XZ_DECOMPRESS_FAILED");
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+}
+
+type StagedFile = BackupFileRef & { index: number; filePath: string; newest: number };
+async function stageFiles(dir: string, entries: Array<{ name: string; size: number }>,
+  payload: Buffer, limit: number, signal: AbortSignal) {
+  const files: StagedFile[] = [];
+  const sizes = entries.filter(entry => entry.size > 0);
+  const expected = sizes.reduce((n, entry) => n + entry.size, 0);
+  if (expected > limit) throw new Error("PHONE_SYNC_TOO_LARGE");
+  let index = 0;
+  let written = 0;
+  let handle: fs.FileHandle | undefined;
+  try {
+    for await (const chunk of unpackChunks(payload, limit, signal)) {
+      let pos = 0;
+      while (pos < chunk.length && index < sizes.length) {
+        signal.throwIfAborted();
+        const entry = sizes[index];
+        if (!written) {
+          const ref = parseBackupFileName(entry.name);
+          if (ref) {
+            const filePath = path.join(dir, `${index}.db`);
+            handle = await fs.open(filePath, "wx", 0o600);
+            files.push({ ...ref, filePath, index, newest: 0 });
+          }
+        }
+        const length = Math.min(entry.size - written, chunk.length - pos);
+        if (handle) await handle.writeFile(chunk.subarray(pos, pos + length));
+        pos += length;
+        written += length;
+        if (written === entry.size) {
+          await handle?.close();
+          handle = undefined;
+          written = 0;
+          index++;
+        }
+      }
+    }
+    if (index !== sizes.length) throw new Error("TRUNCATED_BACKUP");
+    return files;
+  } finally {
+    await handle?.close();
+  }
 }
 
 function cellText(value: unknown): string {
@@ -327,12 +401,14 @@ function uidList(value: unknown): string[] {
 async function decryptNoiseIds(
   api: API,
   noiseIds: string[],
+  signal: AbortSignal,
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   for (let i = 0; i < noiseIds.length; i += NOISE_CHUNK) {
+    signal.throwIfAborted();
     const chunk = noiseIds.slice(i, i + NOISE_CHUNK);
     try {
-      const raw = await api.decryptGids(chunk);
+      const raw = await withSyncTimeout(api.decryptGids(chunk), 8000);
       const named = mapDecryptPayload(raw);
       let namedHits = 0;
       for (const id of chunk) {
@@ -354,8 +430,8 @@ async function decryptNoiseIds(
           if (real) map.set(id, real);
         });
       }
-    } catch (err) {
-      console.warn("[zalo-desk] decryptGids soft-fail", err);
+    } catch {
+      console.warn("[zalo-desk] decryptGids soft-fail");
     }
   }
   return map;
@@ -371,16 +447,16 @@ async function noiseReverseChunk(
   for (let i = 0; i < ids.length; i += NOISE_CHUNK) {
     const chunk = ids.slice(i, i + NOISE_CHUNK);
     try {
-      const res = await api.getNoisedIds(
+      const res = await withSyncTimeout(api.getNoisedIds(
         kind === "fids" ? { fids: chunk } : { gids: chunk },
-      );
+      ), 8000);
       const noises = kind === "fids" ? res.fids : res.gids;
       chunk.forEach((id, index) => {
         const noise = noises?.[index];
         if (noise && want.has(String(noise))) map.set(String(noise), id);
       });
-    } catch (err) {
-      console.warn("[zalo-desk] getNoisedIds soft-fail", kind, err);
+    } catch {
+      console.warn("[zalo-desk] getNoisedIds soft-fail", kind);
     }
   }
 }
@@ -396,7 +472,7 @@ async function reverseNoiseMap(
   const ownId = String(api.getOwnId?.() ?? "");
   if (ownId) friendIds.push(ownId);
   try {
-    const friends = await api.getAllFriends();
+    const friends = await withSyncTimeout(api.getAllFriends(), 8000);
     if (Array.isArray(friends)) {
       for (const friend of friends) {
         const id = String(friend?.userId ?? "");
@@ -404,15 +480,15 @@ async function reverseNoiseMap(
         if (friendIds.length >= 400) break;
       }
     }
-  } catch (err) {
-    console.warn("[zalo-desk] phone sync friend ids soft-fail", err);
+  } catch {
+    console.warn("[zalo-desk] phone sync friend ids soft-fail");
   }
   let groupIds: string[] = [];
   try {
-    const groups = await api.getAllGroups();
+    const groups = await withSyncTimeout(api.getAllGroups(), 8000);
     groupIds = Object.keys(groups?.gridVerMap ?? {}).slice(0, 200);
-  } catch (err) {
-    console.warn("[zalo-desk] phone sync group ids soft-fail", err);
+  } catch {
+    console.warn("[zalo-desk] phone sync group ids soft-fail");
   }
   await noiseReverseChunk(api, [...new Set(friendIds)], "fids", want, map);
   await noiseReverseChunk(api, groupIds, "gids", want, map);
@@ -482,6 +558,7 @@ function inferThreadIdFromRows(
 async function loadTitles(
   api: API,
   threads: Array<{ threadId: string; kind: BackupFileKind }>,
+  signal: AbortSignal,
 ): Promise<Map<string, string>> {
   const titles = new Map<string, string>();
   const wantUsers = new Set(
@@ -492,7 +569,7 @@ async function loadTitles(
     .map((row) => row.threadId);
   if (wantUsers.size > 0) {
     try {
-      const friends = await api.getAllFriends();
+      const friends = await withSyncTimeout(api.getAllFriends(), 8000);
       if (Array.isArray(friends)) {
         for (const friend of friends) {
           const id = String(friend?.userId ?? "");
@@ -501,24 +578,52 @@ async function loadTitles(
           if (title) titles.set(id, title.slice(0, 120));
         }
       }
-    } catch (err) {
-      console.warn("[zalo-desk] phone sync titles soft-fail", err);
+    } catch {
+      console.warn("[zalo-desk] phone sync titles soft-fail");
     }
   }
   for (let i = 0; i < wantGroups.length; i += 20) {
+    signal.throwIfAborted();
     const chunk = wantGroups.slice(i, i + 20);
     try {
-      const info = await api.getGroupInfo(chunk);
+      const info = await withSyncTimeout(api.getGroupInfo(chunk), 8000);
       const groups = info?.gridInfoMap ?? {};
       for (const id of chunk) {
         const name = String(groups[id]?.name ?? "").trim();
         if (name) titles.set(id, name.slice(0, 120));
       }
-    } catch (err) {
-      console.warn("[zalo-desk] phone sync group titles soft-fail", err);
+    } catch {
+      console.warn("[zalo-desk] phone sync group titles soft-fail");
     }
   }
   return titles;
+}
+
+function messageSource(db: SqliteDatabase) {
+  const table = findMessageTable(db);
+  if (!table) return null;
+  const name = quoteIdent(table);
+  const column = db.prepare(`PRAGMA table_info(${name})`).all()
+    .map(col => String(col.name))
+    .find(key => /^(timestamp|ts|sendtime|time)$/i.test(key));
+  if (!column) return null;
+  // Some phones store seconds, others milliseconds. Normalize before sorting.
+  const ts = `CAST(${quoteIdent(column)} AS INTEGER)`;
+  const time = `CASE WHEN ${ts} < 100000000000 THEN ${ts} * 1000 ELSE ${ts} END`;
+  return { name, time };
+}
+
+async function newestMessage(filePath: string) {
+  const db = await openSqlite(filePath);
+  try {
+    const source = messageSource(db);
+    if (!source) return null;
+    const query = db.prepare(`SELECT MAX(${source.time}) AS latest FROM ${source.name}`);
+    query.setReadBigInts(true);
+    return Number(query.get()?.latest || 0);
+  } finally {
+    db.close();
+  }
 }
 
 async function ingestSqliteFile(opts: {
@@ -532,34 +637,33 @@ async function ingestSqliteFile(opts: {
   kind: BackupFileKind;
   fileName: string;
   cutoffMs: number;
-  remaining: number;
+  offset: number;
+  checkpoint: ImportCheckpoint;
   signal: AbortSignal;
-}): Promise<{ inserted: number; updated: number; threadId: string | null }> {
+}) {
   const db = await openSqlite(opts.filePath);
-  let inserted = 0;
-  let updated = 0;
   let threadId = opts.thread?.threadId ?? null;
   let title = opts.thread?.title || threadId || opts.fileName;
   const kind = opts.thread?.kind || opts.kind;
   const toWeb = (id: string) => opts.idMap.get(id) || id;
   try {
-    const table = findMessageTable(db);
-    if (!table) return { inserted: 0, updated: 0, threadId: null };
-    const columns = db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all();
-    const timeColumn = columns
-      .map((col) => String(col.name ?? ""))
-      .find((name) => /timestamp|^ts$|sendtime|^time$/i.test(name));
-    const orderBy = timeColumn ? quoteIdent(timeColumn) : "rowid";
-    const take = Math.min(MAX_PER_THREAD, opts.remaining);
+    const source = messageSource(db);
+    if (!source) throw new Error("NO_READABLE_THREADS");
+    // Sort only keys, never large message blobs outside the current page.
     const messages = db.prepare(
-      `SELECT * FROM ${quoteIdent(table)} ORDER BY ${orderBy} DESC LIMIT ${take}`,
+      `SELECT * FROM ${source.name} WHERE rowid IN (
+         SELECT rowid FROM ${source.name} WHERE ${source.time} >= ?
+         ORDER BY ${source.time} DESC, rowid DESC LIMIT ? OFFSET ?
+       ) ORDER BY ${source.time} DESC, rowid DESC`,
     );
     // SQLite INTEGER can hold Zalo IDs beyond JavaScript's safe integer range.
     messages.setReadBigInts(true);
-    const rows = messages.all();
+    const rows = messages.all(opts.cutoffMs, PAGE_SIZE + 1, opts.offset);
+    const more = rows.length > PAGE_SIZE;
+    if (more) rows.pop();
     if (!threadId) {
       const inferred = inferThreadIdFromRows(rows, opts.ownId, kind);
-      if (!inferred) return { inserted: 0, updated: 0, threadId: null };
+      if (!inferred) throw new Error("NO_READABLE_THREADS");
       threadId = toWeb(inferred);
       title = threadId;
     } else {
@@ -575,17 +679,15 @@ async function ingestSqliteFile(opts: {
     }
     if (senderIds.length > 0) {
       try {
-        const extra = await mapMobileIdsToWeb(opts.api, { fids: senderIds });
+        const extra = await mapMobileIdsToWeb(opts.api, { fids: senderIds, signal: opts.signal });
         for (const [from, to] of extra) opts.idMap.set(from, to);
-      } catch (err) {
-        console.warn("[zalo-desk] sender id map soft-fail", err);
+      } catch {
+        console.warn("[zalo-desk] sender id map soft-fail");
       }
     }
 
-    const ordered = [...rows].reverse();
-    for (const row of ordered) {
+    for (const row of rows) {
       opts.signal.throwIfAborted();
-      if (inserted >= take) break;
       const sentAt = toSentAt(
         column(row, "TimeStamp", "Timestamp", "ts", "SendTime", "Time"),
       );
@@ -652,9 +754,10 @@ async function ingestSqliteFile(opts: {
         countAsUnread: false,
         silent: true,
       });
-      if (result === "inserted") inserted += 1;
-      if (result === "updated") updated += 1;
+      if (result === "inserted") opts.checkpoint.inserted++;
+      if (result === "updated") opts.checkpoint.updated++;
     }
+    return { threadId, more };
   } finally {
     try {
       db.close();
@@ -662,14 +765,21 @@ async function ingestSqliteFile(opts: {
       /* ignore */
     }
   }
-  return { inserted, updated, threadId };
 }
 
-/**
- * Decrypt a Zalo phone backup (.db.crypt / ZDB4.0) and upsert messages Desk
- * does not already have. Idempotent on zaloMsgId. Does not bump unread.
- */
-export async function importPhoneBackup(opts: {
+// Offsets belong only to this exact immutable encrypted backup. They are
+// never applied to another phone response (its ordering may have changed).
+export type ImportCheckpoint = {
+  cutoffMs: number;
+  offsets: Map<number, number>;
+  inserted: number;
+  updated: number;
+};
+export function newCheckpoint(): ImportCheckpoint {
+  return { cutoffMs: Date.now() - getHistoryDays() * 86_400_000, offsets: new Map(), inserted: 0, updated: 0 };
+}
+
+type ImportOptions = {
   api: API;
   signal: AbortSignal;
   accountId: string;
@@ -677,8 +787,11 @@ export async function importPhoneBackup(opts: {
   privateKey: string;
   encryptedKey: string;
   maxPlainBytes: number;
+  checkpoint: ImportCheckpoint;
   onProgress?: (detail: string) => void;
-}): Promise<{ inserted: number; updated: number }> {
+};
+
+async function extractBackup(opts: ImportOptions, dir: string) {
   const {
     decryptWithPrivateKey,
     deriveZdbAesKey,
@@ -693,47 +806,74 @@ export async function importPhoneBackup(opts: {
   const toc = parseZdbHeader(plain);
   const xzBytes = plain.subarray(toc.xzOffset);
   opts.onProgress?.(`Đang giải nén ${toc.entries.length} hội thoại từ điện thoại…`);
-  const unpacked = await decompressXz(xzBytes, opts.maxPlainBytes);
-  opts.signal.throwIfAborted();
+  return stageFiles(dir, toc.entries, xzBytes, opts.maxPlainBytes, opts.signal);
+}
 
-  const refs: Array<BackupFileRef & { offset: number; size: number }> = [];
-  let offset = 0;
-  for (const entry of toc.entries) {
-    const size = Number(entry.size) || 0;
-    const ref = parseBackupFileName(entry.name);
-    if (ref && size > 0 && offset + size <= unpacked.length) {
-      refs.push({ ...ref, offset, size });
-    }
-    offset += Math.max(size, 0);
+export async function importPhoneBackup(opts: ImportOptions) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wewin-zalo-zdb-"));
+  try {
+    const files = await extractBackup(opts, dir);
+    opts.signal.throwIfAborted();
+    if (!files.length) throw new Error("NO_READABLE_THREADS");
+    return await ingestBackup(opts, files);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
+}
 
+async function ingestBackup(opts: ImportOptions, files: StagedFile[]) {
+  const { checkpoint, signal } = opts;
+  const refs: StagedFile[] = [];
+  let failed = 0;
+  let readable = 0;
+  opts.onProgress?.(`Đang kiểm tra ${files.length} hội thoại…`);
+  for (const file of files) {
+    signal.throwIfAborted();
+    if (checkpoint.offsets.get(file.index) === -1) {
+      readable++;
+      continue;
+    }
+    try {
+      const newest = await newestMessage(file.filePath);
+      if (newest === null) {
+        failed++;
+        continue;
+      }
+      readable++;
+      if (newest < checkpoint.cutoffMs) continue;
+      file.newest = newest;
+      refs.push(file);
+    } catch {
+      failed++;
+    }
+    if (file.index % 20 === 0) await yieldToServer();
+  }
+  if (!readable) throw new Error("NO_READABLE_THREADS");
+  refs.sort((a, b) => b.newest - a.newest);
+  console.info("[zalo-desk] phone backup scan", opts.accountId, { files: files.length, readable, active: refs.length, failed });
+  if (refs.length) opts.onProgress?.(`Đang xác định ${refs.length} hội thoại có tin gần đây…`);
+  signal.throwIfAborted();
   const ownId = String(opts.api.getOwnId?.() ?? "");
   let ownNoiseId: string | null = null;
-  if (ownId) {
+  if (ownId && refs.length) {
     try {
-      const ownNoise = await opts.api.getNoisedIds({ fids: [ownId] });
+      const ownNoise = await withSyncTimeout(opts.api.getNoisedIds({ fids: [ownId] }), 8000);
       ownNoiseId = ownNoise.fids?.[0] ? String(ownNoise.fids[0]) : null;
-    } catch (err) {
-      console.warn("[zalo-desk] own getNoisedIds soft-fail", err);
+    } catch {
+      console.warn("[zalo-desk] own getNoisedIds soft-fail");
     }
   }
 
-  const fileIds = [...new Set(refs.flatMap((ref) => ref.noiseIds))];
-  // Phone ZDB uses short mobile ids (and sometimes noised ids). Prefer
-  // getNoisedIds (mobile → web), then decryptGids for leftover long ids.
-  const mobileFids = fileIds.filter((id) =>
-    refs.some((ref) => ref.kind === "user" && ref.noiseIds.includes(id)),
-  );
-  const mobileGids = fileIds.filter((id) =>
-    refs.some((ref) => ref.kind === "group" && ref.noiseIds.includes(id)),
-  );
+  const mobileFids = refs.flatMap(ref => ref.kind === "user" ? ref.noiseIds : []);
+  const mobileGids = refs.flatMap(ref => ref.kind === "group" ? ref.noiseIds : []);
+  const fileIds = [...new Set([...mobileFids, ...mobileGids])];
   const idMap = await mapMobileIdsToWeb(opts.api, {
     fids: mobileFids,
-    gids: mobileGids,
+    gids: mobileGids, signal,
   });
   const stillMissing = fileIds.filter((id) => !idMap.has(id));
   if (stillMissing.length > 0) {
-    const decrypted = await decryptNoiseIds(opts.api, stillMissing);
+    const decrypted = await decryptNoiseIds(opts.api, stillMissing, signal);
     for (const [from, to] of decrypted) idMap.set(from, to);
   }
   const unresolved = fileIds.filter((id) => !idMap.has(id));
@@ -748,136 +888,66 @@ export async function importPhoneBackup(opts: {
     if (to === ownId) ownMobileIds.add(from);
   }
 
-  type WorkItem = BackupFileRef & {
-    offset: number;
-    size: number;
-    thread: ResolvedThread | null;
-  };
-  const work: WorkItem[] = [];
-  for (const ref of refs.slice(0, MAX_THREADS)) {
-    const rawThreadId = resolveThreadId(ref, idMap, ownId, ownNoiseId);
-    const threadId = rawThreadId
-      ? idMap.get(rawThreadId) || rawThreadId
-      : null;
-    work.push({
-      ...ref,
-      thread: threadId
-        ? { ...ref, threadId, title: threadId }
-        : null,
-    });
-  }
-
-  // Pre-map every short id we will ingest so sender UIDs also become web ids.
-  const preMapFids = [
-    ...work.flatMap((item) =>
-      item.kind === "user" ? item.noiseIds : [],
-    ),
-    ...[...idMap.keys()],
-  ];
-  const preMapGids = work.flatMap((item) =>
-    item.kind === "group" ? item.noiseIds : [],
-  );
-  const webMap = await mapMobileIdsToWeb(opts.api, {
-    fids: preMapFids,
-    gids: preMapGids,
+  signal.throwIfAborted();
+  const work = refs.map(ref => {
+    const threadId = resolveThreadId(ref, idMap, ownId, ownNoiseId);
+    const thread = threadId ? { ...ref, threadId, title: threadId } : null;
+    return { ...ref, thread };
   });
-  for (const [from, to] of webMap) idMap.set(from, to);
-
-  const mapped = work.filter((item) => item.thread);
-  for (const item of mapped) {
-    if (!item.thread) continue;
-    item.thread.threadId =
-      idMap.get(item.thread.threadId) || item.thread.threadId;
-    item.thread.title = item.thread.threadId;
-  }
-  const titles = await loadTitles(
-    opts.api,
-    mapped.map((item) => item.thread!),
-  );
-  for (const item of mapped) {
-    if (!item.thread) continue;
-    const title = titles.get(item.thread.threadId);
-    if (title) item.thread.title = title;
+  const titles = await loadTitles(opts.api, work.flatMap(item => item.thread ? [item.thread] : []), signal);
+  for (const item of work) {
+    if (item.thread) item.thread.title = titles.get(item.thread.threadId) || item.thread.threadId;
   }
 
-  console.info(
-    `[zalo-desk] phone backup toc account=${opts.accountId} entries=${toc.entries.length} refs=${refs.length} mapped=${mapped.length} unresolved=${unresolved.length}`,
-  );
-
-  const cutoffMs = Date.now() - getHistoryDays() * 86_400_000;
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wewin-zalo-zdb-"));
-  let inserted = 0;
-  let updated = 0;
-  let filesUsed = 0;
-  try {
-    for (let index = 0; index < work.length; index += 1) {
-      opts.signal.throwIfAborted();
-      if (inserted >= MAX_TOTAL) break;
-      const item = work[index];
-      if (!item) continue;
-      const filePath = path.join(dir, `${index}.db`);
-      await fs.writeFile(
-        filePath,
-        unpacked.subarray(item.offset, item.offset + item.size),
-      );
+  // Round robin: visit the newest page of every active conversation before
+  // returning to a busy group. Never let one group exhaust a total row cap.
+  let queue = work;
+  let complete = 0;
+  let lastProgress = 0;
+  while (queue.length) {
+    const next: typeof queue = [];
+    for (const item of queue) {
+      signal.throwIfAborted();
+      const offset = checkpoint.offsets.get(item.index) ?? 0;
       try {
         const result = await ingestSqliteFile({
-          api: opts.api,
-          signal: opts.signal,
-          filePath,
-          accountId: opts.accountId,
-          ownId,
-          ownMobileIds,
-          idMap,
-          thread: item.thread,
-          kind: item.kind,
-          fileName: item.fileName,
-          cutoffMs,
-          remaining: MAX_TOTAL - inserted,
+          ...item, api: opts.api, accountId: opts.accountId, signal, ownId,
+          ownMobileIds, idMap, cutoffMs: checkpoint.cutoffMs, offset, checkpoint,
         });
-        if (result.threadId) filesUsed += 1;
-        inserted += result.inserted;
-        updated += result.updated;
-        if ((result.inserted || result.updated) && result.threadId) {
-          const fresh = await prisma.zaloDeskConversation.findUnique({
-            where: {
-              accountId_threadId: {
-                accountId: opts.accountId,
-                threadId: result.threadId,
-              },
-            },
-          });
-          if (fresh) publishDeskConversationUpsert(toConversationDto(fresh));
-        }
-      } catch (err) {
-        opts.signal.throwIfAborted();
-        console.warn(
-          "[zalo-desk] phone sync thread soft-fail",
-          item.fileName,
-          err,
-        );
+        signal.throwIfAborted();
+        checkpoint.offsets.set(item.index, result.more ? offset + PAGE_SIZE : -1);
+        if (result.more) {
+          if (!item.thread) item.thread = { ...item, threadId: result.threadId, title: result.threadId };
+          next.push(item);
+        } else complete++;
+      } catch (error) {
+        signal.throwIfAborted();
+        failed++;
+        const code = error instanceof Error && "code" in error ? String(error.code) : "";
+        console.warn("[zalo-desk] phone page failed", opts.accountId, {
+          index: item.index, offset, code: /^(P\d{4}|ERR_SQLITE_ERROR)$/.test(code) ? code : "READ_OR_WRITE_FAILED",
+        });
       }
-      if (index % 5 === 0) {
-        opts.onProgress?.(
-          `Đang nhập tin từ điện thoại (${index + 1}/${work.length})…`,
-        );
+      if (Date.now() - lastProgress >= 1000) {
+        lastProgress = Date.now();
+        opts.onProgress?.(`Đã thêm ${checkpoint.inserted} tin, cập nhật ${checkpoint.updated} tin. Hoàn tất ${complete}/${work.length} hội thoại.`);
       }
+      await yieldToServer();
     }
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    queue = next;
   }
-
-  opts.signal.throwIfAborted();
-  if (toc.entries.length && !filesUsed) throw new Error("NO_READABLE_THREADS");
-  opts.onProgress?.("Đang cập nhật tên và avatar hội thoại…");
-  try {
-    await repairPhoneSyncProfiles(opts.api, opts.accountId);
-  } catch (err) {
-    console.warn("[zalo-desk] phone sync profile repair soft-fail", err);
+  signal.throwIfAborted();
+  const { inserted, updated } = checkpoint;
+  console.info("[zalo-desk] phone backup processed", opts.accountId, { complete, failed, inserted, updated });
+  if (failed) throw new Error("PARTIAL_IMPORT");
+  if (inserted || updated) {
+    opts.onProgress?.("Đang cập nhật tên và ảnh hội thoại…");
+    try {
+      await repairPhoneSyncProfiles(opts.api, opts.accountId, signal);
+    } catch {
+      signal.throwIfAborted();
+      console.warn("[zalo-desk] phone sync profile repair incomplete", opts.accountId);
+    }
   }
-
-  console.info(
-    `[zalo-desk] phone backup imported account=${opts.accountId} files=${filesUsed}/${work.length} inserted=${inserted}`,
-  );
   return { inserted, updated };
 }
