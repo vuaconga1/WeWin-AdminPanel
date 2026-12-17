@@ -42,6 +42,9 @@ export const DESK_QUICK_REACTIONS: {
 type Props = {
   outbound: boolean;
   canAct: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   canPin: boolean;
   canUndo: boolean;
   reactions: DeskReactionIcon[];
@@ -60,6 +63,9 @@ type Props = {
 export function DeskMessageHover({
   outbound,
   canAct,
+  canCreate,
+  canEdit,
+  canDelete,
   canPin,
   canUndo,
   reactions,
@@ -81,7 +87,7 @@ export function DeskMessageHover({
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showChrome = hovered || menuOpen;
-  const showPicker = showChrome && canAct && !menuOpen;
+  const showPicker = showChrome && canAct && canEdit && !menuOpen;
 
   useLayoutEffect(() => {
     if (!showPicker) return;
@@ -239,7 +245,7 @@ export function DeskMessageHover({
           type="button"
           className={actionBtn}
           title="Trả lời"
-          disabled={!canAct || busy}
+          disabled={!canAct || !canCreate || busy}
           onClick={onReply}
         >
           <Quote className="h-3.5 w-3.5" />
@@ -248,7 +254,7 @@ export function DeskMessageHover({
           type="button"
           className={actionBtn}
           title="Chuyển tiếp"
-          disabled={!canAct || busy}
+          disabled={!canAct || !canCreate || busy}
           onClick={onForward}
         >
           <Forward className="h-3.5 w-3.5" />
@@ -280,7 +286,7 @@ export function DeskMessageHover({
               <MenuItem
                 icon={<Pin className="h-4 w-4" />}
                 label="Ghim tin nhắn"
-                disabled={!canAct || !canPin || busy}
+                disabled={!canAct || !canEdit || !canPin || busy}
                 onClick={() => {
                   setMenuOpen(false);
                   onPin();
@@ -292,7 +298,7 @@ export function DeskMessageHover({
                   icon={<RotateCcw className="h-4 w-4" />}
                   label="Thu hồi"
                   danger
-                  disabled={!canAct || busy}
+                  disabled={!canAct || !canDelete || busy}
                   onClick={() => {
                     setMenuOpen(false);
                     onUndo();
@@ -303,7 +309,7 @@ export function DeskMessageHover({
                 icon={<Trash2 className="h-4 w-4" />}
                 label="Xóa tin nhắn"
                 danger
-                disabled={!canAct || busy}
+                disabled={!canAct || !canDelete || busy}
                 onClick={() => {
                   setMenuOpen(false);
                   onDelete();

@@ -9,6 +9,7 @@ import {
   type ZaloDeskBranchSlot,
   type ZaloHubTab,
 } from "@/lib/zalo-desk/branch-slot";
+import { writeKey, type WriteAction } from "@/lib/page-access";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
 
 export type { ZaloHubTab };
@@ -32,7 +33,7 @@ const ZaloDeskApp = nextDynamic(
 type Props = {
   zalo: ZaloPublicConfig;
   canViewAccounts: boolean;
-  isAdmin: boolean;
+  writes: string[];
   canOa: boolean;
   canCampus: boolean;
   campus?: "NTL" | "XVNT" | null;
@@ -44,7 +45,7 @@ type Props = {
 export function ZaloHub({
   zalo,
   canViewAccounts,
-  isAdmin,
+  writes,
   canOa,
   canCampus,
   campus,
@@ -76,6 +77,7 @@ export function ZaloHub({
         ? "XVNT"
         : null;
 
+  const can = (action: WriteAction) => writes.includes(writeKey("zalo." + tab, action));
   const showPersonalDesk = canPersonalDesk && tab === "desk";
 
   return (
@@ -84,6 +86,9 @@ export function ZaloHub({
         {deskBranch ? (
           <ZaloDeskApp
             key={deskBranch}
+            canCreate={can("create")}
+            canEdit={can("update")}
+            canDelete={can("delete")}
             canViewAccounts={canViewAccounts}
             userRole={userRole}
             branchSlot={deskBranch}
@@ -91,7 +96,7 @@ export function ZaloHub({
         ) : showPersonalDesk ? (
           <ZaloDeskApp key="personal" userRole={userRole} />
         ) : (
-          <ZaloApp zalo={zalo} isAdmin={isAdmin} />
+          <ZaloApp zalo={zalo} isAdmin={can("update")} canSend={can("create")} />
         )}
       </div>
     </div>

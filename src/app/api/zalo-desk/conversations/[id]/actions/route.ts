@@ -10,7 +10,8 @@ import {
 } from "zca-js";
 import { prisma } from "@/lib/db";
 import { requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
-import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
+import { deskAction } from "@/lib/zalo-desk/action-permission";
+import { NO_STORE, jsonError, requireZaloDeskApi, scopeDeskAccess } from "@/lib/zalo-desk/http";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { conversationActionBodySchema } from "@/lib/zalo-desk/schemas";
 import { toConversationDto } from "@/lib/zalo-desk/store";
@@ -45,7 +46,9 @@ export async function POST(request: Request, ctx: Ctx) {
     });
   }
 
-  const live = await requireLiveConversation(auth.user, id);
+  const scoped = scopeDeskAccess(auth.user, deskAction(parsed.data.action));
+  if (!scoped.ok) return scoped.response;
+  const live = await requireLiveConversation(scoped.user, id);
   if (!live.ok) return jsonError(live.code, live.status);
 
   const { conversation, api, threadType } = live;

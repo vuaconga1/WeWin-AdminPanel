@@ -99,7 +99,7 @@ function mapUniqueConflict(err: unknown): never {
 
 async function countOtherManagers(id: string): Promise<number> {
   return prisma.adminUser.count({
-    where: { role: "ADMIN", id: { not: id }, NOT: { hiddenPages: { has: "accounts" } } },
+    where: { role: "ADMIN", id: { not: id }, NOT: { hiddenPages: { hasSome: ["accounts", "accounts:update"] } } },
   });
 }
 

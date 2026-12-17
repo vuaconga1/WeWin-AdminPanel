@@ -1,10 +1,9 @@
-import { tabsFor } from "@/lib/page-access";
+import { canWrite, tabsFor } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { isAdminRole } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +23,11 @@ export default async function TicketsPage() {
     <AdminShell user={user} products={products} active="tickets">
       <TicketsApp
         allowed={tabsFor(user, "tickets")}
-        isAdmin={isAdminRole(user.role)}
+        canReport={canWrite(user, "tickets.bugs", "create")}
+        canTriage={canWrite(user, "tickets.bugs", "update")}
+        canPost={canWrite(user, "tickets.features", "create")}
+        canEdit={canWrite(user, "tickets.features", "update")}
+        canDelete={canWrite(user, "tickets.features", "delete")}
         reporterName={user.fullName || user.username}
       />
     </AdminShell>

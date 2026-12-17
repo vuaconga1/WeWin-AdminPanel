@@ -133,3 +133,5 @@ not on the AdminPanel — the bridge itself is working.
 
 Clear **host-only** and **Domain** variants of `wewin_session` on Admin Panel logout
 (`clearSessionCookies`). Product apps clear their own cookies on their logout.
+
+Local page action permissions use `page:create|update|delete`. They restrict mutations in this panel and do not change native permissions inside embedded products. Every panel role has Workspace projects/tasks access by default, subject to per-account exclusions.

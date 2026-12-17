@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { effectivePages, pageGroups } from "@/lib/page-access";
+import { availableWrites, effectiveAccess, pageGroups } from "@/lib/page-access";
 import { normalizeEmail } from "@/lib/workspace/constants";
 
 export async function loadPageAccount(id: string) {
@@ -25,24 +25,33 @@ export async function loadViewer(id: string) {
   const account = await loadPageAccount(id);
   if (!account) return null;
   const { username, email, fullName, role, campus } = account;
-  return { id, username, email, fullName, role, campus, pages: effectivePages(account) };
+  return { id, username, email, fullName, role, campus, ...effectiveAccess(account) };
 }
 
-export async function savePermissions(actorId: string, id: string, selected: string[], updatedAt: string) {
+export async function savePermissions(actorId: string, id: string, selected: string[], updatedAt: string, writes?: string[]) {
   const account = await loadPageAccount(id);
   if (!account) return "NOT_FOUND";
   if (account.updatedAt.toISOString() !== updatedAt) return "STALE_VERSION";
-  const rules = pageGroups(account).flatMap(group => group.items).filter(item => item.available);
+  const groups = pageGroups(account);
+  const rules = groups.flatMap(group => group.items).filter(item => item.available);
   if (selected.some(key => !rules.some(item => item.key === key))) return "INVALID_PERMISSION";
-  if (actorId === id && !selected.includes("accounts")) return "SELF_LOCKOUT";
+  const allowed = availableWrites(groups, selected);
+  if (writes?.some(key => !allowed.includes(key))) return "INVALID_PERMISSION";
+  if (actorId === id && (!selected.includes("accounts") || (writes && !writes.includes("accounts:update")))) {
+    return "SELF_LOCKOUT";
+  }
   const hiddenPages = rules.filter(item => item.enabled && !selected.includes(item.key)).map(item => item.key);
+  // Older clients submit only pages. Never drop existing action restrictions on those saves.
+  const denied = account.hiddenPages.filter(key => key.includes(":") && (!writes || !allowed.includes(key)));
+  if (writes) denied.push(...allowed.filter(key => !writes.includes(key)));
+  hiddenPages.push(...denied);
   const grantedPages = rules.filter(item => !item.enabled && selected.includes(item.key)).map(item => item.key);
   // Serialize competing admin edits so two admins cannot lock each other out.
   return prisma.$transaction(async tx => {
     const managers = await tx.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "AdminUser"
       WHERE "id" IN (${actorId}, ${id}) AND "role" = 'ADMIN'
-        AND NOT ('accounts' = ANY("hiddenPages"))
+        AND NOT ("hiddenPages" && ARRAY['accounts', 'accounts:update']::text[])
       ORDER BY "id" FOR UPDATE`;
     if (!managers.some(manager => manager.id === actorId)) return "STALE_VERSION";
     const result = await tx.adminUser.updateMany({

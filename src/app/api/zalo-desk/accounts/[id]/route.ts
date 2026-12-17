@@ -15,7 +15,7 @@ type Ctx = { params: Promise<{ id: string }> };
  * conversations/messages/grants cascade, contacts keep data (primaryAccountId -> null).
  */
 export async function DELETE(_request: Request, ctx: Ctx) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("delete");
   if (!auth.ok) return auth.response;
   if (!canManageZaloDeskGrants(auth.user.role)) {
     return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);

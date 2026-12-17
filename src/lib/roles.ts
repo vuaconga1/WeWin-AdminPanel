@@ -29,7 +29,7 @@ export function isAcaRole(role: string | null | undefined): boolean {
   return role === "ACA";
 }
 
-/** Accountant — Sale Pipeline only. */
+/** Accountant — Sale Pipeline, Contracts and Workspace. */
 export function isAccountantRole(role: string | null | undefined): boolean {
   return role === "ACCOUNTANT";
 }
@@ -39,7 +39,7 @@ export function isLeaderRole(role: string | null | undefined): boolean {
   return role === "LEADER";
 }
 
-/** Teacher — dashboard overview, assigned classes, schedule and IT Tickets. */
+/** Teacher — dashboard overview, assigned classes, Workspace, schedule and IT Tickets. */
 export function isTeacherRole(role: string | null | undefined): boolean {
   return role === "TEACHER";
 }
@@ -60,6 +60,7 @@ export function isTeachingAllowedPath(path: string): boolean {
     bare === "/" ||
     bare === "/my-classes" ||
     /^\/my-classes\/[a-zA-Z0-9_-]+$/.test(bare) ||
+    bare === "/workspace" ||
     bare === "/working-schedule" ||
     bare === "/tickets"
   );
@@ -98,12 +99,13 @@ export function defaultHomePath(role: string | null | undefined): string {
   return "/";
 }
 
-/** Accountant may only use home (Sale Pipeline) and Contracts. */
+/** Accountant defaults include home (Sale Pipeline), Workspace and Contracts. */
 export function isAccountantAllowedPath(path: string): boolean {
   const bare = path.split("?")[0] || "/";
   return (
     bare === "/" ||
     bare.startsWith("/admin/sale-pipeline") ||
+    bare === "/workspace" ||
     bare === "/contracts" ||
     bare.startsWith("/contracts/")
   );

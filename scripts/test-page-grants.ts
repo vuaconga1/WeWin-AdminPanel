@@ -45,7 +45,7 @@ async function socketAllowed(path: string, session: string, allowed: boolean) {
 
 async function main() {
   const admin = await db.adminUser.findFirst({
-    where: { role: "ADMIN", NOT: { hiddenPages: { has: "accounts" } } },
+    where: { role: "ADMIN", NOT: { hiddenPages: { hasSome: ["accounts", "accounts:update"] } } },
     select: { id: true, username: true, role: true, updatedAt: true },
   });
   assert.ok(admin, "A local admin with account access is required");
@@ -57,10 +57,10 @@ async function main() {
   // Reuse this signed session throughout, including after role and grant changes.
   const session = cookie(account);
   const permissions = `/api/admin/users/${account.id}/permissions`;
-  async function save(selected: string[], expected = 200, version?: string) {
+  async function save(selected: string[], expected = 200, version?: string, writes?: string[]) {
     const current = await db.adminUser.findUniqueOrThrow({ where: { id: account.id }, select: { updatedAt: true } });
     const result = await request(permissions, adminSession, { method: "PUT", body: JSON.stringify({
-      selected, updatedAt: version ?? current.updatedAt.toISOString(),
+      selected, writes, updatedAt: version ?? current.updatedAt.toISOString(),
     }) });
     assert.equal(result.status, expected, await result.text());
   }
@@ -100,6 +100,40 @@ async function main() {
       await save(keys, 409, new Date(0).toISOString());
       console.log(`${role}: all-page grants, direct pages, read APIs, SSO validation and realtime passed; admin mutations denied.`);
     }
+    await save(["tickets.bugs"], 400, undefined, ["tickets.features:create"]);
+    await save(keys, 400, undefined, ["accounts:update"]);
+    await save(keys, 400, undefined, ["logs:delete"]);
+    await db.adminUser.update({ where: { id: account.id }, data: { role: "ADMIN" } });
+    await save(keys, 200, undefined, []);
+    await save(keys); // A legacy client must not clear action restrictions.
+    const form = await request(permissions.replace("/api/admin/users", "/admin/accounts"), adminSession);
+    assert.equal(form.status, 200);
+    const html = await form.text();
+    for (const label of ["Xem", "Tạo", "Sửa", "Xóa"]) assert.ok(html.includes(label + " · Tài khoản"), label);
+    for (const [path, method] of [
+      ["/api/admin/users", "POST"], ["/api/admin/users/test-user", "PATCH"],
+      ["/api/admin/users/test-user", "DELETE"], [permissions, "PUT"],
+      ["/api/tickets/bugs", "POST"], ["/api/tickets/bugs/test-item", "PATCH"],
+      ["/api/tickets/features", "POST"], ["/api/tickets/features/test-item", "DELETE"],
+      ["/api/workspace/staff", "DELETE"], ["/api/workspace/staff/me", "PATCH"],
+      ["/api/workspace/my-tasks/test-item/complete", "POST"],
+      ["/api/admin/hub/fastbots-chats", "POST"], ["/api/zalo-desk/contacts", "POST"],
+      ["/api/zalo/conversations/test-item/reply", "POST"],
+    ]) {
+      assert.equal((await request(path, session, { method, body: "{}" })).status, 403, method + " " + path);
+    }
+    await save(keys, 200, undefined, ["accounts:create", "tickets.features:update"]);
+    for (const [path, method, expected] of [
+      ["/api/admin/users", "POST", 400], ["/api/admin/users/test-user", "PATCH", 403],
+      ["/api/tickets/features/test-item", "PATCH", 400], ["/api/tickets/features", "POST", 403],
+      ["/api/tickets/features/test-item", "DELETE", 403],
+    ] as const) {
+      assert.equal((await request(path, session, { method, body: "{}" })).status, expected, method + " " + path);
+    }
+    const selfUpdate = await request(`/api/admin/users/${admin.id}/permissions`, adminSession, { method: "PUT",
+      body: JSON.stringify({ selected: keys, writes: [], updatedAt: admin.updatedAt.toISOString() }) });
+    assert.equal(selfUpdate.status, 400, "Admin cannot remove their own accounts update permission");
+    console.log("CRUD form, action validation, live read-only restrictions and independent write permissions passed.");
     await save([]);
     for (const path of ["/api/admin/users", "/api/admin/auth-events", "/api/my-classes", "/api/zalo/conversations",
       "/api/zalo-desk/accounts", "/api/admin/academic", "/api/admin/sale-pipeline", "/api/sso/embed?product=ielts"]) {

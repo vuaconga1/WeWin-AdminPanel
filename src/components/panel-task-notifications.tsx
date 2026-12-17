@@ -43,7 +43,7 @@ function dateText(date: string) {
   return date ? date.split("-").reverse().join("/") : "—";
 }
 
-export function PanelTaskNotifications() {
+export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }) {
   const [open, setOpen] = useState(false);
   const [popup, setPopup] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -190,6 +190,7 @@ export function PanelTaskNotifications() {
               <button
                 type="button"
                 disabled={!!busyId}
+                hidden={!canComplete}
                 onClick={() => void completeTask(task)}
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
               >

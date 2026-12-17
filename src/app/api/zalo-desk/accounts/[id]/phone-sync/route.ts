@@ -22,7 +22,7 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("update");
   if (!auth.ok) return auth.response;
 
   const { id } = await ctx.params;

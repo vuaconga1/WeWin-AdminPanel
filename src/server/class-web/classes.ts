@@ -17,6 +17,7 @@ import {
   asJson,
   audit,
   canOpen,
+  canChangeClass,
   currentUser,
   digest,
   directory,
@@ -109,7 +110,7 @@ export async function listClasses(user: Actor) {
   };
 }
 export async function detail(user: Actor, id: string) {
-  const { c, master, roster, snapshot } = await access(prisma, id, user);
+  const { c, master, roster, snapshot, current } = await access(prisma, id, user);
   await prisma.classAssignment.update({ where: { id }, data: { openedAt: new Date() } });
   const [sessions, pending, jobs] = await Promise.all([
     prisma.classSession.findMany({
@@ -148,6 +149,9 @@ export async function detail(user: Actor, id: string) {
     roles: c.grants[user.id] || [],
     roster,
     manager: manages(user.role),
+    canPublish: canChangeClass(current, "create"),
+    canEdit: canChangeClass(current, "update"),
+    canDiscard: canChangeClass(current, "delete"),
     board,
     drafts,
     sessions,
@@ -229,7 +233,9 @@ export async function change(user: Actor, id: string, action: string, data: unkn
   requireThat(/^(NTL|XVNT)-WW\d+$/.test(id), "Không tìm thấy lớp.", 404);
   return prisma.$transaction(async (tx) => {
     await lock(tx, id.split("-")[0]);
-    const { c, roster, snapshot } = await access(tx, id, user);
+    const permission = action === "discard" ? "delete" :
+      action === "preview" || action === "publish" ? "create" : "update";
+    const { c, roster, snapshot } = await access(tx, id, user, permission);
     const manager = manages(user.role);
     requireThat(snapshot && input.cycle === snapshot.cycle, "Kỳ học đã thay đổi. Hãy tải lại.");
     const board = visibleBoard(snapshot, roster);

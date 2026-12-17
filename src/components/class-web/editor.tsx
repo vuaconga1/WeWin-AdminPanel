@@ -234,7 +234,7 @@ export function Editor({ id }: { id: string }) {
       </p>
     );
   const stale = !data.updatedAt || Date.now() - new Date(data.updatedAt).getTime() > 300000;
-  const disabled = locked || data.mode === "READ_ONLY" || busy || !!preview || stale;
+  const disabled = !data.canEdit || locked || data.mode === "READ_ONLY" || busy || !!preview || stale;
   const blocked = (key: string) => disabled || !board || !!fieldError(board, unit, key, "", override);
   const students = data.roster.filter((r) => board?.members.includes(r.code));
   const cols =
@@ -415,7 +415,7 @@ export function Editor({ id }: { id: string }) {
       {data.jobs.some((j) => j.kind === "PUBLISH" && j.state === "REVIEW") && (
         <p className={s.warn}>Có lượt phát hành cần Academic đối soát. Xem nhật ký bên dưới.</p>
       )}
-      {data.manager && board && (data.issue || data.drafts.length > 0) && (
+      {data.canDiscard && data.manager && board && (data.issue || data.drafts.length > 0) && (
         <button disabled={busy || pending} onClick={() => act("discard")}>
           Đối soát và bỏ nháp chờ ghi
         </button>
@@ -629,14 +629,14 @@ export function Editor({ id }: { id: string }) {
                         ? "Đã lưu web · Chờ ghi Sheet"
                         : "Đã đọc Sheet: " + clock(data.updatedAt)}
             </p>
-            {data.manager &&
+            {data.canEdit && data.manager &&
               data.mode !== "READ_ONLY" &&
               (locked || (unit.startsWith("D:") && day < dayVN() && !override)) && (
                 <button disabled={busy || pending} onClick={() => act("unlock")}>
                   Mở khóa / sửa quá hạn
                 </button>
               )}
-            {!preview && !locked && (
+            {data.canPublish && !preview && !locked && (
               <button className={s.primary} disabled={!canSend} onClick={() => act("preview")}>
                 {tab >= 4 ? "Kiểm tra điểm và nhận xét" : "Kiểm tra báo bài"}
               </button>
@@ -704,7 +704,7 @@ export function Editor({ id }: { id: string }) {
                 <button onClick={() => setPreview(undefined)}>Quay lại</button>
                 <button
                   className={s.primary}
-                  disabled={busy || !!preview.problems.length || data.mode !== "SEND"}
+                  disabled={!data.canPublish || busy || !!preview.problems.length || data.mode !== "SEND"}
                   onClick={() => act("publish")}
                 >
                   {data.mode !== "SEND"

@@ -22,7 +22,7 @@ const idSchema = z.string().trim().min(1).max(64);
 type RouteCtx = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requireAdminApi("accounts", "update");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -76,7 +76,7 @@ export async function PATCH(request: Request, ctx: RouteCtx) {
 }
 
 export async function DELETE(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requireAdminApi("accounts", "delete");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

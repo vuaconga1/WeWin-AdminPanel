@@ -17,7 +17,7 @@ const bodySchema = z.object({
 type Props = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: Props) {
-  const auth = await requirePanelApi({ page: "workspace.my-tasks" });
+  const auth = await requirePanelApi({ page: "workspace.my-tasks", action: "update" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

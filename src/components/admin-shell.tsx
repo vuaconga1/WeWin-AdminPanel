@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { canSee, pageKey } from "@/lib/page-access";
+import { canSee, canWrite, pageKey } from "@/lib/page-access";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
@@ -426,7 +426,7 @@ export function AdminShell({
             {headerCenter}
           </div>
 
-          {canSee(user, "workspace.my-tasks") ? <PanelTaskNotifications /> : null}
+          {canSee(user, "workspace.my-tasks") ? <PanelTaskNotifications canComplete={canWrite(user, "workspace.my-tasks", "update")} /> : null}
 
           <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 md:inline-flex">
             <Globe className="h-3.5 w-3.5 text-wewin-gold" aria-hidden />

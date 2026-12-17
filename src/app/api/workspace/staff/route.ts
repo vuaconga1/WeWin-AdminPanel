@@ -1,3 +1,4 @@
+import { canWrite } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import { requirePanelApi } from "@/lib/api-auth";
 import {
@@ -33,6 +34,10 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!canWrite(auth.user, "workspace.teams", parsed.data.id ? "update" : "create")) {
+    return NextResponse.json({ code: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
+  }
+
   try {
     const board = await saveHrStaff(auth.user, parsed.data);
     return NextResponse.json(board, { headers: NO_STORE });
@@ -56,7 +61,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requirePanelApi({ page: "workspace.teams" });
+  const auth = await requirePanelApi({ page: "workspace.teams", action: "delete" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

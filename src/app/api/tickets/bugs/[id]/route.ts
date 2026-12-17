@@ -30,7 +30,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 
 /** IT triage (status / owner / resolution) — ADMIN only. */
 export async function PATCH(request: Request, ctx: Ctx) {
-  const { user, error } = await authAdmin("bugs");
+  const { user, error } = await authAdmin("bugs", "update");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);

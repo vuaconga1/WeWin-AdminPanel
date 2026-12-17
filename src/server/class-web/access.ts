@@ -13,7 +13,7 @@ import {
   type Patches,
 } from "@/lib/class-web";
 import { requirePanelApi } from "@/lib/api-auth";
-import { effectivePages } from "@/lib/page-access";
+import { effectiveAccess, effectivePages, canWrite, type WriteAction } from "@/lib/page-access";
 import type { Classroom } from "@/server/academic/contract";
 
 export type Db = Prisma.TransactionClient;
@@ -128,12 +128,17 @@ export function canOpen(
     )
   );
 }
-export async function access(tx: Db, id: string, user: Actor) {
-  const [row, grants] = await Promise.all([
+export function canChangeClass(user: Actor & { hiddenPages?: string[]; grantedPages?: string[] }, action: WriteAction) {
+  return canWrite(effectiveAccess(user), "my-classes", action);
+}
+
+export async function access(tx: Db, id: string, user: Actor, action?: WriteAction) {
+  const [row, grants, current] = await Promise.all([
     tx.classAssignment.findUnique({ where: { id } }),
     resolveGrants(tx),
     currentUser(tx, user),
   ]);
+  if (action) requireThat(canChangeClass(current, action), "Không có quyền thao tác trên lớp.", 403);
   const c = row && { ...row, grants: grants(row) };
   requireThat(c && canOpen(c, user), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
   const master = (await directory(tx, c.branch)).get(id);
@@ -144,7 +149,7 @@ export async function access(tx: Db, id: string, user: Actor) {
     "Trùng mã học viên trong danh sách lớp.",
   );
   const snapshot = c.snapshot as unknown as Board | null;
-  return { c, master, roster, snapshot };
+  return { c, master, roster, snapshot, current };
 }
 export function visibleBoard(board: Board, roster: Roster) {
   const enrolled = new Set(roster.map((r) => r.code));

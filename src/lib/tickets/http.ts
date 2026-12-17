@@ -1,5 +1,5 @@
 import "server-only";
-import { canSee } from "@/lib/page-access";
+import { canSee, canWrite, type WriteAction } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { requireAdminApi, requirePanelApi } from "@/lib/api-auth";
@@ -32,18 +32,18 @@ export function invalidInput(error: z.ZodError) {
 
 type TicketScope = "bugs" | "features" | "archive" | "export";
 
-async function ticketAuth(scope: TicketScope, admin: boolean) {
+async function ticketAuth(scope: TicketScope, admin: boolean, action?: WriteAction) {
   const auth = admin ? await requireAdminApi("tickets") : await requirePanelApi({ allowTeaching: true, page: "tickets" });
   if (!auth.ok) return { user: null, error: errorJson(auth.code, auth.status) };
   const allowed = scope === "export"
     ? canSee(auth.user, "tickets.bugs") || canSee(auth.user, "tickets.features")
     : canSee(auth.user, "tickets." + scope);
-  if (!allowed) return { user: null, error: errorJson("FORBIDDEN_ROLE", 403) };
+  if (!allowed || (action && !canWrite(auth.user, "tickets." + scope, action))) return { user: null, error: errorJson("FORBIDDEN_ROLE", 403) };
   return { user: auth.user, error: null };
 }
 
-export const authPanel = (scope: TicketScope) => ticketAuth(scope, false);
-export const authAdmin = (scope: TicketScope) => ticketAuth(scope, true);
+export const authPanel = (scope: TicketScope, action?: WriteAction) => ticketAuth(scope, false, action);
+export const authAdmin = (scope: TicketScope, action: WriteAction) => ticketAuth(scope, true, action);
 
 /** Map thrown errors to a safe JSON response (never leak stack traces). */
 export function handleError(scope: string, err: unknown) {

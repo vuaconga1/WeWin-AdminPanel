@@ -31,7 +31,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { user, error } = await authPanel("bugs");
+  const { user, error } = await authPanel("bugs", "create");
   if (error) return error;
 
   const limit = await consumeRateLimit({

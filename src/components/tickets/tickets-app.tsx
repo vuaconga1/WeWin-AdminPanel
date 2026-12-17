@@ -60,7 +60,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "archive", label: "Lưu trữ theo tháng" },
 ];
 
-type Props = { allowed: string[]; isAdmin: boolean; reporterName: string };
+type Props = { allowed: string[]; canReport: boolean; canTriage: boolean; canPost: boolean; canEdit: boolean; canDelete: boolean; reporterName: string };
 
 /** Shift a "YYYY-MM" value by `delta` months. Empty or invalid falls back to the current month. */
 function shiftMonth(value: string, delta: number): string {
@@ -81,7 +81,7 @@ type DialogState =
   | { type: "bug-detail"; id: string }
   | { type: "feature"; feature: FeatureItem | null };
 
-export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
+export function TicketsApp({ allowed, canReport, canTriage, canPost, canEdit, canDelete, reporterName }: Props) {
   const [tab, changeTab] = useAllowedTab<Tab>(allowed);
   const canReadBugs = allowed.includes("bugs");
   const [month, setMonth] = useState(vnCurrentMonth());
@@ -437,13 +437,13 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
                 <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
                   {bugs ? `${bugs.total} ticket` : "…"}
                 </span>
-                <button
+                {canReport && <button
                   type="button"
                   className={primaryBtn}
                   onClick={() => setDialog({ type: "bug-create" })}
                 >
                   <Plus className="h-4 w-4" aria-hidden /> Báo lỗi
-                </button>
+                </button>}
               </div>
             </header>
             <div className="overflow-x-auto">
@@ -530,7 +530,7 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
                             setDialog({ type: "bug-detail", id: b.id })
                           }
                         >
-                          {isAdmin ? "Xem / xử lý" : "Xem"}
+                          {canTriage ? "Xem / xử lý" : "Xem"}
                         </button>
                       </td>
                     </tr>
@@ -594,7 +594,7 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
                   ? `${features.total} cập nhật · ${features.unread} chưa đọc`
                   : "…"}
               </span>
-              {isAdmin ? (
+              {canPost ? (
                 <button
                   type="button"
                   className={primaryBtn}
@@ -657,7 +657,7 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
                     Toàn team
                   </span>
                   <div className="flex gap-2">
-                    {isAdmin ? (
+                    {canEdit || canDelete ? (
                       <button
                         type="button"
                         className={ghostBtn}
@@ -665,7 +665,7 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
                           setDialog({ type: "feature", feature: f })
                         }
                       >
-                        Sửa
+                        {canEdit ? "Sửa" : "Xóa"}
                       </button>
                     ) : null}
                     <button
@@ -763,7 +763,7 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
       {dialog.type === "bug-detail" ? (
         <BugDetailDialog
           id={dialog.id}
-          isAdmin={isAdmin}
+          isAdmin={canTriage}
           onClose={closeDialog}
           onSaved={() => {
             closeDialog();
@@ -771,9 +771,11 @@ export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
           }}
         />
       ) : null}
-      {dialog.type === "feature" && isAdmin ? (
+      {dialog.type === "feature" && (dialog.feature ? canEdit || canDelete : canPost) ? (
         <FeatureDialog
           feature={dialog.feature}
+          canSave={dialog.feature ? canEdit : canPost}
+          canDelete={canDelete}
           onClose={closeDialog}
           onSaved={() => {
             closeDialog();

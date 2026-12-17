@@ -107,6 +107,9 @@ const STAGES = ["NEW", "CONTACTED", "INTERESTED", "CONVERTED", "LOST"] as const;
 type Props = {
   userRole: string;
   canViewAccounts?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   /** Lock Desk to one campus nick slot (XVNT / NTL). */
   branchSlot?: ZaloDeskBranchSlot;
 };
@@ -470,7 +473,7 @@ function MessageMedia({
   );
 }
 
-export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
+export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate = false, canEdit = false, canDelete = false }: Props) {
   const isAdmin = canManageZaloDeskGrants(userRole);
   const [accounts, setAccounts] = useState<ZaloDeskAccountDto[]>([]);
   const [accountsReady, setAccountsReady] = useState(false);
@@ -989,7 +992,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
         if (cancelled) return;
         if (branchSlot) {
           let matched = matchDeskAccountForBranch(list, branchSlot);
-          if (!matched && isAdmin && !branchBootRef.current) {
+          if (!matched && isAdmin && canCreate && !branchBootRef.current) {
             branchBootRef.current = true;
             const created = await createAccountForBranch(branchSlot);
             if (cancelled) return;
@@ -1371,7 +1374,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
         : (selectedAccountId ?? list[0]?.id ?? null);
 
       if (!accountId) {
-        if (!isAdmin) throw new Error("Liên hệ Admin để tạo tài khoản Zalo dùng chung cho cơ sở.");
+        if (!isAdmin || !canCreate) throw new Error("Liên hệ Admin để tạo tài khoản Zalo dùng chung cho cơ sở.");
         setBusy(true);
         const res = await fetch("/api/zalo-desk/accounts", {
           method: "POST",
@@ -1421,7 +1424,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
     } finally {
       setBusy(false);
     }
-  }, [accounts, selectedAccountId, branchSlot, isAdmin]);
+  }, [accounts, selectedAccountId, branchSlot, isAdmin, canCreate]);
 
   useEffect(() => {
     if (hasConnectedAccount) {
@@ -1429,10 +1432,10 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
       setNickPanelOpen(false);
       return;
     }
-    if (!accountsReady || expired || loginBootRef.current) return;
+    if (!canEdit || !accountsReady || expired || loginBootRef.current) return;
     loginBootRef.current = true;
     void bootstrapQrLogin();
-  }, [accountsReady, hasConnectedAccount, expired, bootstrapQrLogin]);
+  }, [canEdit, accountsReady, hasConnectedAccount, expired, bootstrapQrLogin]);
 
   async function disconnect(clearSession: boolean) {
     if (!selectedAccountId) return;
@@ -1974,6 +1977,10 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
     );
   }
 
+  if (showLoginGate && !canEdit) {
+    return <p className="p-5 text-sm text-zinc-600">Tài khoản Zalo chưa kết nối. Liên hệ quản trị viên để đăng nhập.</p>;
+  }
+
   if (showLoginGate) {
     return (
       <ZaloDeskQrLogin
@@ -2117,7 +2124,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                   {branchSlot ? `Zalo ${branchSlot}` : "Chat"}
                 </h1>
                 {accountOnline && selectedAccountId ? (
-                  <button type="button" disabled={syncingPhone} onClick={() => void requestPhoneSync()}
+                  <button type="button" disabled={!canEdit || syncingPhone} onClick={() => void requestPhoneSync()}
                     title="Đồng bộ tin nhắn từ điện thoại"
                     className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-60">
                     <RefreshCw className={syncingPhone ? "h-3.5 w-3.5 motion-safe:animate-spin" : "h-3.5 w-3.5"} />
@@ -2126,7 +2133,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                 ) : null}
                 <button
                   type="button"
-                  title="QR đăng nhập nick"
+                  title="QR đăng nhập nick" disabled={!canEdit}
                   onClick={() => void startQr()}
                   className="grid h-8 w-8 place-items-center rounded-lg text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)]"
                 >
@@ -2166,7 +2173,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
             {expired ? (
               <div className="mx-3 mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950">
                 {DESK_SESSION_EXPIRED}
-                <button type="button" disabled={busy} onClick={() => void startQr()}
+                <button type="button" disabled={!canEdit || busy} onClick={() => void startQr()}
                   className="mt-1 block font-semibold underline">Đăng nhập lại</button>
               </div>
             ) : selectedAccount &&
@@ -2226,7 +2233,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                   <button
                     type="button"
                     className="mt-1 font-medium underline"
-                    disabled={syncingPhone}
+                    disabled={!canEdit || syncingPhone}
                     onClick={() => void requestPhoneSync()}
                   >
                     Đồng bộ lại
@@ -2408,7 +2415,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                       <button type="button" title="Đồng bộ lại từ điện thoại"
                         aria-label="Đồng bộ lại từ điện thoại"
                         className="grid h-9 w-9 place-items-center rounded-lg hover:bg-[#f0f2f5] disabled:opacity-50"
-                        disabled={busy || syncingPhone}
+                        disabled={!canEdit || busy || syncingPhone}
                         onClick={() => void requestPhoneSync()}>
                         <RefreshCw className="h-4 w-4" />
                       </button>
@@ -2484,7 +2491,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                         <Fragment key={`poll:${poll.id}:${notices[0]?.id ?? "board"}`}>
                         {dayLabel ? <ZaloDaySeparator label={dayLabel} /> : null}
                         <div className="mx-auto w-full max-w-[360px] py-2">
-                          <DeskPollCard poll={poll} controls={polls} disabled={!accountOnline} />
+                          <DeskPollCard poll={poll} controls={polls} disabled={!canEdit || !accountOnline} />
                           {notices.length > 0 && !poll.anonymous && (
                             <details className="mt-1 text-center text-xs text-zinc-500">
                               <summary className="cursor-pointer">{notices.length} thông báo · {formatMsgTime(notices.at(-1)!.sentAt)}</summary>
@@ -2554,6 +2561,9 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                           <DeskMessageHover
                             outbound={out}
                             canAct={accountOnline && !expired}
+                            canCreate={canCreate}
+                            canEdit={canEdit}
+                            canDelete={canDelete}
                             canPin={selectedConv.threadType === "USER"}
                             canUndo={out}
                             reactions={messageReactions[m.id] ?? []}
@@ -2638,9 +2648,11 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                 {expired ? (
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#e5e7eb] bg-white p-3 text-sm">
                     <span>Đang xem tin đã lưu. Đăng nhập lại để gửi tin.</span>
-                    <button type="button" disabled={busy} onClick={() => void startQr()}
+                    <button type="button" disabled={!canEdit || busy} onClick={() => void startQr()}
                       className="rounded-lg bg-[#005ae0] px-3 py-2 text-white">Quét mã QR</button>
                   </div>
+                ) : !canCreate ? (
+                  <p className="border-t border-wewin-border bg-white p-3 text-sm text-zinc-600">Bạn không có quyền gửi tin nhắn.</p>
                 ) : (
                 <div className="relative shrink-0 border-t border-[#e5e7eb] bg-white px-3 py-2.5">
                   {replyQuote ? (
@@ -2951,6 +2963,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
           {selectedConv && infoOpen ? (
             <ConversationInfoPanel
               key={selectedConv.id}
+              permissions={{ create: canCreate, update: canEdit, delete: canDelete }}
               messages={messages}
               onPreview={setLightbox}
               polls={polls}
@@ -3034,6 +3047,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                     </td>
                     <td className="px-5 py-2.5">
                       <select
+                        disabled={!canEdit}
                         value={c.pipelineStage}
                         onChange={(e) =>
                           void patchContact(c.id, {
@@ -3051,6 +3065,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                     </td>
                     <td className="px-5 py-2.5">
                       <input
+                        disabled={!canEdit}
                         defaultValue={c.tags.join(", ")}
                         onBlur={(e) => {
                           const tags = e.target.value
@@ -3066,6 +3081,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                     </td>
                     <td className="px-5 py-2.5">
                       <input
+                        disabled={!canEdit}
                         defaultValue={c.notes ?? ""}
                         onBlur={(e) =>
                           void patchContact(c.id, {
@@ -3196,7 +3212,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
 
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={!canEdit || busy}
                   onClick={() => void startQr()}
                   className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--zd-blue)] px-3 py-2.5 text-[13px] font-medium text-white disabled:opacity-60"
                 >
@@ -3205,14 +3221,14 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={!canEdit || busy}
                   onClick={() => void disconnect(true)}
                   className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[#ebecf0] px-3 py-2.5 text-[13px] font-medium text-[#081c36]"
                 >
                   <Unplug className="h-4 w-4" />
                   Ngắt kết nối
                 </button>
-                {isAdmin ? (
+                {isAdmin && canDelete ? (
                   <button
                     type="button"
                     disabled={busy}

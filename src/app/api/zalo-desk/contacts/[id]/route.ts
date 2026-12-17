@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, ctx: Ctx) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("update");
   if (!auth.ok) return auth.response;
 
   const { id } = await ctx.params;

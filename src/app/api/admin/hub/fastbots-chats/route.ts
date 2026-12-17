@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requirePanelApi({ page: "home.chats" });
+  const auth = await requirePanelApi({ page: "home.chats", action: "update" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

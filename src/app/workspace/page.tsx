@@ -21,7 +21,7 @@ export default async function WorkspacePage() {
 
   return (
     <AdminShell user={user} products={products} active="workspace">
-      <WorkspaceApp allowed={tabsFor(user, "workspace")} />
+      <WorkspaceApp allowed={tabsFor(user, "workspace")} writes={user.writes?.filter(key => key.startsWith("workspace.")) ?? []} />
     </AdminShell>
   );
 }

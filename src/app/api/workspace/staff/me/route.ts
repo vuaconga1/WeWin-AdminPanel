@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function PATCH(request: Request) {
-  const auth = await requirePanelApi({ page: "workspace" });
+  const auth = await requirePanelApi({ page: "workspace.teams", action: "update" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

@@ -1,4 +1,6 @@
 import "server-only";
+import { loadViewer } from "@/lib/admin-users/page-permissions";
+import { canWrite } from "@/lib/page-access";
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import {
@@ -123,6 +125,9 @@ export async function completeOAuth(params: {
   if (!row || row.expiresAt.getTime() < Date.now()) {
     throw new Error("ZALO_OAUTH_STATE_INVALID");
   }
+
+  const actor = row.createdById && await loadViewer(row.createdById);
+  if (!actor || !canWrite(actor, "zalo.oa", "update")) throw new Error("ZALO_OAUTH_STATE_INVALID");
 
   const body = new URLSearchParams({
     code: params.code,

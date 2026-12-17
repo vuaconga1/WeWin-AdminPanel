@@ -114,10 +114,10 @@ SSO embed: xem [`SSO.md`](./SSO.md).
 | `ADMIN` | Full panel + `/admin` + accounts | `requireAdminApi("accounts" | "logs")` / `requireAdminPage` |
 | `LEADER` | Panel gần full, không `/admin` accounts | `requirePanelApi` |
 | `OFFICE` / `ACA` / `MARKETING` | Operator panel; MARKETING không có Sale Pipeline/Contracts/Zalo | `requirePanelApi` |
-| `ACCOUNTANT` | Chủ yếu Sale Pipeline | `requireSalePipelineApi` (ACA bị chặn) |
-| `TEACHER` / `TA` | Tổng quan, Lớp của tôi, Lịch làm việc, IT Ticket | Không có quyền Học vụ; API lớp kiểm tra cả phân công theo tài khoản |
+| `ACCOUNTANT` | Sale Pipeline, Contracts, Workspace (Dự án, Công việc) | `requireSalePipelineApi` (ACA bị chặn) |
+| `TEACHER` / `TA` | Tổng quan, Lớp của tôi, Lịch làm việc, Workspace (Dự án, Công việc), IT Ticket | Không có quyền Học vụ; API lớp kiểm tra cả phân công theo tài khoản |
 
-Bảng trên mô tả quyền mặc định. Trang `/admin/accounts/[id]/permissions` và API `PUT /api/admin/users/[id]/permissions` dành cho ADMIN còn quyền Tài khoản. Khai báo trang và giới hạn cấp thêm trong `src/lib/page-access.ts`. Đọc và ghi ngoại lệ từng tài khoản ở `src/lib/admin-users/page-permissions.ts`.
+Bảng trên mô tả quyền mặc định. Trang `/admin/accounts/[id]/permissions` và API `PUT /api/admin/users/[id]/permissions` dành cho ADMIN còn quyền Xem và Sửa tài khoản. Khai báo trang và giới hạn cấp thêm trong `src/lib/page-access.ts`. Đọc và ghi ngoại lệ từng tài khoản ở `src/lib/admin-users/page-permissions.ts`.
 
 Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 
@@ -163,3 +163,5 @@ Chi tiết env theo feature: `.env.example`, [`SSO.md`](./SSO.md), docs trong `d
 8. Chạy `npm run typecheck` (và migrate nếu đổi schema).
 
 - WeWIN Agent: `src/app/wewin-agent/page.tsx`, policy `src/lib/wewin-agent-access.ts`, config server `src/lib/wewin-agent-config.ts`; GPT theo role ACA/MARKETING/OFFICE (Sale), ADMIN xem tất cả. Telegram chỉ ACA/ADMIN. URL cấu hình bằng `WEWIN_AGENT_*`.
+
+Workspace cho mọi vai trò tạo dự án và công việc theo quyền CRUD trong `src/lib/page-access.ts`. Dịch vụ `src/lib/workspace/service.ts` lưu `createdById`, kiểm tra phạm vi sửa và tham chiếu dự án/công việc cha.

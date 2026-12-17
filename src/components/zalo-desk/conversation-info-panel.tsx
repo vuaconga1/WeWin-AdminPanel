@@ -1,5 +1,8 @@
 "use client";
 
+import { deskAction } from "@/lib/zalo-desk/action-permission";
+import type { WriteAction } from "@/lib/page-access";
+
 import { DeskPollCard, type PollControls } from "./desk-poll";
 import type { DeskPoll } from "@/lib/zalo-desk/polls";
 import { DeskMediaGrid, type MediaPreview } from "./desk-media";
@@ -162,6 +165,7 @@ type View =
   | "createGroup";
 
 type Props = {
+  permissions: Record<WriteAction, boolean>;
   polls: PollControls;
   openBoard: boolean;
   onBoardOpened: () => void;
@@ -320,6 +324,7 @@ async function postAction(
 }
 
 export function ConversationInfoPanel({
+  permissions,
   polls,
   openBoard,
   onBoardOpened,
@@ -472,6 +477,10 @@ export function ConversationInfoPanel({
           .slice(0, 4) ?? [];
 
   async function runAction(body: Record<string, unknown>, after?: () => void) {
+    if (!permissions[deskAction(String(body.action))]) {
+      setActionError("Bạn không có quyền thực hiện thao tác này.");
+      return;
+    }
     if (!online) {
       setActionError("Nick offline — không thể thao tác");
       return;

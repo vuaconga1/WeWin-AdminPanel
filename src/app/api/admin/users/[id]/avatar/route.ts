@@ -82,7 +82,7 @@ export async function GET(_request: Request, ctx: RouteCtx) {
 }
 
 export async function POST(request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requireAdminApi("accounts", "update");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -150,7 +150,7 @@ export async function POST(request: Request, ctx: RouteCtx) {
 }
 
 export async function DELETE(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requireAdminApi("accounts", "update");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

@@ -6,7 +6,6 @@ import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { ZaloHubTabs } from "@/components/zalo/zalo-hub-tabs";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { isAdminRole } from "@/lib/session";
 import {
   canAccessZaloPersonalDesk,
 } from "@/lib/zalo-desk/access";
@@ -79,7 +78,7 @@ export default async function ZaloPage({ searchParams }: PageProps) {
         <ZaloHub
           zalo={zalo}
           canViewAccounts={canSee(user, "accounts")}
-          isAdmin={isAdminRole(user.role)}
+          writes={user.writes?.filter(key => key.startsWith("zalo.")) ?? []}
           canOa={canOa}
           canCampus={canCampus}
           campus={campus}

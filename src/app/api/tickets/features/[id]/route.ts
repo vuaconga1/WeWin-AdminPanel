@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, ctx: Ctx) {
-  const { error } = await authAdmin("features");
+  const { error } = await authAdmin("features", "update");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);
@@ -34,7 +34,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
 }
 
 export async function DELETE(_request: Request, ctx: Ctx) {
-  const { error } = await authAdmin("features");
+  const { error } = await authAdmin("features", "delete");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);

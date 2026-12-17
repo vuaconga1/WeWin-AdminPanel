@@ -56,6 +56,7 @@ type MobilePane = "inbox" | "thread";
 type Props = {
   zalo: ZaloPublicConfig;
   isAdmin?: boolean;
+  canSend: boolean;
 };
 type ListRow = ZaloConversationListItemDto;
 
@@ -163,7 +164,7 @@ function isImageFile(file: File) {
   return t === "image/jpeg" || t === "image/jpg" || t === "image/png";
 }
 
-export function ZaloApp({ zalo, isAdmin = false }: Props) {
+export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
   const accounts = useMemo<ZaloOaAccount[]>(
     () =>
       ZALO_OA_ACCOUNTS.map((oa) => ({
@@ -461,7 +462,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
     refreshSidebarNotices();
   }, [unreadTotal]);
 
-  const canReply = zalo.authorized && Boolean(selectedId);
+  const canReply = canSend && zalo.authorized && Boolean(selectedId);
 
   async function refreshProfile() {
     if (!selectedId) return;
@@ -1140,7 +1141,7 @@ export function ZaloApp({ zalo, isAdmin = false }: Props) {
                   onKeyDown={onComposerKeyDown}
                   onPaste={onPaste}
                   placeholder={
-                    canReply ? "Nhập tin nhắn…" : "Chờ kết nối OA…"
+                    !canSend ? "Bạn không có quyền gửi tin nhắn" : canReply ? "Nhập tin nhắn…" : "Chờ kết nối OA…"
                   }
                   disabled={!canReply || sending}
                   maxLength={2000}

@@ -1,5 +1,4 @@
-import { canSee } from "@/lib/page-access";
-import { isAdminRole } from "@/lib/roles";
+import { canSee, canWrite } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
@@ -22,7 +21,8 @@ export default async function AdminAccountsPage() {
 
   return (
     <AdminShell user={user} products={products} active="admin-accounts">
-      <AdminAccounts currentUserId={user.id} canViewLogs={canSee(user, "logs")} canManage={isAdminRole(user.role)} />
+      <AdminAccounts currentUserId={user.id} canViewLogs={canSee(user, "logs")} canCreate={canWrite(user, "accounts", "create")}
+        canUpdate={canWrite(user, "accounts", "update")} canDelete={canWrite(user, "accounts", "delete")} />
     </AdminShell>
   );
 }

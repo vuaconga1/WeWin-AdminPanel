@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requireZaloApi();
+  const auth = await requireZaloApi("create");
   if (!auth.ok) return auth.response;
 
   const idParsed = zaloConversationIdSchema.safeParse((await ctx.params).id);

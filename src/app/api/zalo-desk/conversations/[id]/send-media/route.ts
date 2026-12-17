@@ -61,7 +61,7 @@ function classifyMedia(file: File): {
 }
 
 export async function POST(request: Request, ctx: Ctx) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("create");
   if (!auth.ok) return auth.response;
 
   const { id } = await ctx.params;

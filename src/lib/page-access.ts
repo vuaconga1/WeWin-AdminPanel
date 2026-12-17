@@ -11,7 +11,15 @@ export type PageAccount = {
   grantedPages?: string[];
 };
 
-type PageRule = { key: string; label: string; enabled: boolean; available: boolean };
+export const WRITE_ACTIONS = ["create", "update", "delete"] as const;
+export type WriteAction = typeof WRITE_ACTIONS[number];
+type PageRule = {
+  key: string;
+  label: string;
+  enabled: boolean;
+  available: boolean;
+  actions: readonly WriteAction[];
+};
 export type PageGroup = { label: string; href: string; items: PageRule[] };
 
 /** Roles define defaults; an admin may grant any page to a panel account. */
@@ -22,23 +30,25 @@ export function pageGroups(account: PageAccount): PageGroup[] {
   const general = panel && role !== "ACCOUNTANT";
   const operator = general && !isTeachingRole(role);
   const teams = agentTeamsForRole(role);
-  const rule = (key: string, label: string, enabled: boolean) =>
-    ({ key, label, enabled, available: panel });
+  const rule = (key: string, label: string, enabled: boolean, actions: readonly WriteAction[] = []) =>
+    ({ key, label, enabled, available: panel, actions });
+  const workspaceAdmin = admin || !!account.workspaceAdmin;
   return [
     { label: "Trang chủ", href: "/", items: [
       rule("home.placement", "Tổng quan", general),
-      rule("home.chats", "Chat History", operator),
+      rule("home.chats", "Chat History", operator, ["update"]),
       rule("home.sale-pipeline", "Sale Pipeline", canViewSalePipeline(role)),
       rule("home.working-schedule", "Lịch làm việc", general),
     ] },
-    { label: "Lớp của tôi", href: "/my-classes", items: [rule("my-classes", "Lớp của tôi", admin || role === "ACA" || isTeachingRole(role))] },
+    { label: "Lớp của tôi", href: "/my-classes", items: [rule("my-classes", "Lớp của tôi", admin || role === "ACA" || isTeachingRole(role),
+      admin || role === "ACA" ? WRITE_ACTIONS : isTeachingRole(role) ? ["create", "update"] : [])] },
     { label: "Workspace", href: "/workspace", items: [
       rule("workspace.dashboard", "Tổng quan", operator),
-      rule("workspace.projects", "Dự án", operator),
-      rule("workspace.tasks", "Công việc", operator && (admin || !!account.workspaceAdmin)),
-      rule("workspace.my-tasks", "Công việc của tôi", operator),
+      rule("workspace.projects", "Dự án", panel, ["create", "update"]),
+      rule("workspace.tasks", "Công việc", panel, ["create", "update"]),
+      rule("workspace.my-tasks", "Công việc của tôi", operator, ["update"]),
       rule("workspace.timeline", "Timeline", operator),
-      rule("workspace.teams", "Team & nhân sự", admin || role === "OFFICE"),
+      rule("workspace.teams", "Team & nhân sự", admin || role === "OFFICE", workspaceAdmin ? WRITE_ACTIONS : ["update"]),
     ] },
     { label: "Học vụ", href: "/academic", items: [rule("academic", "Học vụ", canViewAcademic(role))] },
     { label: "Contracts", href: "/contracts", items: [
@@ -48,14 +58,14 @@ export function pageGroups(account: PageAccount): PageGroup[] {
     ] },
     { label: "IT Ticket", href: "/tickets", items: [
       rule("tickets.all", "Tổng quan", general),
-      rule("tickets.bugs", "Bug Tickets", general),
-      rule("tickets.features", "Tính năng mới", general),
+      rule("tickets.bugs", "Bug Tickets", general, admin ? ["create", "update"] : ["create"]),
+      rule("tickets.features", "Tính năng mới", general, admin ? WRITE_ACTIONS : []),
       rule("tickets.archive", "Lưu trữ theo tháng", general),
     ] },
     { label: "Zalo", href: "/zalo", items: [
-      rule("zalo.oa", "Zalo OA", canAccessZalo(role)),
-      rule("zalo.xvnt", "Zalo XVNT", admin || (role === "OFFICE" && campus === "XVNT")),
-      rule("zalo.ntl", "Zalo NTL", admin || (role === "OFFICE" && campus === "NTL")),
+      rule("zalo.oa", "Zalo OA", canAccessZalo(role), admin ? ["create", "update"] : ["create"]),
+      rule("zalo.xvnt", "Zalo XVNT", admin || (role === "OFFICE" && campus === "XVNT"), WRITE_ACTIONS),
+      rule("zalo.ntl", "Zalo NTL", admin || (role === "OFFICE" && campus === "NTL"), WRITE_ACTIONS),
     ] },
     { label: "WeWIN Agent", href: "/wewin-agent", items: [
       rule("agent.telegram", "Telegram", canAccessTelegramAgent(role)),
@@ -63,7 +73,7 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("agent.MARKETING", "GPT Marketing", teams.includes("MARKETING")),
       rule("agent.SALE", "GPT Sale", teams.includes("SALE")),
     ] },
-    { label: "Tài khoản", href: "/admin/accounts", items: [rule("accounts", "Tài khoản", admin)] },
+    { label: "Tài khoản", href: "/admin/accounts", items: [rule("accounts", "Tài khoản", admin, admin ? WRITE_ACTIONS : [])] },
     { label: "Nhật ký", href: "/admin", items: [rule("logs", "Nhật ký", admin)] },
     { label: "IELTS", href: "/p/ielts", items: [
       rule("ielts.ielts", "IELTS", operator), rule("ielts.cambridge", "Placement Test", operator),
@@ -81,14 +91,36 @@ export function pageGroups(account: PageAccount): PageGroup[] {
   ];
 }
 
-export function effectivePages(account: PageAccount) {
-  return pageGroups(account).flatMap(group => group.items)
+export function effectivePages(account: PageAccount, groups = pageGroups(account)) {
+  return groups.flatMap(group => group.items)
     .filter(item => item.available && !account.hiddenPages?.includes(item.key)
       && (item.enabled || account.grantedPages?.includes(item.key)))
     .map(item => item.key);
 }
 
-type Viewer = { pages?: string[] };
+export function writeKey(page: string, action: WriteAction) {
+  return page + ":" + action;
+}
+
+export function availableWrites(groups: PageGroup[], pages: string[]) {
+  return groups.flatMap(group => group.items)
+    .filter(item => item.available && pages.includes(item.key))
+    .flatMap(item => item.actions.map(action => writeKey(item.key, action)));
+}
+
+// Legacy accounts have no action exclusions. Only visible, supported actions can be enabled.
+export function effectiveAccess(account: PageAccount) {
+  const groups = pageGroups(account);
+  const pages = effectivePages(account, groups);
+  const writes = availableWrites(groups, pages).filter(key => !account.hiddenPages?.includes(key));
+  return { pages, writes };
+}
+
+type Viewer = { pages?: string[]; writes?: string[] };
+export function canWrite(user: Viewer, page: string, action: WriteAction) {
+  return !!user.pages?.includes(page) && !!user.writes?.includes(writeKey(page, action));
+}
+
 export function canSee(user: Viewer, key: string) {
   return !!user.pages?.some(page => page === key || page.startsWith(key + "."));
 }

@@ -25,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("create");
   if (!auth.ok) return auth.response;
   if (!canCreateZaloDeskAccount(auth.user.role)) {
     return jsonError("ZALO_DESK_CREATE_FORBIDDEN", 403);

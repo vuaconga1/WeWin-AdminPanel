@@ -53,7 +53,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requireAdminApi("accounts", "create");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

@@ -1,4 +1,5 @@
 import "server-only";
+import { canWrite } from "@/lib/page-access";
 import { createId } from "@/lib/workspace/id";
 import {
   HR_TEAM_OPTIONS,
@@ -71,6 +72,7 @@ async function loadSnapshot() {
     prisma.workspaceProject.findMany({
       select: {
         id: true,
+        createdById: true,
         teamId: true,
         name: true,
         // description loaded on demand — see getWorkspaceDescription
@@ -84,6 +86,7 @@ async function loadSnapshot() {
     prisma.workspaceTask.findMany({
       select: {
         id: true,
+        createdById: true,
         teamId: true,
         projectId: true,
         parentId: true,
@@ -172,7 +175,24 @@ function peopleList(
   ];
 }
 
+// Shared by board filtering and validation of references on a new task.
+function visibleRecords(user: SessionUser, snap: Awaited<ReturnType<typeof loadSnapshot>>) {
+  const email = normalizeEmail(user.email || "");
+  const admin = isWorkspaceAdmin(user, snap.settings);
+  const canManage = (record: TaskRow | ProjectRow) =>
+    record.createdById === user.id || manages(admin, snap.teams, email, record.teamId);
+  const visibleTasks = snap.tasks.filter(task =>
+    canManage(task) || task.assignees.some(a => normalizeEmail(a.email) === email));
+  const projectIds = new Set(visibleTasks.map(task => task.projectId));
+  const projects = snap.projects.filter(project =>
+    canManage(project) || project.members.some(m => normalizeEmail(m.email) === email) || projectIds.has(project.id));
+  return { visibleTasks, projects, canManage };
+}
+
+const DEFAULT_TEAM = "Chung";
+
 export type WorkspaceBoard = {
+  creation: { teams: string[]; people: { name: string; email: string }[] };
   user: { email: string; name: string; admin: boolean };
   people: Array<{
     id: string;
@@ -241,18 +261,8 @@ function buildBoard(
     );
   }
 
-  const taskVisible = (task: TaskRow) =>
-    manages(admin, snap.teams, userEmail, task.teamId) ||
-    task.assignees.some((a) => normalizeEmail(a.email) === userEmail);
-
-  const visibleTasks = snap.tasks.filter(taskVisible);
-
-  const projects = snap.projects.filter(
-    (project) =>
-      manages(admin, snap.teams, userEmail, project.teamId) ||
-      project.members.some((m) => normalizeEmail(m.email) === userEmail) ||
-      visibleTasks.some((task) => task.projectId === project.id),
-  );
+  const { visibleTasks, projects, canManage } = visibleRecords(user, snap);
+  const canCreate = canWrite(user, "workspace.projects", "create") || canWrite(user, "workspace.tasks", "create");
 
   const teams = snap.teams.filter(
     (team) =>
@@ -278,7 +288,16 @@ function buildBoard(
     return snap.tasks.find((t) => t.id === parentId)?.name || "";
   };
 
+  // The picker only needs names and emails. Keep the board and HR profiles scoped.
+  const creation = {
+    teams: canCreate ? (snap.teams.length ? snap.teams.map(t => t.name) : [DEFAULT_TEAM]) : [],
+    people: canCreate && !managesTeam
+      ? snap.people.filter(p => p.active && !related.has(normalizeEmail(p.email)))
+        .map(p => ({ name: p.fullName, email: normalizeEmail(p.email) }))
+      : [],
+  };
   return {
+    creation,
     user: {
       email: userEmail,
       name: peopleByEmail.get(userEmail)?.fullName || user.fullName || user.username,
@@ -311,7 +330,7 @@ function buildBoard(
       start: isoDateOnly(project.startDate),
       due: isoDateOnly(project.dueDate),
       updated: project.versionToken,
-      canEdit: manages(admin, snap.teams, userEmail, project.teamId),
+      canEdit: canManage(project),
     })),
     tasks: visibleTasks.map((task) => ({
       id: task.id,
@@ -326,7 +345,7 @@ function buildBoard(
       start: isoDateOnly(task.startDate),
       due: isoDateOnly(task.dueDate),
       updated: task.versionToken,
-      canEdit: manages(admin, snap.teams, userEmail, task.teamId),
+      canEdit: canManage(task),
       parentName: parentName(task.parentId),
       completedAt:
         task.status === "done" && task.completions[0]
@@ -391,6 +410,7 @@ export async function getWorkspaceDescription(
       select: {
         id: true,
         description: true,
+        createdById: true,
         teamId: true,
         assignees: { select: { email: true } },
       },
@@ -399,7 +419,7 @@ export async function getWorkspaceDescription(
       throw new WorkspaceError("NOT_FOUND", "Không tìm thấy công việc.");
     }
     const allowed =
-      manages(admin, teams, userEmail, task.teamId) ||
+      task.createdById === user.id || manages(admin, teams, userEmail, task.teamId) ||
       task.assignees.some((a) => normalizeEmail(a.email) === userEmail);
     if (!allowed) {
       throw new WorkspaceError("FORBIDDEN", "Không có quyền xem công việc này.");
@@ -412,6 +432,7 @@ export async function getWorkspaceDescription(
     select: {
       id: true,
       description: true,
+      createdById: true,
       teamId: true,
       members: { select: { email: true } },
     },
@@ -420,7 +441,7 @@ export async function getWorkspaceDescription(
     throw new WorkspaceError("NOT_FOUND", "Không tìm thấy dự án.");
   }
   const allowed =
-    manages(admin, teams, userEmail, project.teamId) ||
+    project.createdById === user.id || manages(admin, teams, userEmail, project.teamId) ||
     project.members.some((m) => normalizeEmail(m.email) === userEmail);
   if (!allowed) {
     // Same visibility as board: also allow if user has a task on this project.
@@ -428,6 +449,7 @@ export async function getWorkspaceDescription(
       where: {
         projectId: project.id,
         OR: [
+          { createdById: user.id },
           { assignees: { some: { email: userEmail } } },
           {
             team: {
@@ -467,7 +489,7 @@ async function assertFresh(
 async function resolveTaskTeamId(
   teams: TeamRow[],
   record: { teamId?: string; teamName?: string },
-  admin: boolean,
+  canCreateTeam: boolean,
   actorEmail: string,
   version: string,
 ): Promise<string> {
@@ -483,11 +505,23 @@ async function resolveTaskTeamId(
   const existing = teams.find((t) => normalizeVi(t.name) === key);
   if (existing) return existing.id;
 
+  if (!teams.length && name === DEFAULT_TEAM) {
+    // An empty workspace still needs a team FK. No creator becomes its manager.
+    const fallback = await prisma.workspaceTeam.upsert({
+      where: { id: "workspace-default" },
+      create: { id: "workspace-default", name: DEFAULT_TEAM, leaderEmail: "", versionToken: version },
+      update: {},
+      select: { id: true, name: true, leaderEmail: true, versionToken: true, updatedAt: true },
+    });
+    teams.push(fallback);
+    return fallback.id;
+  }
+
   const hrName = HR_TEAM_OPTIONS.find((opt) => normalizeVi(opt) === key);
   if (!hrName) {
     throw new WorkspaceError("INVALID_TEAM", "Phòng ban / team không hợp lệ.");
   }
-  if (!admin || !actorEmail) {
+  if (!canCreateTeam || !actorEmail) {
     throw new WorkspaceError(
       "FORBIDDEN",
       `Team "${hrName}" chưa được cấu hình. Liên hệ quản trị viên.`,
@@ -520,10 +554,17 @@ export async function saveWorkspaceRecord(
     | z.infer<typeof saveProjectSchema>
     | z.infer<typeof saveTaskSchema>,
 ): Promise<WorkspaceBoard> {
+  if (!canWrite(user, "workspace." + kind, input.id ? "update" : "create")) {
+    throw new WorkspaceError("FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+  }
   const snap = await loadSnapshot();
   const boardUserEmail = normalizeEmail(user.email || "");
   const admin = isWorkspaceAdmin(user, snap.settings);
   const people = staffMap(snap.people);
+  if (!boardUserEmail || (!admin && !people.get(boardUserEmail)?.active)) {
+    throw new WorkspaceError("FORBIDDEN", "Tài khoản cần có hồ sơ nhân sự đang hoạt động.");
+  }
+  const canManageTeam = (teamId: string) => manages(admin, snap.teams, boardUserEmail, teamId);
   const version = createId();
 
   if (kind === "teams") {
@@ -579,6 +620,9 @@ export async function saveWorkspaceRecord(
       throw new WorkspaceError("NOT_FOUND", "Không tìm thấy bản ghi.");
     }
     if (previous) {
+      if (previous.createdById !== user.id && !canManageTeam(previous.teamId)) {
+        throw new WorkspaceError("FORBIDDEN", "Bạn không có quyền sửa bản ghi này.");
+      }
       await assertFresh(previous.versionToken, rawRecord.updated, true);
     }
     const record = {
@@ -586,17 +630,12 @@ export async function saveWorkspaceRecord(
       teamId: await resolveTaskTeamId(
         snap.teams,
         rawRecord,
-        admin,
+        admin && canWrite(user, "workspace.teams", "create"),
         boardUserEmail,
         version,
       ),
     };
-    if (
-      !snap.teams.some((t) => t.id === record.teamId) ||
-      !manages(admin, snap.teams, boardUserEmail, record.teamId) ||
-      (previous &&
-        !manages(admin, snap.teams, boardUserEmail, previous.teamId))
-    ) {
+    if (previous && previous.teamId !== record.teamId && !canManageTeam(record.teamId)) {
       throw new WorkspaceError(
         "FORBIDDEN",
         "Bạn không có quyền quản lý dự án ở team này.",
@@ -645,6 +684,7 @@ export async function saveWorkspaceRecord(
       await prisma.workspaceProject.create({
         data: {
           id,
+          createdById: user.id,
           name: record.name,
           description: record.description || "",
           teamId: record.teamId,
@@ -668,22 +708,20 @@ export async function saveWorkspaceRecord(
       throw new WorkspaceError("NOT_FOUND", "Không tìm thấy bản ghi.");
     }
     if (previous) {
+      if (previous.createdById !== user.id && !canManageTeam(previous.teamId)) {
+        throw new WorkspaceError("FORBIDDEN", "Bạn không có quyền sửa bản ghi này.");
+      }
       await assertFresh(previous.versionToken, rawRecord.updated, true);
     }
     const resolvedTeamId = await resolveTaskTeamId(
       snap.teams,
       rawRecord,
-      admin,
+      admin && canWrite(user, "workspace.teams", "create"),
       boardUserEmail,
       version,
     );
     const record = { ...rawRecord, teamId: resolvedTeamId };
-    if (
-      !snap.teams.some((t) => t.id === record.teamId) ||
-      !manages(admin, snap.teams, boardUserEmail, record.teamId) ||
-      (previous &&
-        !manages(admin, snap.teams, boardUserEmail, previous.teamId))
-    ) {
+    if (previous && previous.teamId !== record.teamId && !canManageTeam(record.teamId)) {
       throw new WorkspaceError(
         "FORBIDDEN",
         "Bạn không có quyền giao việc ở team này.",
@@ -691,10 +729,9 @@ export async function saveWorkspaceRecord(
     }
     const projectId = record.projectId || null;
     const parentId = record.parentId || null;
-    const project = projectId
-      ? snap.projects.find((p) => p.id === projectId)
-      : null;
-    const parent = parentId ? snap.tasks.find((t) => t.id === parentId) : null;
+    const { projects, visibleTasks } = visibleRecords(user, snap);
+    const project = projectId ? projects.find(p => p.id === projectId) : null;
+    const parent = parentId ? visibleTasks.find(t => t.id === parentId) : null;
     if (projectId && project?.teamId !== record.teamId) {
       throw new WorkspaceError(
         "INVALID_PROJECT",
@@ -760,7 +797,7 @@ export async function saveWorkspaceRecord(
           where: { taskId, email: { notIn: assignees, mode: "insensitive" } },
         });
       } else {
-        await tx.workspaceTask.create({ data: { id: taskId, ...taskData }, select: { id: true } });
+        await tx.workspaceTask.create({ data: { id: taskId, createdById: user.id, ...taskData }, select: { id: true } });
       }
       if (added.length) {
         await tx.workspaceTaskAssignee.createMany({
@@ -814,11 +851,12 @@ export async function updateWorkspaceTaskStatus(
   const admin = isWorkspaceAdmin(user, snap.settings);
   const task = snap.tasks.find((t) => t.id === taskId);
   if (!task) throw new WorkspaceError("NOT_FOUND", "Không tìm thấy công việc.");
-  const canManage = manages(admin, snap.teams, userEmail, task.teamId);
+  const canManage = task.createdById === user.id || manages(admin, snap.teams, userEmail, task.teamId);
   const isAssignee = task.assignees.some(
     (a) => normalizeEmail(a.email) === userEmail,
   );
-  if (!canManage && !isAssignee) {
+  if (!(canManage && canWrite(user, "workspace.tasks", "update")) &&
+      !(isAssignee && canWrite(user, "workspace.my-tasks", "update"))) {
     throw new WorkspaceError(
       "FORBIDDEN",
       "Bạn không có quyền cập nhật công việc này.",
@@ -884,6 +922,19 @@ export async function saveHrStaff(
         active: input.active,
       },
     });
+  } else if (!canWrite(user, "workspace.teams", "update")) {
+    // A create-only request must never overwrite an existing staff member by email.
+    try {
+      await prisma.hrStaff.create({
+        data: { email, fullName: input.fullName, position: input.position || "", hrTeams, active: input.active },
+        select: { id: true },
+      });
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "P2002") {
+        throw new WorkspaceError("FORBIDDEN", "Email đã có trong danh mục nhân sự.");
+      }
+      throw err;
+    }
   } else {
     await prisma.hrStaff.upsert({
       where: { email },
@@ -1128,11 +1179,7 @@ export async function completeMyAssignedTask(
   const isAssignee = task.assignees.some(
     (a) => normalizeEmail(a.email) === email,
   );
-  const settings = await ensureSetting();
-  const admin = isWorkspaceAdmin(user, settings);
-  const isLeader =
-    normalizeEmail(task.team.leaderEmail) === email || admin;
-  if (!isAssignee && !isLeader) {
+  if (!isAssignee) {
     throw new WorkspaceError(
       "FORBIDDEN",
       "Bạn không có quyền hoàn thành công việc này.",

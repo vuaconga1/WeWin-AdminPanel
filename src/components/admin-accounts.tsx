@@ -116,10 +116,13 @@ function messageFromBody(body: { code?: string; message?: string } | null) {
 type Props = {
   currentUserId: string;
   canViewLogs: boolean;
-  canManage: boolean;
+  canCreate: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
 };
 
-export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) {
+export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate, canDelete }: Props) {
+  const canManage = canUpdate || canDelete;
   const [role, setRole] = useState<"ALL" | AdminRole>("ALL");
   const [q, setQ] = useState("");
   const [draftQ, setDraftQ] = useState("");
@@ -410,7 +413,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
             <h1 className="mt-1 text-2xl font-bold text-wewin-navy">
               Quản lý tài khoản & role
             </h1>
-            <p className="mt-2 text-sm text-zinc-600">{canManage ? "Bấm vào tên tài khoản để phân quyền theo trang và tab." : "Danh sách tài khoản. Chỉ Admin được sửa tài khoản và phân quyền."}</p>
+            <p className="mt-2 text-sm text-zinc-600">{canUpdate ? "Bấm vào tên tài khoản để phân quyền theo trang và tab." : "Bạn không có quyền sửa tài khoản hoặc phân quyền."}</p>
             {canViewLogs && <div className="mt-3 flex flex-wrap gap-2 text-sm">
               <Link
                 href="/admin"
@@ -422,7 +425,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
             </div>}
           </div>
           <button
-            hidden={!canManage}
+            hidden={!canCreate}
             type="button"
             onClick={openCreate}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-wewin-navy px-4 py-2.5 text-sm font-semibold text-white hover:bg-wewin-navy-hover sm:w-auto"
@@ -533,7 +536,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
                     >
                       <td className="px-4 py-3">
                         <p className="font-medium text-zinc-900">
-                          {canManage ? <Link
+                          {canUpdate ? <Link
                             href={`/admin/accounts/${row.id}/permissions`}
                             title="Phân quyền trang"
                             className="font-semibold text-wewin-accent-blue underline-offset-4 hover:underline"
@@ -567,6 +570,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
                       </td>
                       {canManage && <td className="px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-1.5">
+                          {canUpdate && <>
                           <button
                             type="button"
                             disabled={busy}
@@ -585,7 +589,8 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
                             <KeyRound className="h-3.5 w-3.5" aria-hidden />
                             Mật khẩu
                           </button>
-                          <button
+                          </>}
+                          {canDelete && <button
                             type="button"
                             disabled={busy || isSelf}
                             onClick={() => void onDelete(row)}
@@ -593,7 +598,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) 
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden />
                             Xoá
-                          </button>
+                          </button>}
                         </div>
                       </td>}
                     </tr>

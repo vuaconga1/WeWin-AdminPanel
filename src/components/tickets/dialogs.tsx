@@ -860,10 +860,14 @@ export function BugDetailDialog({
 
 export function FeatureDialog({
   feature,
+  canSave,
+  canDelete,
   onClose,
   onSaved,
 }: {
   feature: FeatureItem | null;
+  canSave: boolean;
+  canDelete: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -898,7 +902,7 @@ export function FeatureDialog({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (saving || !canSave) return;
     setGeneral(null);
     const parsed = featureSchema.safeParse(values);
     if (!parsed.success) {
@@ -922,7 +926,7 @@ export function FeatureDialog({
   }
 
   async function remove() {
-    if (!feature || saving) return;
+    if (!feature || !canDelete || saving) return;
     if (!window.confirm("Xóa thông báo này? Hành động không thể hoàn tác.")) {
       return;
     }
@@ -941,10 +945,11 @@ export function FeatureDialog({
 
   return (
     <Modal
-      title={feature ? "Sửa thông báo" : "Thông báo tính năng mới"}
+      title={feature ? (canSave ? "Sửa thông báo" : "Xóa thông báo") : "Thông báo tính năng mới"}
       onClose={onClose}
     >
       <form onSubmit={submit} noValidate className="space-y-4">
+        <fieldset disabled={!canSave} className="space-y-4">
         <Field label="Tên tính năng" required error={errors.title}>
           <input
             className={inputClass}
@@ -1017,6 +1022,7 @@ export function FeatureDialog({
             onChange={(e) => set("url", e.target.value)}
           />
         </Field>
+        </fieldset>
         <p className="rounded-lg bg-wewin-accent-blue-bg px-3 py-2 text-xs text-wewin-navy">
           Đối tượng: toàn bộ team WeWIN. Thông báo hiển thị ở tab «Tính năng
           mới» và đánh dấu chưa đọc cho từng người dùng.
@@ -1024,7 +1030,7 @@ export function FeatureDialog({
         <FormError message={general} />
         <div className="sticky -bottom-3 flex flex-wrap justify-between gap-2 border-t border-wewin-border bg-white py-3">
           <div>
-            {feature ? (
+            {feature && canDelete ? (
               <button
                 type="button"
                 onClick={() => void remove()}
@@ -1039,10 +1045,10 @@ export function FeatureDialog({
             <button type="button" className={ghostBtn} onClick={onClose}>
               Hủy
             </button>
-            <button type="submit" className={primaryBtn} disabled={saving}>
+            {canSave && <button type="submit" className={primaryBtn} disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {feature ? "Lưu thay đổi" : "Đăng thông báo"}
-            </button>
+            </button>}
           </div>
         </div>
       </form>

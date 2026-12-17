@@ -32,7 +32,7 @@ export async function GET(request: Request) {
 
 /** Publish an announcement — ADMIN (IT) only. */
 export async function POST(request: Request) {
-  const { user, error } = await authAdmin("features");
+  const { user, error } = await authAdmin("features", "create");
   if (error) return error;
 
   const raw = await request.json().catch(() => null);

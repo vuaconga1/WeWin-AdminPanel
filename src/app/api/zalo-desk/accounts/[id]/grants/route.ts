@@ -65,7 +65,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 }
 
 export async function PUT(request: Request, ctx: Ctx) {
-  const auth = await requireZaloDeskApi();
+  const auth = await requireZaloDeskApi("update");
   if (!auth.ok) return auth.response;
   if (!canManageZaloDeskGrants(auth.user.role)) {
     return jsonError("ADMIN_REQUIRED", 403);

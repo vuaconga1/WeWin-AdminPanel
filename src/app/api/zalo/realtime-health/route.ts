@@ -63,7 +63,7 @@ export async function GET() {
  * should update without reload. Disabled in production.
  */
 export async function POST() {
-  const auth = await requireZaloApi();
+  const auth = await requireZaloApi("create");
   if (!auth.ok) return auth.response;
 
   if (process.env.NODE_ENV === "production") {

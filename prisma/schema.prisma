@@ -363,6 +363,7 @@ model WorkspaceTeam {
 }
 
 model WorkspaceProject {
+  createdById  String?
   id           String                   @id @default(cuid())
   teamId       String
   team         WorkspaceTeam            @relation(fields: [teamId], references: [id], onDelete: Cascade)
@@ -391,6 +392,7 @@ model WorkspaceProjectMember {
 }
 
 model WorkspaceTask {
+  createdById  String?
   id           String                    @id @default(cuid())
   teamId       String
   team         WorkspaceTeam             @relation(fields: [teamId], references: [id], onDelete: Cascade)

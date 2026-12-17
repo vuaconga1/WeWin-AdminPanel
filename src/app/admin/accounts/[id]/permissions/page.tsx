@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { AccountPermissions } from "@/components/account-permissions";
 import { loadPageAccount } from "@/lib/admin-users/page-permissions";
-import { effectivePages, pageGroups } from "@/lib/page-access";
+import { canWrite, effectiveAccess, pageGroups } from "@/lib/page-access";
 import { listProducts } from "@/lib/products";
 import { requireAdminPage } from "@/lib/require-admin-page";
 
@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function PermissionsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await requireAdminPage(`/admin/accounts/${id}/permissions`);
+  if (!canWrite(user, "accounts", "update")) redirect("/admin/accounts");
   const account = await loadPageAccount(id);
   if (!account) notFound();
   const updatedAt = account.updatedAt.toISOString();
@@ -29,7 +30,7 @@ export default async function PermissionsPage({ params }: { params: Promise<{ id
           </p>
         </header>
         <AccountPermissions key={id + updatedAt} id={id} self={id === user.id} updatedAt={updatedAt}
-          groups={pageGroups(account)} initial={effectivePages(account)} />
+          groups={pageGroups(account)} initial={effectiveAccess(account)} />
       </div>
     </AdminShell>
   );

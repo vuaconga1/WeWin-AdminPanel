@@ -17,6 +17,7 @@ export type SessionUser = {
   fullName: string | null;
   role: string;
   pages?: string[];
+  writes?: string[];
   campus?: "NTL" | "XVNT" | null;
 };
 

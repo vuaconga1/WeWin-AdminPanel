@@ -1,4 +1,3 @@
-import { canSee } from "@/lib/page-access";
 import { flushAssignmentMail } from "@/lib/workspace/assignment-mail";
 import { after, NextResponse } from "next/server";
 import { requirePanelApi } from "@/lib/api-auth";
@@ -35,9 +34,6 @@ export async function POST(request: Request) {
     );
   }
 
-  if (parsed.data.kind === "teams" && !canSee(auth.user, "workspace.teams")) {
-    return NextResponse.json({ code: "FORBIDDEN" }, { status: 403, headers: NO_STORE });
-  }
   try {
     const board = await saveWorkspaceRecord(
       auth.user,
@@ -71,7 +67,7 @@ export async function POST(request: Request) {
 
 /** Delete a workspace team (admin only; team must have no projects/tasks). */
 export async function DELETE(request: Request) {
-  const auth = await requirePanelApi({ page: "workspace.teams" });
+  const auth = await requirePanelApi({ page: "workspace.teams", action: "delete" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

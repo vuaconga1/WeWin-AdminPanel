@@ -1,5 +1,6 @@
 "use client";
 
+import { writeKey, type WriteAction } from "@/lib/page-access";
 import { useAllowedTab } from "@/hooks/use-allowed-tab";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
@@ -95,6 +96,7 @@ type Task = {
 };
 
 type Board = {
+  creation: { teams: string[]; people: { name: string; email: string }[] };
   user: { email: string; name: string; admin: boolean };
   people: Person[];
   teams: Team[];
@@ -146,7 +148,8 @@ async function readError(res: Response): Promise<string> {
   return body?.message || body?.code || `HTTP ${res.status}`;
 }
 
-export function WorkspaceApp({ allowed }: { allowed: string[] }) {
+export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: string[] }) {
+  const can = (tab: PageKey, action: WriteAction) => writes.includes(writeKey("workspace." + tab, action));
   const [board, setBoard] = useState<Board | null>(null);
   const [page, goToPage] = useAllowedTab<PageKey>(allowed);
   const canViewTeams = allowed.includes("teams");
@@ -317,7 +320,8 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
     }
   }, [editor, detailTask]);
 
-  const canCreate = !!board?.teams.some((t) => t.canEdit);
+  const canCreateTask = can("tasks", "create");
+  const canCreateProject = can("projects", "create");
 
   const personName = useCallback(
     (email: string) =>
@@ -407,7 +411,7 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
       let patched = next;
       if (kind === "projects" && description) {
         const name = String(record.name || "");
-        const teamId = String(record.teamId || "");
+        const teamId = String(record.teamId || next.teams.find(t => normalizeVi(t.name) === normalizeVi(String(record.teamName)))?.id || "");
         patched = {
           ...next,
           projects: next.projects.map((p) =>
@@ -660,7 +664,8 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
             {page === "dashboard" ? (
               <Dashboard
                 board={board}
-                canCreate={canCreate}
+                canCreateTask={canCreateTask}
+                canCreateProject={canCreateProject}
                 canViewAllTasks={canViewTasks}
                 canViewProjects={allowed.includes("projects")}
                 canViewTeams={canViewTeams}
@@ -668,15 +673,17 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
                 peopleNames={peopleNames}
                 onNewTask={() => void openEditor("tasks", {})}
                 onNewProject={() => void openEditor("projects", {})}
-                onOpenTask={(task) => void openEditor("tasks", task)}
+                onOpenTask={(task) => can("tasks", "update") && task.canEdit ? void openEditor("tasks", task) : void openDetail(task)}
                 onGo={(p) => goToPage(p)}
-                onStatus={updateStatus}
+                onStatus={can("tasks", "update") ? updateStatus : undefined}
               />
             ) : null}
             {page === "projects" ? (
               <ProjectsPage
                 board={board}
-                canCreate={canCreate}
+                canCreate={canCreateProject}
+                canAssign={canCreateTask}
+                canEdit={can("projects", "update")}
                 canViewAllTasks={canViewTasks}
                 teamName={teamName}
                 peopleNames={peopleNames}
@@ -698,7 +705,7 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
             {page === "tasks" && canViewTasks ? (
               <TasksPage
                 board={board}
-                canCreate={canCreate}
+                canCreate={canCreateTask}
                 filters={filters}
                 setFilters={setFilters}
                 tasks={filteredTasks}
@@ -708,9 +715,9 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
                 overdue={overdue}
                 busy={busy}
                 onNew={() => void openEditor("tasks", {})}
-                onEdit={(t) => t.canEdit ? void openEditor("tasks", t) : void openDetail(t)}
+                onEdit={(t) => can("tasks", "update") && t.canEdit ? void openEditor("tasks", t) : void openDetail(t)}
                 onDetail={(t) => void openDetail(t)}
-                onStatus={updateStatus}
+                onStatus={can("tasks", "update") ? updateStatus : undefined}
               />
             ) : null}
             {page === "my-tasks" ? (
@@ -723,7 +730,7 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
                 overdue={overdue}
                 busy={busy}
                 onDetail={(t) => void openDetail(t)}
-                onStatus={updateStatus}
+                onStatus={can("my-tasks", "update") ? updateStatus : undefined}
                 onGoAll={() => goToPage("tasks")}
               />
             ) : null}
@@ -736,6 +743,9 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
             ) : null}
             {page === "teams" && canViewTeams ? (
               <TeamsPage
+                canCreate={can("teams", "create")}
+                canEdit={can("teams", "update")}
+                canDelete={can("teams", "delete")}
                 board={board}
                 peopleNames={peopleNames}
                 onNewTeam={() => void openEditor("teams", {})}
@@ -780,6 +790,7 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
         ) : null}
         {editor ? (
           <RecordEditor
+            canCreateTeam={can("teams", "create")}
             key={`${editor.kind}-${editor.item.id || "new"}`}
             board={board}
             kind={editor.kind}
@@ -1004,7 +1015,8 @@ function onTimeDone(task: Task) {
 
 function Dashboard({
   board,
-  canCreate,
+  canCreateTask,
+  canCreateProject,
   canViewAllTasks,
   canViewProjects,
   canViewTeams,
@@ -1017,7 +1029,8 @@ function Dashboard({
   onStatus,
 }: {
   board: Board;
-  canCreate: boolean;
+  canCreateTask: boolean;
+  canCreateProject: boolean;
   canViewAllTasks?: boolean;
   canViewProjects: boolean;
   canViewTeams: boolean;
@@ -1027,7 +1040,7 @@ function Dashboard({
   onNewProject: () => void;
   onOpenTask: (task: Task) => void;
   onGo: (page: PageKey) => void;
-  onStatus: (t: Task, s: Status) => void;
+  onStatus?: (t: Task, s: Status) => void;
 }) {
   const [month, setMonth] = useState(board.today.slice(0, 7));
   const [team, setTeam] = useState("");
@@ -1100,14 +1113,14 @@ function Dashboard({
           <h1>Tổng quan công việc</h1>
           <p>Quản lý hiệu suất toàn hệ thống</p>
         </div>
-        {canCreate ? (
+        {canCreateTask || canCreateProject ? (
           <div className="heading-actions">
-            <button type="button" className="secondary" onClick={onNewProject}>
+            {canCreateProject && <button type="button" className="secondary" onClick={onNewProject}>
               ＋ Dự án
-            </button>
-            <button type="button" className="primary" onClick={onNewTask}>
+            </button>}
+            {canCreateTask && <button type="button" className="primary" onClick={onNewTask}>
               ＋ Giao công việc
-            </button>
+            </button>}
           </div>
         ) : null}
       </div>
@@ -1229,7 +1242,7 @@ function Dashboard({
           tasks={filtered}
           board={board}
           onOpen={onOpenTask}
-          onStatus={canCreate ? onStatus : undefined}
+          onStatus={onStatus}
         />
       </section>
 
@@ -1394,7 +1407,7 @@ function KanbanBoard({
                           aria-label={`Trạng thái ${task.name}`}
                           value={task.status}
                           onChange={(e) =>
-                            onStatus(task, e.target.value as Status)
+                            onStatus?.(task, e.target.value as Status)
                           }
                         >
                           {(Object.keys(STATUSES) as Status[]).map((s) => (
@@ -1545,6 +1558,8 @@ function SimpleTaskTable({
 function ProjectsPage({
   board,
   canCreate,
+  canAssign,
+  canEdit,
   canViewAllTasks,
   teamName,
   peopleNames,
@@ -1555,6 +1570,8 @@ function ProjectsPage({
 }: {
   board: Board;
   canCreate: boolean;
+  canAssign: boolean;
+  canEdit: boolean;
   canViewAllTasks?: boolean;
   teamName: (id: string) => string;
   peopleNames: (e: string[]) => string;
@@ -1586,7 +1603,7 @@ function ProjectsPage({
               <article key={project.id} className="panel project-card">
                 <div className="card-top">
                   <small>{teamName(project.teamId)}</small>
-                  {project.canEdit ? (
+                  {canEdit && project.canEdit ? (
                     <button type="button" className="secondary" onClick={() => onEdit(project)}>
                       Sửa
                     </button>
@@ -1619,7 +1636,7 @@ function ProjectsPage({
                       Xem công việc
                     </button>
                   ) : null}
-                  {project.canEdit ? (
+                  {canAssign ? (
                     <button
                       type="button"
                       className="secondary"
@@ -1673,7 +1690,7 @@ function TasksPage({
   onNew: () => void;
   onEdit: (t: Task) => void;
   onDetail: (t: Task) => void;
-  onStatus: (t: Task, s: Status) => void;
+  onStatus?: (t: Task, s: Status) => void;
 }) {
   const [view, setView] = useState<"list" | "kanban">("kanban");
   return (
@@ -1757,7 +1774,7 @@ function TasksPage({
             tasks={tasks}
             board={board}
             onOpen={onEdit}
-            onStatus={canCreate ? onStatus : undefined}
+            onStatus={onStatus}
           />
         </section>
       ) : null}
@@ -1815,10 +1832,10 @@ function TasksPage({
                       <div className="row-actions">
                         <select
                           value={task.status}
-                          disabled={busy}
+                          disabled={busy || !onStatus}
                           aria-label={`Đổi trạng thái ${task.name}`}
                           onChange={(e) =>
-                            onStatus(task, e.target.value as Status)
+                            onStatus?.(task, e.target.value as Status)
                           }
                         >
                           {(Object.keys(STATUSES) as Status[]).map((s) => (
@@ -1827,7 +1844,7 @@ function TasksPage({
                             </option>
                           ))}
                         </select>
-                        {task.canEdit ? (
+                        {onStatus && task.canEdit ? (
                           <button
                             type="button"
                             className="secondary"
@@ -1870,7 +1887,7 @@ function MyTasksPage({
   overdue: (t: Task) => boolean;
   busy: boolean;
   onDetail: (t: Task) => void;
-  onStatus: (t: Task, s: Status) => void;
+  onStatus?: (t: Task, s: Status) => void;
   onGoAll: () => void;
 }) {
   const openTasks = tasks.filter((t) => t.status !== "done");
@@ -1951,10 +1968,10 @@ function MyTasksPage({
                       <div className="row-actions">
                         <select
                           value={task.status}
-                          disabled={busy}
+                          disabled={busy || !onStatus}
                           aria-label={`Đổi trạng thái ${task.name}`}
                           onChange={(e) =>
-                            onStatus(task, e.target.value as Status)
+                            onStatus?.(task, e.target.value as Status)
                           }
                         >
                           {(Object.keys(STATUSES) as Status[])
@@ -1968,8 +1985,8 @@ function MyTasksPage({
                         <button
                           type="button"
                           className="primary"
-                          disabled={busy}
-                          onClick={() => onStatus(task, "done")}
+                          disabled={busy || !onStatus}
+                          onClick={() => onStatus?.(task, "done")}
                         >
                           Hoàn thành
                         </button>
@@ -2168,6 +2185,9 @@ function TimelinePage({
 }
 
 function TeamsPage({
+  canCreate,
+  canEdit,
+  canDelete,
   board,
   peopleNames,
   onNewTeam,
@@ -2187,6 +2207,9 @@ function TeamsPage({
 }: {
   board: Board;
   peopleNames: (e: string[]) => string;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   onNewTeam: () => void;
   onEditTeam: (t: Team) => void;
   onDeleteTeam: (t: Team) => void;
@@ -2220,7 +2243,7 @@ function TeamsPage({
           <h1>Team & nhân sự</h1>
           <p>Danh mục nhân sự lưu trong database AdminPanel (không dùng Google Sheet).</p>
         </div>
-        {board.user.admin ? (
+        {board.user.admin && canCreate ? (
           <button type="button" className="primary" onClick={onNewTeam}>
             Tạo team
           </button>
@@ -2230,7 +2253,7 @@ function TeamsPage({
       <section className="panel" style={{ marginTop: 0 }}>
         <div className="panel-head">
           <h2>Danh mục nhân sự</h2>
-          {board.user.admin ? (
+          {board.user.admin && canCreate ? (
             <button
               type="button"
               className="secondary"
@@ -2282,7 +2305,7 @@ function TeamsPage({
                           <button
                             type="button"
                             className="secondary"
-                            disabled={busy}
+                            disabled={busy || !canEdit}
                             onClick={() => onEditStaff(person)}
                           >
                             Sửa
@@ -2291,7 +2314,7 @@ function TeamsPage({
                             type="button"
                             className="secondary danger-btn"
                             disabled={
-                              busy || person.email === board.user.email
+                              busy || !canDelete || person.email === board.user.email
                             }
                             onClick={() => onDeleteStaff(person)}
                           >
@@ -2310,7 +2333,7 @@ function TeamsPage({
         )}
       </section>
 
-      {board.user.admin ? (
+      {board.user.admin && (editingStaff ? canEdit : canCreate) ? (
         <section
           className="panel hr-form-panel"
           style={{ marginTop: 15 }}
@@ -2437,7 +2460,7 @@ function TeamsPage({
                             <button
                               type="button"
                               className="secondary"
-                              disabled={busy}
+                              disabled={busy || !canEdit}
                               onClick={() => onEditTeam(team)}
                             >
                               Sửa
@@ -2445,7 +2468,7 @@ function TeamsPage({
                             <button
                               type="button"
                               className="secondary danger-btn"
-                              disabled={busy}
+                              disabled={busy || !canDelete}
                               onClick={() => onDeleteTeam(team)}
                             >
                               Xoá
@@ -2466,7 +2489,7 @@ function TeamsPage({
         )}
       </section>
 
-      <section className="panel hr-form-panel" style={{ marginTop: 15 }}>
+      {canEdit && <section className="panel hr-form-panel" style={{ marginTop: 15 }}>
         <div className="panel-head">
           <h2>Thông tin cá nhân của tôi</h2>
         </div>
@@ -2511,7 +2534,7 @@ function TeamsPage({
             </button>
           </div>
         </form>
-      </section>
+      </section>}
     </>
   );
 }
@@ -2566,6 +2589,7 @@ function TaskDetail({
 }
 
 function RecordEditor({
+  canCreateTeam,
   board,
   kind,
   item,
@@ -2575,6 +2599,7 @@ function RecordEditor({
   onClose,
   onSave,
 }: {
+  canCreateTeam: boolean;
   board: Board;
   kind: Kind;
   item: Partial<Team & Project & Task>;
@@ -2589,40 +2614,22 @@ function RecordEditor({
   const [name, setName] = useState(item.name || "");
   const [leader, setLeader] = useState(item.leader || "");
 
-  // Tasks & projects: team options come from the Team HR column (HrStaff.hrTeams).
   const usesTeamNames = kind === "tasks" || kind === "projects";
   const taskTeamOptions = useMemo(() => {
-    if (!usesTeamNames) return [] as string[];
-    const used = new Set<string>();
-    board.people.forEach((p) => {
-      if (p.active) p.hrTeams.forEach((t) => used.add(normalizeVi(t)));
-    });
-    const out: string[] = [];
-    for (const opt of HR_TEAM_OPTIONS) {
-      if (!used.has(normalizeVi(opt))) continue;
-      const existing = board.teams.find(
-        (t) => normalizeVi(t.name) === normalizeVi(opt),
-      );
-      // Non-admins cannot create teams; they only see ones they can manage.
-      if (!board.user.admin && !existing?.canEdit) continue;
-      out.push(opt);
+    if (!usesTeamNames) return [];
+    const options = new Map<string, string>();
+    const names = item.id
+      ? board.teams.filter(team => team.canEdit || team.id === item.teamId).map(team => team.name)
+      : board.creation.teams;
+    for (const name of names) options.set(normalizeVi(name), name);
+    if (canCreateTeam) {
+      const used = new Set(board.people.filter(person => person.active).flatMap(person => person.hrTeams));
+      for (const name of HR_TEAM_OPTIONS) {
+        if (used.has(name) && !options.has(normalizeVi(name))) options.set(normalizeVi(name), name);
+      }
     }
-    // Also list teams created via "Tạo team" (Team & nhân sự → tab teams).
-    for (const t of board.teams) {
-      if (!t.canEdit) continue;
-      if (out.some((o) => normalizeVi(o) === normalizeVi(t.name))) continue;
-      out.push(t.name);
-    }
-    // Keep the current team selectable when editing an older task.
-    const current = item.teamId ? byId(board.teams, item.teamId) : undefined;
-    if (
-      current &&
-      !out.some((o) => normalizeVi(o) === normalizeVi(current.name))
-    ) {
-      out.push(current.name);
-    }
-    return out;
-  }, [usesTeamNames, board.people, board.teams, board.user.admin, item.teamId]);
+    return [...options.values()];
+  }, [usesTeamNames, item.id, item.teamId, board.teams, board.creation, board.people, canCreateTeam]);
   const [teamName, setTeamName] = useState(() => {
     if (!usesTeamNames) return "";
     const current = item.teamId ? byId(board.teams, item.teamId)?.name : "";
@@ -2636,13 +2643,16 @@ function RecordEditor({
         return candidate;
       }
     }
-    return taskTeamOptions[0] || "";
+    const ownTeams = board.people.find(person => person.email === board.user.email)?.hrTeams ?? [];
+    return taskTeamOptions.find(name => ownTeams.some(team => normalizeVi(team) === normalizeVi(name)))
+      ?? taskTeamOptions[0] ?? "";
   });
   const effectiveTeamId =
     board.teams.find((t) => normalizeVi(t.name) === normalizeVi(teamName))?.id ||
     "";
   const [projectId, setProjectId] = useState(
-    item.projectId || presets?.projectId || filters.project || "",
+    item.projectId || presets?.projectId ||
+      (board.projects.some(p => p.id === filters.project && p.teamId === effectiveTeamId) ? filters.project : ""),
   );
   const [parentId, setParentId] = useState(item.parentId || "");
   const [status, setStatus] = useState<Status>(item.status || "todo");
@@ -2667,18 +2677,14 @@ function RecordEditor({
 
   const candidates = useMemo(() => {
     const selected = new Set(people);
-    // Only Team HR names filter people; custom teams show all active staff.
-    const teamKey =
-      usesTeamNames &&
-      HR_TEAM_OPTIONS.some((o) => normalizeVi(o) === normalizeVi(teamName))
-        ? normalizeVi(teamName)
-        : "";
-    const list = board.people.filter((p) => {
-      if (selected.has(p.email)) return true;
-      if (!p.active) return false;
-      if (!teamKey) return true;
-      return p.hrTeams.some((t) => normalizeVi(t) === teamKey);
-    });
+    const list = board.people.filter(p => p.active || selected.has(p.email));
+    for (const person of board.creation.people) {
+      list.push({ ...person, id: "", position: "", hrTeams: [], active: true });
+    }
+    const teamKey = normalizeVi(teamName);
+    const rank = (person: Person) => person.email === board.user.email ? 0 :
+      person.hrTeams.some(team => normalizeVi(team) === teamKey) ? 1 : 2;
+    list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "vi"));
     people.forEach((email) => {
       if (!list.some((p) => p.email === email)) {
         list.push({
@@ -2692,7 +2698,7 @@ function RecordEditor({
       }
     });
     return list;
-  }, [board.people, people, usesTeamNames, teamName]);
+  }, [board.people, board.creation, board.user.email, people, teamName]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -2713,6 +2719,7 @@ function RecordEditor({
           name,
           description,
           teamName,
+          teamId: effectiveTeamId,
           people,
           start,
           due,
@@ -2724,6 +2731,7 @@ function RecordEditor({
           name,
           description,
           teamName,
+          teamId: effectiveTeamId,
           projectId,
           parentId,
           status,

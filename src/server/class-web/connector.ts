@@ -16,6 +16,7 @@ import {
   asJson,
   audit,
   canOpen,
+  canChangeClass,
   directory,
   lock,
   patches,
@@ -198,7 +199,8 @@ async function claim(tx: Db, branch: string, mode: string) {
     (j.kind === "READ" || c.mode === mode);
   for (const who of actorIds) {
     const person = await userById(tx, who);
-    if (!person || !canOpen({ ...c, grants }, person)) {
+    if (!person || !canOpen({ ...c, grants }, person) ||
+        !canChangeClass(person, j.kind === "WRITE" ? "update" : "create")) {
       valid = false;
       break;
     }
