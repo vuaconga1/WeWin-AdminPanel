@@ -124,7 +124,7 @@ Luôn hỗ trợ tiếng Việt (font đã load subset `vietnamese`).
 
 ### Sidebar nội dung (trên → dưới)
 
-Với `TEACHER` / `TA`, nav chỉ gồm **Tổng quan → Lịch làm việc → Học vụ → IT Tickets**
+Với `TEACHER` / `TA`, nav chỉ gồm **Trang chủ → Lớp của tôi → Lịch làm việc → IT Ticket**
 (cả desktop và mobile). Tổng quan là dashboard `/?tab=placement` (không có tab Chat History, thẻ nền tảng không link); không render thông báo Workspace hoặc menu quản trị khác. Đổi mật khẩu, ảnh đại diện và
 đăng xuất vẫn dùng chung shell.
 

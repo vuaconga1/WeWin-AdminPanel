@@ -115,7 +115,7 @@ SSO embed: xem [`SSO.md`](./SSO.md).
 | `LEADER` | Panel gần full, không `/admin` accounts | `requirePanelApi` |
 | `OFFICE` / `ACA` / `MARKETING` | Operator panel; MARKETING không có Sale Pipeline/Contracts/Zalo | `requirePanelApi` |
 | `ACCOUNTANT` | Chủ yếu Sale Pipeline | `requireSalePipelineApi` (ACA bị chặn) |
-| `TEACHER` / `TA` | Chỉ Tổng quan dashboard (`/`, không Chat History), Học vụ (`/academic`), Lịch làm việc (`/working-schedule`), IT Tickets (`/tickets`) | `requirePanelPage` kiểm tra allowlist; `requirePanelApi({ allowTeaching: true })` chỉ ở tickets, lịch, tài khoản cá nhân, sidebar notices |
+| `TEACHER` / `TA` | Tổng quan, Lớp của tôi, Lịch làm việc, IT Ticket | Không có quyền Học vụ; API lớp kiểm tra cả phân công theo tài khoản |
 
 Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 
@@ -130,7 +130,7 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 | Workspace / HR | `components/workspace/` | `src/lib/workspace/*`, `/api/workspace/**` |
 | FastBots | `fastbots-chats` | `src/lib/fastbots/*`, webhook + admin hub routes |
 | Academic | admin academic view | `src/server/academic/*`, `/api/admin/academic`, internal sync |
-| Teaching | `HubHome teachingOnly`, `/academic`, `/working-schedule` | GV/TA dùng dashboard tổng hợp (không chats, thẻ nền tảng không link) và Học vụ qua `canViewAcademic` |
+| Teaching | `HubHome teachingOnly`, `/my-classes`, `/working-schedule` | `src/server/class-web`, `docs/class-web`, connector độc lập |
 | Sale pipeline | admin sale-pipeline view | `sale-pipeline-server.mjs`, internal sync |
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |

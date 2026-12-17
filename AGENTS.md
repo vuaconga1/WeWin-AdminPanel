@@ -58,7 +58,7 @@ docs/
    - RSC pages: `requirePanelPage(returnPath)` or `requireAdminPage(returnPath)` (`src/lib/require-admin-page.ts`).
    - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `MARKETING` / `TEACHER` / `TA` are rejected from Sale Pipeline.
    - Never trust `userId` or `role` sent from client requests.
-   - `TEACHER` / `TA`: only `/` (dashboard overview, no Chat History), `/academic`, `/working-schedule`, `/tickets`. `requirePanelApi()` rejects these roles by default; use `{ allowTeaching: true }` only for `/api/dashboard`, tickets, working schedule, own account and filtered sidebar notices. No product admin APIs or SSO bridges.
+   - `TEACHER` / `TA`: only `/` (dashboard overview), `/my-classes` and assigned class pages, `/working-schedule`, `/tickets`. `requirePanelApi()` rejects these roles by default; opt in only for dashboard, assigned classes with live scope guard, tickets, schedule, own account and filtered notices. No Academic or product admin APIs or SSO bridges.
 2. **Server vs Client boundaries:**
    - Keep `"use client"` at interactive leaves. Never import DB (`@/lib/db`), secrets, or `server-only` modules into Client Components.
    - Keep root `src/app/layout.tsx` free of blocking DB/auth queries so navigation stays fast.

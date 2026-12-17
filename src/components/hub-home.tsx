@@ -265,7 +265,7 @@ function parseHomeTab(
     value &&
     (HOME_TABS as readonly string[]).includes(value) &&
     (value !== "sale-pipeline" || canViewSalePipeline) &&
-    (!teachingOnly || value === "placement" || value === "working-schedule")
+    (!teachingOnly || value === "placement")
   ) {
     return value as HubSection;
   }
@@ -284,7 +284,7 @@ export function HubHome({
   canViewSalePipeline?: boolean;
   /** ACCOUNTANT: only Sale Pipeline tab is available. */
   salePipelineOnly?: boolean;
-  /** TEACHER / TA: overview + schedule only; no chats and no product links. */
+  /** TEACHER / TA use the standalone schedule in the sidebar. */
   teachingOnly?: boolean;
 }) {
   const pathname = usePathname();
@@ -432,7 +432,7 @@ export function HubHome({
         ...(canViewSalePipeline
           ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
           : []),
-        { id: "working-schedule", label: "Lịch làm việc" },
+        ...(teachingOnly ? [] : [{ id: "working-schedule", label: "Lịch làm việc" }]),
       ];
 
   const kpis = [

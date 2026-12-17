@@ -20,7 +20,7 @@ enum AdminRole {
   ACCOUNTANT
   /// Full panel except /admin and /admin/accounts.
   LEADER
-  /// Teacher — dashboard overview (no chats), academic lookup, working schedule and IT Tickets.
+  /// Teacher: dashboard overview, assigned classes, schedule and IT Tickets.
   TEACHER
   /// Teaching assistant — same limited panel scope as Teacher.
   TA
@@ -30,6 +30,105 @@ enum AdminAuthEventType {
   LOGIN
   LOGOUT
   LOGIN_FAILED
+}
+
+model TeachingIdentity {
+  name String
+  scope String
+  userId String
+  assignedBy String
+  updatedAt DateTime @updatedAt
+  @@id([name, scope])
+}
+
+model ClassAssignment {
+  id String @id
+  branch String
+  code String
+  profileId String
+  staff Json
+  grants Json
+  active Boolean @default(true)
+  mode String
+  observedAt DateTime
+  dataAt DateTime?
+  openedAt DateTime?
+  snapshot Json?
+  issue String?
+  @@unique([branch,profileId])
+  @@index([branch,active,observedAt])
+  @@index([active,openedAt])
+}
+
+model ClassSession {
+  classId String
+  unit String
+  locked Boolean @default(false)
+  edition Int @default(0)
+  reason String?
+  @@id([classId,unit])
+}
+
+model ClassDraft {
+  classId String @id
+  patches Json
+  updatedAt DateTime @updatedAt
+}
+
+model ClassSyncJob {
+  id String @id @default(cuid())
+  branch String
+  classId String
+  actor String
+  kind String
+  state String @default("PENDING")
+  payload Json
+  attempts Int @default(0)
+  availableAt DateTime @default(now())
+  lease String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([branch,state,availableAt])
+  @@index([classId,state])
+}
+
+model ClassPublication {
+  id String @id @default(cuid())
+  classId String
+  unit String
+  edition Int
+  actor String
+  snapshot Json
+  createdAt DateTime @default(now())
+  @@unique([classId,unit,edition])
+  @@index([classId,createdAt])
+}
+
+model ClassDelivery {
+  publicationId String
+  recipient String
+  channel String
+  state String
+  detail String
+  updatedAt DateTime @updatedAt
+  @@id([publicationId,recipient,channel])
+  @@index([state,updatedAt])
+}
+
+model ClassAuditLog {
+  id String @id @default(cuid())
+  classId String
+  actor String
+  action String
+  detail Json
+  createdAt DateTime @default(now())
+  @@index([classId,createdAt])
+}
+
+model ClassWebRequest {
+  branch String @id
+  directoryAt DateTime?
+  nonces Json
 }
 
 enum PlacementBranch {

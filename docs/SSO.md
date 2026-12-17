@@ -6,7 +6,7 @@ Admin Panel uses a local login form against its own Postgres `AdminUser` table.
 Successful login sets `wewin_session` (HMAC-SHA256, same shape as IELTS).
 
 `TEACHER` and `TA` can sign in, with access limited to the dashboard overview (`/`, no chats tab),
-academic lookup (`/academic`), working schedule (`/working-schedule`) and IT Tickets
+assigned classes (`/my-classes`), working schedule (`/working-schedule`) and IT Tickets
 (`/tickets`). Other panel pages redirect home; product data APIs and SSO bridges return
 403. Own password/avatar and ticket sidebar notices remain available.
 
