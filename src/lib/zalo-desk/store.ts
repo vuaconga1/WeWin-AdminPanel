@@ -158,27 +158,24 @@ const existingMessageSelect = {
   fromName: true,
 } as const;
 
-async function findExistingByZaloMsgId(zaloMsgId: string) {
-  return prisma.zaloDeskMessage.findUnique({
-    where: { zaloMsgId },
-    select: {
-      ...existingMessageSelect,
-      conversationId: true,
-      conversation: { select: { accountId: true, threadId: true } },
-    },
-  });
-}
-
-/** A client ID can repeat in other threads, even under the same login. */
-async function findExistingByCliMsgId(accountId: string, threadId: string, cliMsgId: string) {
+async function findStoredMessage(conversationId: string, zaloMsgId?: string | null, cliMsgId?: string | null) {
+  if (zaloMsgId) {
+    const match = await prisma.zaloDeskMessage.findUnique({
+      where: { conversationId_zaloMsgId: { conversationId, zaloMsgId } },
+      select: existingMessageSelect,
+    });
+    if (match) return match;
+  }
+  if (!cliMsgId) return null;
   return prisma.zaloDeskMessage.findFirst({
-    where: {
-      cliMsgId,
-      conversation: { accountId, threadId },
-    },
+    where: { conversationId, cliMsgId, ...(zaloMsgId ? { zaloMsgId: null } : {}) },
     select: existingMessageSelect,
     orderBy: { sentAt: "desc" },
   });
+}
+
+function isUniqueConflict(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "P2002";
 }
 
 /**
@@ -320,44 +317,6 @@ export async function upsertInboundMessage(input: {
   const countAsUnread = input.countAsUnread !== false;
   const silent = Boolean(input.silent);
 
-  let byGlobal = input.zaloMsgId ? await findExistingByZaloMsgId(input.zaloMsgId) : null;
-  if (byGlobal && (byGlobal.conversation.accountId !== input.accountId ||
-      byGlobal.conversation.threadId !== input.threadId)) {
-    // Global IDs are unique across Desk slots. Never update a different slot's copy.
-    if (!input.cliMsgId) return "unchanged";
-    byGlobal = null;
-    input = { ...input, zaloMsgId: undefined };
-  }
-  const existing = byGlobal ?? (input.cliMsgId
-    ? await findExistingByCliMsgId(input.accountId, input.threadId, input.cliMsgId)
-    : null);
-  if (existing) {
-    const updated = await backfillExistingMessage(existing, {
-      mediaUrl: input.mediaUrl,
-      mediaType: input.mediaType,
-      zaloMsgId: input.zaloMsgId,
-      cliMsgId: input.cliMsgId,
-      body: input.body,
-      fromName: input.fromName,
-      isSelf: input.isSelf,
-    });
-    if (updated && !silent && input.mediaUrl) {
-      const fresh = await prisma.zaloDeskMessage.findUnique({
-        where: { id: existing.id },
-        include: { conversation: true },
-      });
-      if (fresh && fresh.conversation.accountId === input.accountId &&
-          fresh.conversation.threadId === input.threadId) {
-        publishDeskMessageNew({
-          conversationId: fresh.conversationId,
-          conversation: toConversationDto(fresh.conversation),
-          message: toMessageDto(fresh),
-        });
-      }
-    }
-    return updated ? "updated" : "unchanged";
-  }
-
   const avatarUrl = input.avatarUrl?.trim() || undefined;
   const rawTitle = (input.title || "").trim();
   const isGroup = input.threadType === ZaloDeskThreadType.GROUP;
@@ -377,7 +336,7 @@ export async function upsertInboundMessage(input: {
           ? input.fromName.slice(0, 120)
           : null;
 
-  const existingConv = await prisma.zaloDeskConversation.findUnique({
+  let existingConv = await prisma.zaloDeskConversation.findUnique({
     where: {
       accountId_threadId: {
         accountId: input.accountId,
@@ -397,97 +356,51 @@ export async function upsertInboundMessage(input: {
         title: { equals: meaningfulTitle, mode: "insensitive" },
       },
       orderBy: { lastMessageAt: "desc" },
-      select: { id: true, lastMessageAt: true },
+      select: { id: true, lastMessageAt: true, title: true },
     });
-    if (sibling) {
-      const newer = input.sentAt.getTime() >= sibling.lastMessageAt.getTime();
-      const conversation = await prisma.zaloDeskConversation.update({
-        where: { id: sibling.id },
-        data: {
-          ...(newer
-            ? { lastMessageAt: input.sentAt, lastPreview: preview }
-            : {}),
-          unreadCount:
-            direction === ZaloDeskMsgDirection.IN && countAsUnread
-              ? { increment: 1 }
-              : undefined,
-        },
-      });
-      const message = await prisma.zaloDeskMessage.create({
-        data: {
-          conversationId: conversation.id,
-          zaloMsgId: input.zaloMsgId || null,
-          cliMsgId: input.cliMsgId || null,
-          direction,
-          fromId: input.fromId,
-          fromName: input.fromName,
-          body: input.body,
-          mediaUrl: input.mediaUrl || null,
-          mediaType: input.mediaType || null,
-          sentAt: input.sentAt,
-        },
-      });
-      if (!silent) {
-        const convDto = toConversationDto(conversation);
-        publishDeskConversationUpsert(convDto);
-        publishDeskMessageNew({
-          conversationId: conversation.id,
-          message: toMessageDto(message),
-          conversation: convDto,
-        });
-      }
-      return "inserted";
-    }
+    existingConv = sibling;
   }
 
-  const isNewer =
-    !existingConv || input.sentAt.getTime() >= existingConv.lastMessageAt.getTime();
-
-  const createTitle = isGroup
-    ? meaningfulTitle ||
-      (existingConv?.title &&
-      existingConv.title !== input.threadId &&
-      existingConv.title !== input.fromName
-        ? existingConv.title
-        : null) ||
-      input.threadId
-    : meaningfulTitle ||
-      (!input.isSelf ? input.fromName : null) ||
-      existingConv?.title ||
-      input.threadId;
-
-  const conversation = await prisma.zaloDeskConversation.upsert({
-    where: {
-      accountId_threadId: {
-        accountId: input.accountId,
-        threadId: input.threadId,
-      },
-    },
+  // Resolve aliases before deduplication. A shared group message belongs to
+  // each participating nick, even when the phone provides no client ID.
+  const conversation = existingConv ?? await prisma.zaloDeskConversation.upsert({
+    where: { accountId_threadId: { accountId: input.accountId, threadId: input.threadId } },
     create: {
       accountId: input.accountId,
       threadId: input.threadId,
       threadType: input.threadType,
-      title: String(createTitle).slice(0, 120),
+      title: (meaningfulTitle || (!isGroup && !input.isSelf && input.fromName) || input.threadId).slice(0, 120),
       avatarUrl: avatarUrl ?? null,
       lastMessageAt: input.sentAt,
       lastPreview: preview,
-      unreadCount:
-        direction === ZaloDeskMsgDirection.IN && countAsUnread ? 1 : 0,
+      unreadCount: 0,
     },
-    update: {
-      ...(meaningfulTitle ? { title: meaningfulTitle } : {}),
-      avatarUrl: avatarUrl ? avatarUrl : undefined,
-      ...(isNewer
-        ? { lastMessageAt: input.sentAt, lastPreview: preview }
-        : {}),
-      unreadCount:
-        direction === ZaloDeskMsgDirection.IN && countAsUnread
-          ? { increment: 1 }
-          : undefined,
-    },
+    update: { threadType: input.threadType },
+    select: { id: true, lastMessageAt: true, title: true },
   });
 
-  const message = await prisma.zaloDeskMessage.create({
+  const lookup = () => findStoredMessage(conversation.id, input.zaloMsgId, input.cliMsgId);
+  async function enrich(existing: NonNullable<Awaited<ReturnType<typeof lookup>>>) {
+    const updated = await backfillExistingMessage(existing, input);
+    if (updated && !silent && input.mediaUrl) {
+      const fresh = await prisma.zaloDeskMessage.findUnique({
+        where: { id: existing.id },
+        include: { conversation: true },
+      });
+      if (fresh && fresh.conversationId === conversation.id && fresh.conversation.accountId === input.accountId) {
+        publishDeskMessageNew({
+          conversationId: fresh.conversationId,
+          conversation: toConversationDto(fresh.conversation),
+          message: toMessageDto(fresh),
+        });
+      }
+    }
+    return updated ? "updated" as const : "unchanged" as const;
+  }
+  const existing = await lookup();
+  if (existing) return enrich(existing);
+
+  const create = prisma.zaloDeskMessage.create({
     data: {
       conversationId: conversation.id,
       zaloMsgId: input.zaloMsgId || null,
@@ -501,6 +414,35 @@ export async function upsertInboundMessage(input: {
       sentAt: input.sentAt,
     },
   });
+  let message: ZaloDeskMessage;
+  try {
+    // Roll back the unread increment if another listener wins this insert.
+    // A late historical row must never replace a newer live preview.
+    const bump = direction === ZaloDeskMsgDirection.IN && countAsUnread;
+    const newer = input.sentAt >= conversation.lastMessageAt;
+    if (bump || newer) {
+      [message] = await prisma.$transaction([
+        create,
+        ...(bump ? [prisma.zaloDeskConversation.update({
+          where: { id: conversation.id }, data: { unreadCount: { increment: 1 } }, select: { id: true },
+        })] : []),
+        ...(newer ? [prisma.zaloDeskConversation.updateMany({
+          where: { id: conversation.id, lastMessageAt: { lte: input.sentAt } },
+          data: {
+            lastMessageAt: input.sentAt, lastPreview: preview,
+            title: meaningfulTitle || undefined, avatarUrl,
+          },
+        })] : []),
+      ]);
+    } else {
+      message = await create;
+    }
+  } catch (error) {
+    if (!input.zaloMsgId || !isUniqueConflict(error)) throw error;
+    const winner = await lookup();
+    if (!winner) throw error;
+    return enrich(winner);
+  }
 
   if (
     input.threadType === ZaloDeskThreadType.USER &&
@@ -563,91 +505,43 @@ export async function recordOutboundMessage(input: {
   const sentAt = input.sentAt ?? new Date();
   const preview = input.body.slice(0, 500);
 
-  const convMeta = await prisma.zaloDeskConversation.findUnique({
-    where: { id: input.conversationId },
-    select: { accountId: true, threadId: true },
-  });
-
-  if (input.zaloMsgId) {
-    const existing = await findExistingByZaloMsgId(input.zaloMsgId);
-    if (existing && existing.conversationId !== input.conversationId) {
-      input = { ...input, zaloMsgId: null };
-    } else if (existing) {
-      await backfillExistingMessage(existing, {
-        mediaUrl: input.mediaUrl || undefined,
-        mediaType: input.mediaType || undefined,
-        zaloMsgId: input.zaloMsgId || undefined,
-        cliMsgId: input.cliMsgId || undefined,
-        body: input.body,
-        isSelf: true,
+  const lookup = () => findStoredMessage(input.conversationId, input.zaloMsgId, input.cliMsgId);
+  let existing = await lookup();
+  let message: ZaloDeskMessage | undefined;
+  if (!existing) {
+    try {
+      message = await prisma.zaloDeskMessage.create({
+        data: {
+          conversationId: input.conversationId,
+          zaloMsgId: input.zaloMsgId || null,
+          cliMsgId: input.cliMsgId || null,
+          direction: ZaloDeskMsgDirection.OUT,
+          fromId: input.fromId,
+          fromName: input.fromName,
+          body: input.body,
+          mediaUrl: input.mediaUrl || null,
+          mediaType: input.mediaType || null,
+          sentAt,
+        },
       });
-      const conversation = await prisma.zaloDeskConversation.update({
-        where: { id: input.conversationId },
-        data: { lastMessageAt: sentAt, lastPreview: preview },
-      });
-      const message = await prisma.zaloDeskMessage.findUniqueOrThrow({
-        where: { id: existing.id },
-      });
-      const convDto = toConversationDto(conversation);
-      const msgDto = toMessageDto(message);
-      publishDeskConversationUpsert(convDto);
-      publishDeskMessageNew({
-        conversationId: conversation.id,
-        message: msgDto,
-        conversation: convDto,
-      });
-      return { message: msgDto, conversation: convDto };
+    } catch (error) {
+      if (!input.zaloMsgId || !isUniqueConflict(error)) throw error;
+      existing = await lookup();
+      if (!existing) throw error;
     }
   }
-
-  if (input.cliMsgId && convMeta?.accountId) {
-    const existing = await findExistingByCliMsgId(
-      convMeta.accountId,
-      convMeta.threadId,
-      input.cliMsgId,
-    );
-    if (existing) {
-      await backfillExistingMessage(existing, {
-        mediaUrl: input.mediaUrl || undefined,
-        mediaType: input.mediaType || undefined,
-        zaloMsgId: input.zaloMsgId || undefined,
-        cliMsgId: input.cliMsgId || undefined,
-        body: input.body,
-        isSelf: true,
-      });
-      const conversation = await prisma.zaloDeskConversation.update({
-        where: { id: input.conversationId },
-        data: { lastMessageAt: sentAt, lastPreview: preview },
-      });
-      const message = await prisma.zaloDeskMessage.findUniqueOrThrow({
-        where: { id: existing.id },
-      });
-      const convDto = toConversationDto(conversation);
-      const msgDto = toMessageDto(message);
-      publishDeskConversationUpsert(convDto);
-      publishDeskMessageNew({
-        conversationId: conversation.id,
-        message: msgDto,
-        conversation: convDto,
-      });
-      return { message: msgDto, conversation: convDto };
-    }
-  }
-
-  const message = await prisma.zaloDeskMessage.create({
-    data: {
-      conversationId: input.conversationId,
-      zaloMsgId: input.zaloMsgId || null,
-      cliMsgId: input.cliMsgId || null,
-      direction: ZaloDeskMsgDirection.OUT,
-      fromId: input.fromId,
-      fromName: input.fromName,
+  if (existing) {
+    await backfillExistingMessage(existing, {
+      mediaUrl: input.mediaUrl || undefined,
+      mediaType: input.mediaType || undefined,
+      zaloMsgId: input.zaloMsgId || undefined,
+      cliMsgId: input.cliMsgId || undefined,
       body: input.body,
-      mediaUrl: input.mediaUrl || null,
-      mediaType: input.mediaType || null,
-      sentAt,
-    },
-  });
+      isSelf: true,
+    });
+    message = await prisma.zaloDeskMessage.findUniqueOrThrow({ where: { id: existing.id } });
+  }
+  if (!message) throw new Error("MESSAGE_NOT_STORED");
 
   const conversation = await prisma.zaloDeskConversation.update({
     where: { id: input.conversationId },
@@ -691,6 +585,7 @@ export async function purgeAccountDeskData(accountId: string): Promise<number> {
       lastCatchUpInserted: null,
       lastPhoneSyncAt: null,
       lastPhoneSyncInserted: null,
+      phoneSyncFromSeqId: null,
     },
   });
   // Detach CRM rows from this slot so they are not shown as this nick's book.

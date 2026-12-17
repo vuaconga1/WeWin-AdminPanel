@@ -613,6 +613,8 @@ model ZaloDeskAccount {
   lastPhoneSyncAt DateTime?
   /// Rows inserted by the last phone backup import.
   lastPhoneSyncInserted Int?
+  /// Safe lower bound from the last completely imported mobile transfer.
+  phoneSyncFromSeqId BigInt?
   createdById   String?
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
@@ -695,7 +697,7 @@ model ZaloDeskMessage {
   sentAt         DateTime
   createdAt      DateTime            @default(now())
 
-  @@unique([zaloMsgId])
+  @@unique([conversationId, zaloMsgId])
   @@index([conversationId, sentAt])
   @@index([sentAt])
   /// Fallback dedup when zaloMsgId is missing (outbound-before-echo / self from phone).
