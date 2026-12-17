@@ -12,7 +12,7 @@ Dùng khi onboard agent / review PR performance. Chi tiết cấu trúc: [`PROJE
 | Mục | Trạng thái | Ghi chú |
 |---|---|---|
 | Root `layout.tsx` không DB/auth nặng | Done | Chỉ font + `NavigationProgress` |
-| Session HMAC, không query DB mỗi nav | Done | `src/lib/session.ts` |
+| Session HMAC và quyền hiện tại | Done | `src/lib/session.ts` đọc tài khoản và cấu hình Workspace theo khóa chính, dùng React cache trong request |
 | `cachedFetch` dashboard / product panels | Done | TTL 30–45s |
 | `cachedFetch` workspace board | Done | Description hydrate riêng |
 | `cachedFetch` tickets / auth-logs | Done | Invalidate sau mutate; danh sách tài khoản đọc `no-store`, refresh khi focus/visible và sau CRUD |

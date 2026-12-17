@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { useAllowedTab } from "@/hooks/use-allowed-tab";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -60,14 +60,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "archive", label: "Lưu trữ theo tháng" },
 ];
 
-function parseTicketTab(value: string | null): Tab {
-  if (value === "all" || value === "bugs" || value === "features" || value === "archive") {
-    return value;
-  }
-  return "all";
-}
-
-type Props = { isAdmin: boolean; reporterName: string };
+type Props = { allowed: string[]; isAdmin: boolean; reporterName: string };
 
 /** Shift a "YYYY-MM" value by `delta` months. Empty or invalid falls back to the current month. */
 function shiftMonth(value: string, delta: number): string {
@@ -88,26 +81,9 @@ type DialogState =
   | { type: "bug-detail"; id: string }
   | { type: "feature"; feature: FeatureItem | null };
 
-export function TicketsApp({ isAdmin, reporterName }: Props) {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const tabParam = searchParams.get("tab");
-  const [tab, setTab] = useState<Tab>(() => parseTicketTab(tabParam));
-  const changeTab = useCallback(
-    (next: Tab) => {
-      setTab(next);
-      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
-    },
-    [pathname],
-  );
-
-  useEffect(() => {
-    const next = parseTicketTab(tabParam);
-    if (next !== tab) setTab(next);
-    if (tabParam !== next) {
-      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
-    }
-  }, [tabParam, tab, pathname]);
+export function TicketsApp({ allowed, isAdmin, reporterName }: Props) {
+  const [tab, changeTab] = useAllowedTab<Tab>(allowed);
+  const canReadBugs = allowed.includes("bugs");
   const [month, setMonth] = useState(vnCurrentMonth());
   const [team, setTeam] = useState("");
   const [status, setStatus] = useState("");
@@ -130,7 +106,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
   // Visiting /tickets marks new bug tickets as seen for the sidebar badge
   // (does not require resolving tickets).
   useEffect(() => {
-    if (bugsSeenRef.current) return;
+    if (!canReadBugs || bugsSeenRef.current) return;
     bugsSeenRef.current = true;
     void (async () => {
       try {
@@ -140,7 +116,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
         bugsSeenRef.current = false;
       }
     })();
-  }, []);
+  }, [canReadBugs]);
 
   // Debounce free-text search so we do not hit the API on every keystroke.
   useEffect(() => {
@@ -160,8 +136,8 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
     return p;
   }, [month, team, status, q]);
 
-  const needBugs = tab === "all" || tab === "bugs";
-  const needFeatures = tab === "all" || tab === "features";
+  const needBugs = (tab === "all" || tab === "bugs") && canReadBugs;
+  const needFeatures = (tab === "all" || tab === "features") && allowed.includes("features");
 
   useEffect(() => {
     if (!needBugs && !needFeatures && tab !== "archive") return;
@@ -316,7 +292,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
       <PanelTopbar
         kicker="IT Help Desk"
         ariaLabel="Khu vực IT Help Desk"
-        tabs={TABS.map((item) => ({
+        tabs={TABS.filter(item => allowed.includes(item.id)).map((item) => ({
           ...item,
           badge:
             item.id === "features" && features ? features.unread : undefined,
@@ -328,7 +304,10 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
       />
 
       <div className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-5 sm:p-6">
-      {tab !== "archive" ? (
+      {tab === "all" && !needBugs && !needFeatures && (
+        <p className="rounded-xl bg-white p-5 text-sm text-zinc-600">Bạn chưa được cấp quyền xem Bug Tickets hoặc Tính năng mới.</p>
+      )}
+      {needBugs || needFeatures ? (
         <div className="flex flex-wrap gap-2 rounded-xl border border-wewin-border bg-white p-3 shadow-sm">
           <div className="inline-flex w-full min-w-0 items-center gap-1 sm:w-auto">
             <button
@@ -739,6 +718,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                 <button
                   type="button"
                   className={ghostBtn}
+                  hidden={allowed.length === 1}
                   onClick={() => {
                     setMonth(m.month);
                     setTeam("");
@@ -746,7 +726,7 @@ export function TicketsApp({ isAdmin, reporterName }: Props) {
                     setSearchInput("");
                     setQ("");
                     setPage(1);
-                    changeTab("all");
+                    changeTab((allowed.find(key => key !== "archive") ?? "archive") as Tab);
                   }}
                 >
                   Xem tháng

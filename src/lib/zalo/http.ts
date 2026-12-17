@@ -20,7 +20,7 @@ export async function requireZaloApi(): Promise<
   | { ok: true; user: SessionUser }
   | { ok: false; response: NextResponse }
 > {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ page: "zalo.oa" });
   if (!auth.ok) {
     return { ok: false, response: jsonError(auth.code, auth.status) };
   }

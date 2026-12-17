@@ -1,0 +1,1 @@
+ALTER TABLE "AdminUser" ADD COLUMN "grantedPages" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

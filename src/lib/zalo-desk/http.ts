@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import type { SessionUser } from "@/lib/session";
 import { requirePanelApi } from "@/lib/api-auth";
@@ -17,7 +18,7 @@ export async function requireZaloDeskApi(): Promise<
   if (!auth.ok) {
     return { ok: false, response: jsonError(auth.code, auth.status) };
   }
-  if (!canAccessZaloDesk(auth.user.role)) {
+  if (!canAccessZaloDesk(auth.user.role) || !(canSee(auth.user, "zalo.xvnt") || canSee(auth.user, "zalo.ntl"))) {
     return { ok: false, response: jsonError("ZALO_DESK_FORBIDDEN", 403) };
   }
   return { ok: true, user: auth.user };

@@ -1,3 +1,4 @@
+import { canSee, tabsFor } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { notFound, redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
@@ -86,6 +87,7 @@ export default async function ProductAdminPage({ params, searchParams }: Props) 
   const user = await requirePanelPage(
     ieltsTab === "cambridge" ? CAMBRIDGE_PLACEMENT_ADMIN_HREF : product.href,
   );
+  if (ieltsTab === "ielts" && !canSee(user, "ielts.ielts")) redirect(CAMBRIDGE_PLACEMENT_ADMIN_HREF);
   const products = listProducts();
   const publicSiteUrl = getProductPublicSiteUrl(product.id);
 
@@ -94,6 +96,7 @@ export default async function ProductAdminPage({ params, searchParams }: Props) 
     return (
       <AdminShell user={user} products={products} active={product.id}>
         <DailyTalkPanel
+          allowed={tabsFor(user, "dailytalk")}
           title="DailyTalk · Quản trị"
           lead={product.descriptionVi}
           publicSiteUrl={publicSiteUrl}
@@ -116,7 +119,7 @@ export default async function ProductAdminPage({ params, searchParams }: Props) 
       <VstepPanel title="Lịch sử làm bài · VSTEP" lead={product.descriptionVi} />
     );
   } else if (product.id === "ielts") {
-    history = <IeltsPlacementTabs tab={ieltsTab ?? "ielts"} />;
+    history = <IeltsPlacementTabs allowed={tabsFor(user, "ielts")} tab={ieltsTab ?? "ielts"} />;
   } else {
     history = (
       <PlacementPanel

@@ -94,8 +94,9 @@ function EmptyBlock({ message }: { message: string }) {
   );
 }
 
-export function ContractsApp() {
-  const [tab, setTab] = useState<Tab>("overview");
+export function ContractsApp({ allowed }: { allowed: string[] }) {
+  const [activeTab, setTab] = useState<Tab>(allowed[0] as Tab);
+  const tab = allowed.includes(activeTab) ? activeTab : allowed[0];
   const [range, setRange] = useState<Range>("30d");
   const [query, setQuery] = useState("");
 
@@ -130,7 +131,7 @@ export function ContractsApp() {
                 ["contracts", "Hợp đồng"],
                 ["partners", "Đối tác"],
               ] as const
-            ).map(([id, label]) => {
+            ).filter(([id]) => allowed.includes(id)).map(([id, label]) => {
               const active = tab === id;
               return (
                 <button
@@ -171,7 +172,7 @@ export function ContractsApp() {
         </div>
       </div>
 
-      {tab === "overview" ? <OverviewTab onOpenTab={setTab} /> : null}
+      {tab === "overview" ? <OverviewTab allowed={allowed} onOpenTab={setTab} /> : null}
 
       {tab === "contracts" ? (
         <ListPanel
@@ -200,7 +201,7 @@ export function ContractsApp() {
   );
 }
 
-function OverviewTab({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
+function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (tab: Tab) => void }) {
   return (
     <>
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -240,7 +241,7 @@ function OverviewTab({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
             </div>
             <button
               type="button"
-              onClick={() => onOpenTab("contracts")}
+              hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
               className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-accent-blue hover:underline"
             >
               Xem tất cả
@@ -274,7 +275,7 @@ function OverviewTab({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
             </div>
             <button
               type="button"
-              onClick={() => onOpenTab("contracts")}
+              hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
               className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-accent-blue hover:underline"
             >
               Xem tất cả
@@ -291,7 +292,7 @@ function OverviewTab({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
             </h2>
           </div>
           <div className="grid grid-cols-2 gap-3 p-4">
-            {QUICK_ACTIONS.map((action) => (
+            {QUICK_ACTIONS.filter(action => action.id === "pdf" || allowed.includes(action.id === "partners" ? "partners" : "contracts")).map((action) => (
               <button
                 key={action.id}
                 type="button"
@@ -354,7 +355,7 @@ function OverviewTab({ onOpenTab }: { onOpenTab: (tab: Tab) => void }) {
           </ul>
           <button
             type="button"
-            onClick={() => onOpenTab("contracts")}
+            hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-wewin-navy hover:bg-wewin-accent-blue-bg"
           >
             <PencilLine className="h-4 w-4" aria-hidden />

@@ -30,7 +30,7 @@ async function parseId(ctx: RouteCtx) {
 }
 
 export async function HEAD(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return new NextResponse(null, {
       status: auth.status,
@@ -54,7 +54,7 @@ export async function HEAD(_request: Request, ctx: RouteCtx) {
 }
 
 export async function GET(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -82,7 +82,7 @@ export async function GET(_request: Request, ctx: RouteCtx) {
 }
 
 export async function POST(request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -150,7 +150,7 @@ export async function POST(request: Request, ctx: RouteCtx) {
 }
 
 export async function DELETE(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

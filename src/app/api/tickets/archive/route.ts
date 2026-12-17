@@ -5,7 +5,7 @@ import { listArchiveMonths } from "@/lib/tickets/service";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const { error } = await authPanel();
+  const { error } = await authPanel("archive");
   if (error) return error;
 
   try {

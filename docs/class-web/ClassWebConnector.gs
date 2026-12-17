@@ -37,8 +37,8 @@ function cwHash_(x) {
 }
 function cwConfig_() {
   cwCheck_(
-    Session.getEffectiveUser().getEmail().toLowerCase() === "it@wewin.edu.vn",
-    "Chỉ tài khoản IT chạy Connector.",
+    Session.getEffectiveUser().getEmail().toLowerCase() === "wewineduca@gmail.com",
+    "Chỉ tài khoản wewineduca@gmail.com chạy Connector.",
   );
   const p = PropertiesService.getScriptProperties(),
     get = (k) => cwText_(p.getProperty("CLASS_WEB_" + k)),

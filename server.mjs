@@ -9,6 +9,7 @@ import { parse } from "node:url";
 import { createRequire } from "node:module";
 import { parse as parseCookie } from "cookie";
 import next from "next";
+import { PrismaClient } from "@prisma/client";
 import { Server as SocketServer } from "socket.io";
 
 // @next/env is CJS — load before Next/Socket handshake auth reads SESSION_SECRET.
@@ -78,7 +79,7 @@ function decodeSession(token) {
 }
 
 function attachAuth(io, roleAllowlist) {
-  io.use((socket, nextAuth) => {
+  io.use(async (socket, nextAuth) => {
     try {
       const raw = socket.request.headers.cookie || "";
       const cookies = parseCookie(raw);
@@ -92,7 +93,20 @@ function attachAuth(io, roleAllowlist) {
         nextAuth(new Error("UNAUTHORIZED"));
         return;
       }
-      if (roleAllowlist && !roleAllowlist.has(user.role)) {
+      const db = globalThis.prisma ??= new PrismaClient();
+      const account = await db.adminUser.findUnique({
+        where: { id: user.id }, select: { role: true, campus: true, hiddenPages: true },
+      });
+      if (!account || !roleAllowlist.has(account.role)) {
+        nextAuth(new Error("FORBIDDEN"));
+        return;
+      }
+      Object.assign(user, account);
+      const hidden = new Set(account.hiddenPages);
+      const desk = ["XVNT", "NTL"].some(branch =>
+        (user.role === "ADMIN" || account.campus === branch) && !hidden.has("zalo." + branch.toLowerCase()));
+      if ((roleAllowlist === ZALO_ROLES && hidden.has("zalo.oa")) ||
+          (roleAllowlist === ZALO_DESK_ROLES && !desk)) {
         nextAuth(new Error("FORBIDDEN"));
         return;
       }
@@ -113,9 +127,9 @@ function attachSidebarNotices(io) {
   notices.on("connection", socket => {
     const { id, role } = socket.data.user;
     void socket.join(`user:${id}`);
-    if (ZALO_ROLES.has(role)) void socket.join("zalo");
-    if (role === "ADMIN") void socket.join("desk:admin");
-    if (role === "OFFICE") void socket.join(`desk:office:${id}`);
+    const hidden = new Set(socket.data.user.hiddenPages);
+    if (["bugs", "features"].some(tab => !hidden.has("tickets." + tab))) void socket.join("tickets");
+    if (ZALO_ROLES.has(role) && !hidden.has("zalo.oa")) void socket.join("zalo");
   });
 }
 

@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -8,7 +9,6 @@ import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
 import { defaultHomePath, isAdminRole } from "@/lib/session";
 import {
-  getZaloDeskCampus,
   canAccessZalo,
   canAccessZaloCampusSlots,
   canAccessZaloPersonalDesk,
@@ -52,11 +52,14 @@ export default async function ZaloPage({ searchParams }: PageProps) {
     oauthCallbackUrl: zaloOAuthCallbackUrl(),
     webhookUrl: zaloWebhookUrl(),
   };
-  const campus = await getZaloDeskCampus(user);
-  const canCampus = canAccessZaloCampusSlots(user.role) && (isAdminRole(user.role) || !!campus);
+  const canOa = canSee(user, "zalo.oa");
+  const xvnt = canSee(user, "zalo.xvnt");
+  const ntl = canSee(user, "zalo.ntl");
+  const campus = xvnt && ntl ? null : xvnt ? "XVNT" : ntl ? "NTL" : null;
+  const canCampus = canAccessZaloCampusSlots(user.role) && (xvnt || ntl);
   const canPersonalDesk = canAccessZaloPersonalDesk(user.role);
   const sp = await searchParams;
-  const initialTab = parseZaloHubTab(sp.tab, { canCampus, campus, canPersonalDesk });
+  const initialTab = parseZaloHubTab(sp.tab, { canOa, canCampus, campus, canPersonalDesk });
 
   return (
     <AdminShell
@@ -67,6 +70,7 @@ export default async function ZaloPage({ searchParams }: PageProps) {
       headerCenter={
         <Suspense fallback={null}>
           <ZaloHubTabs
+            canOa={canOa}
             canCampus={canCampus}
             campus={campus}
             canPersonalDesk={canPersonalDesk}
@@ -80,7 +84,9 @@ export default async function ZaloPage({ searchParams }: PageProps) {
       >
         <ZaloHub
           zalo={zalo}
+          canViewAccounts={canSee(user, "accounts")}
           isAdmin={isAdminRole(user.role)}
+          canOa={canOa}
           canCampus={canCampus}
           campus={campus}
           canPersonalDesk={canPersonalDesk}

@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
@@ -20,7 +21,7 @@ export default async function AdminLogsPage() {
 
   return (
     <AdminShell user={user} products={products} active="admin">
-      <AdminAuthLogs />
+      <AdminAuthLogs canViewAccounts={canSee(user, "accounts")} />
     </AdminShell>
   );
 }

@@ -22,6 +22,7 @@ const TAB_ITEMS: TabItem[] = [
 ];
 
 type Props = {
+  canOa: boolean;
   canCampus: boolean;
   campus?: "NTL" | "XVNT" | null;
   canPersonalDesk: boolean;
@@ -29,6 +30,7 @@ type Props = {
 };
 
 export function ZaloHubTabs({
+  canOa,
   canCampus,
   campus,
   canPersonalDesk,
@@ -43,15 +45,16 @@ export function ZaloHubTabs({
   const tab = useMemo(
     () =>
       parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
+        canOa,
         canCampus,
         campus,
         canPersonalDesk,
       }),
-    [searchParams, initialTab, canCampus, campus, canPersonalDesk, defaultTab],
+    [searchParams, initialTab, canOa, canCampus, campus, canPersonalDesk, defaultTab],
   );
 
   const visibleTabs = TAB_ITEMS.filter((item) => {
-    if (item.kind === "oa") return true;
+    if (item.kind === "oa") return canOa;
     if (item.kind === "campus") return canCampus && (!campus || item.id === campus.toLowerCase());
     if (item.kind === "personal") return canPersonalDesk;
     return false;

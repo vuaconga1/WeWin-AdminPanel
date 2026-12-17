@@ -24,7 +24,7 @@ export function parseIeltsPlacementTab(
 }
 
 /** IELTS admin page switcher: IELTS placement vs Cambridge Placement Test. */
-export function IeltsPlacementTabs({ tab }: { tab: IeltsPlacementTab }) {
+export function IeltsPlacementTabs({ tab, allowed }: { tab: IeltsPlacementTab; allowed: string[] }) {
   const product = getProduct(tab);
   const title = `Kết quả Placement · ${product?.nameVi ?? "IELTS"}`;
   const lead = product?.descriptionVi;
@@ -36,7 +36,7 @@ export function IeltsPlacementTabs({ tab }: { tab: IeltsPlacementTab }) {
         aria-label="Nguồn Placement"
         className="inline-flex max-w-full flex-wrap gap-1 rounded-full border border-wewin-border bg-white p-1 shadow-sm"
       >
-        {TABS.map((item) => {
+        {TABS.filter(item => allowed.includes(item.id)).map((item) => {
           const active = item.id === tab;
           return (
             <Link

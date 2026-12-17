@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 
 /** Visiting /tickets marks new bug tickets as seen for the sidebar badge. */
 export async function POST(request: Request) {
-  const { user, error } = await authPanel();
+  const { user, error } = await authPanel("bugs");
   if (error) return error;
 
   const raw = (await request.json().catch(() => null)) ?? {};

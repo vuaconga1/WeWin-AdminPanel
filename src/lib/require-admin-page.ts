@@ -1,3 +1,4 @@
+import { canSee, firstPage, pageKey } from "@/lib/page-access";
 import { redirect } from "next/navigation";
 import { isTeachingRole, isTeachingAllowedPath } from "@/lib/roles";
 import {
@@ -27,6 +28,9 @@ export async function requirePanelPage(returnPath: string) {
     ) {
       redirect(defaultHomePath(user.role));
     }
+    if (!canSee(user, pageKey(returnPath)) && !(returnPath === "/" && !user.pages?.length)) {
+      redirect(firstPage(user));
+    }
     return user;
   }
 
@@ -47,6 +51,9 @@ export async function requirePanelPage(returnPath: string) {
 export async function requireAdminPage(returnPath: string) {
   const user = await getSessionUser();
   if (user && isAdminRole(user.role)) {
+    if (!canSee(user, pageKey(returnPath))) {
+      redirect(firstPage(user));
+    }
     return user;
   }
 

@@ -58,7 +58,7 @@ export async function actor(req: Request) {
       403,
     );
   }
-  const auth = await requirePanelApi({ allowTeaching: true });
+  const auth = await requirePanelApi({ allowTeaching: true, page: "my-classes" });
   if (!auth.ok) throw new Problem("Cần đăng nhập.", auth.status);
   const user = await userById(prisma, auth.user.id);
   requireThat(
@@ -69,7 +69,7 @@ export async function actor(req: Request) {
   return user;
 }
 export const userById = (tx: Db, id: string) =>
-  tx.adminUser.findUnique({ where: { id }, select: { id: true, role: true, fullName: true } });
+  tx.adminUser.findUnique({ where: { id }, select: { id: true, role: true, fullName: true, hiddenPages: true } });
 export const people = (tx: Db) =>
   tx.adminUser.findMany({
     where: { role: { in: ["TEACHER", "TA"] } },
@@ -115,8 +115,9 @@ export async function directory(tx: Db, branch?: string) {
 }
 export function canOpen(
   c: { active: boolean; observedAt: Date; staff: unknown; grants: unknown },
-  user: Actor,
+  user: Actor & { hiddenPages?: string[] },
 ) {
+  if (user.hiddenPages?.includes("my-classes")) return false;
   if (!c.active || !allowed(user.role) || Date.now() - c.observedAt.getTime() > 15 * 60000) return false;
   if (manages(user.role)) return true;
   const roles = (c.grants as Grants)[user.id];

@@ -14,7 +14,7 @@ import { consumeRateLimit } from "@/lib/simple-rate-limit";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const { error } = await authPanel();
+  const { error } = await authPanel("bugs");
   if (error) return error;
 
   const params = Object.fromEntries(new URL(request.url).searchParams);
@@ -31,7 +31,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { user, error } = await authPanel();
+  const { user, error } = await authPanel("bugs");
   if (error) return error;
 
   const limit = await consumeRateLimit({

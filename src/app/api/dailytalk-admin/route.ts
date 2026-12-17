@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { isTeachingRole } from "@/lib/roles";
 import { NextResponse } from "next/server";
 import {
@@ -12,7 +13,7 @@ import {
 
 export const runtime = "nodejs";
 
-const NO_STORE = { "Cache-Control": "private, max-age=30" };
+const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   try {
@@ -40,6 +41,9 @@ export async function GET(request: Request) {
       );
     }
 
+    if (!canSee(user, "dailytalk." + parsed.data.section)) {
+      return NextResponse.json({ code: "FORBIDDEN_ROLE" }, { status: 403, headers: NO_STORE });
+    }
     const result = await fetchDailyTalkAdmin(parsed.data);
     return NextResponse.json(result, { headers: NO_STORE });
   } catch (error) {

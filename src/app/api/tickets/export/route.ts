@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import {
   authPanel,
   handleError,
@@ -24,7 +25,7 @@ function vnDate(d: Date): string {
 }
 
 export async function GET(request: Request) {
-  const { error } = await authPanel();
+  const { user, error } = await authPanel("export");
   if (error) return error;
 
   const params = Object.fromEntries(new URL(request.url).searchParams);
@@ -32,7 +33,10 @@ export async function GET(request: Request) {
   if (!parsed.success) return invalidInput(parsed.error);
 
   try {
-    const { bugs, features } = await exportRows(parsed.data);
+    const { bugs, features } = await exportRows(parsed.data, {
+      bugs: canSee(user, "tickets.bugs"),
+      features: canSee(user, "tickets.features"),
+    });
     const rows: unknown[][] = [
       [
         "Loại",

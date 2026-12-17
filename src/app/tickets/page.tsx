@@ -1,3 +1,4 @@
+import { tabsFor } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
@@ -22,6 +23,7 @@ export default async function TicketsPage() {
   return (
     <AdminShell user={user} products={products} active="tickets">
       <TicketsApp
+        allowed={tabsFor(user, "tickets")}
         isAdmin={isAdminRole(user.role)}
         reporterName={user.fullName || user.username}
       />

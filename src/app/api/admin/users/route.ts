@@ -17,7 +17,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

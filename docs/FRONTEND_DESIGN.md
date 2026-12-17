@@ -124,7 +124,9 @@ Luôn hỗ trợ tiếng Việt (font đã load subset `vietnamese`).
 
 ### Sidebar nội dung (trên → dưới)
 
-Với `TEACHER` / `TA`, nav chỉ gồm **Trang chủ → Lớp của tôi → Lịch làm việc → IT Ticket**
+Tên người dùng trong bảng Tài khoản là liên kết đến trang Phân quyền. Nhóm checkbox theo trang sidebar, có trạng thái chọn một phần, số mục đã chọn, nhãn Cấp thêm và biểu tượng khóa. Nút Mặc định theo vai trò chỉ thay đổi bản nháp. Cần bấm Lưu phân quyền để áp dụng. Sidebar và tab lấy quyền hiệu lực từ máy chủ. Ẩn nhóm trống và chuyển tab bị khóa về tab được phép đầu tiên.
+
+Với `TEACHER` / `TA`, nav mặc định chỉ gồm **Tổng quan → Lịch làm việc → Học vụ → IT Tickets**
 (cả desktop và mobile). Tổng quan là dashboard `/?tab=placement` (không có tab Chat History, thẻ nền tảng không link); không render thông báo Workspace hoặc menu quản trị khác. Đổi mật khẩu, ảnh đại diện và
 đăng xuất vẫn dùng chung shell.
 

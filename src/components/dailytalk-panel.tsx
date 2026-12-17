@@ -16,6 +16,7 @@ import { cachedFetch, isCacheFresh, peekCache } from "@/lib/client-cache";
 const PANEL_TTL_MS = 30_000;
 
 type Props = {
+  allowed: string[];
   title?: string;
   lead?: string;
   /** DailyTalk public origin for deep-links (server-provided). */
@@ -66,12 +67,14 @@ function formatVnDateTime(iso: string | null | undefined): string {
 }
 
 export function DailyTalkPanel({
+  allowed,
   title = "DailyTalk · Quản trị",
   lead = "Dữ liệu từ dailytalk.wewin.edu.vn qua hub API",
   publicSiteUrl,
 }: Props) {
   const origin = (publicSiteUrl || "https://dailytalk.wewin.edu.vn").replace(/\/$/, "");
-  const [tab, setTab] = useState<DailyTalkSection>("overview");
+  const [activeTab, setTab] = useState<DailyTalkSection>(allowed[0] as DailyTalkSection);
+  const tab = allowed.includes(activeTab) ? activeTab : allowed[0];
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const [from, setFrom] = useState("");
@@ -182,7 +185,7 @@ export function DailyTalkPanel({
         aria-label="DailyTalk admin"
         className="flex min-w-0 flex-wrap gap-1.5 border-b-2 border-wewin-navy/80 pb-px"
       >
-        {TABS.map((t) => {
+        {TABS.filter(item => allowed.includes(item.id)).map((t) => {
           const active = t.id === tab;
           return (
             <button
@@ -278,6 +281,7 @@ export function DailyTalkPanel({
         <>
           {tab === "overview" && overview && (
             <OverviewView
+              canOpenLearners={allowed.includes("learners")}
               overview={overview}
               onSupportClick={() => {
                 setFilter("support");
@@ -307,11 +311,13 @@ export function DailyTalkPanel({
 }
 
 function OverviewView({
+  canOpenLearners,
   overview,
   onSupportClick,
   onFilterClick,
   origin,
 }: {
+  canOpenLearners: boolean;
   overview: DailyTalkOverview;
   onSupportClick: () => void;
   onFilterClick: (filter: string) => void;
@@ -331,7 +337,7 @@ function OverviewView({
           <button
             key={label}
             type="button"
-            onClick={() => onFilterClick(filter)}
+            disabled={!canOpenLearners} onClick={() => onFilterClick(filter)}
             className="rounded-2xl border border-wewin-border bg-white p-4 text-left shadow-sm transition hover:border-wewin-navy/40"
           >
             <strong className="block text-[25px] text-wewin-navy">{value}</strong>
@@ -343,7 +349,7 @@ function OverviewView({
       <article className="min-w-0 overflow-x-auto rounded-2xl border border-wewin-border bg-white p-4 shadow-sm sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold text-wewin-navy">Học viên cần hỗ trợ ngay</h3>
-          <button type="button" onClick={onSupportClick} className="text-sm font-semibold text-wewin-navy hover:underline">
+          <button type="button" hidden={!canOpenLearners} onClick={onSupportClick} className="text-sm font-semibold text-wewin-navy hover:underline">
             Xem tất cả
           </button>
         </div>

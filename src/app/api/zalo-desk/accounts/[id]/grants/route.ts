@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { canManageZaloDeskGrants } from "@/lib/zalo-desk/access";
+import { assertAccountAccess, canManageZaloDeskGrants } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import {
   grantsPutBodySchema,
@@ -20,6 +20,8 @@ export async function GET(_request: Request, ctx: Ctx) {
   }
 
   const { id } = await ctx.params;
+  const access = await assertAccountAccess(auth.user, id);
+  if (!access.ok) return jsonError(access.code, access.status);
   if (!zaloDeskAccountIdSchema.safeParse(id).success) {
     return jsonError("INVALID_ID", 400);
   }
@@ -70,6 +72,8 @@ export async function PUT(request: Request, ctx: Ctx) {
   }
 
   const { id } = await ctx.params;
+  const access = await assertAccountAccess(auth.user, id);
+  if (!access.ok) return jsonError(access.code, access.status);
   if (!zaloDeskAccountIdSchema.safeParse(id).success) {
     return jsonError("INVALID_ID", 400);
   }

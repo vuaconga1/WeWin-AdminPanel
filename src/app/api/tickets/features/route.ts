@@ -13,7 +13,7 @@ import { createFeature, listFeatures } from "@/lib/tickets/service";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const { user, error } = await authPanel();
+  const { user, error } = await authPanel("features");
   if (error) return error;
 
   const params = Object.fromEntries(new URL(request.url).searchParams);
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
 
 /** Publish an announcement — ADMIN (IT) only. */
 export async function POST(request: Request) {
-  const { user, error } = await authAdmin();
+  const { user, error } = await authAdmin("features");
   if (error) return error;
 
   const raw = await request.json().catch(() => null);

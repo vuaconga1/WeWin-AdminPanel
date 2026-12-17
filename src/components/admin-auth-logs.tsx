@@ -48,7 +48,7 @@ function formatWhen(iso: string) {
   });
 }
 
-export function AdminAuthLogs() {
+export function AdminAuthLogs({ canViewAccounts }: { canViewAccounts: boolean }) {
   const [event, setEvent] = useState<"ALL" | AuthEventRow["event"]>("ALL");
   const [q, setQ] = useState("");
   const [draftQ, setDraftQ] = useState("");
@@ -133,7 +133,7 @@ export function AdminAuthLogs() {
               Theo dõi lịch sử đăng nhập, đăng xuất và lần đăng nhập thất bại
               của các tài khoản panel.
             </p>
-            <div className="mt-3">
+            {canViewAccounts && <div className="mt-3">
               <Link
                 href="/admin/accounts"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-wewin-border px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
@@ -141,7 +141,7 @@ export function AdminAuthLogs() {
                 <Users className="h-3.5 w-3.5" aria-hidden />
                 Quản lý tài khoản
               </Link>
-            </div>
+            </div>}
           </div>
         </div>
       </section>

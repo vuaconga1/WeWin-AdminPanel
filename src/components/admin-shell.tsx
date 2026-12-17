@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { canAccessWeWinAgent } from "@/lib/wewin-agent-access";
+import { canSee, pageKey } from "@/lib/page-access";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
@@ -187,7 +187,7 @@ export function AdminShell({
               : isMarketing
                 ? t(m, "accountStatusMarketing")
                 : t(m, "accountStatusOffice");
-  const navProducts = isAccountant || isTeaching ? [] : products;
+  const navProducts = products.filter(p => canSee(user, p.id));
   const initials =
     displayName
       .split(/\s+/)
@@ -208,6 +208,8 @@ export function AdminShell({
     noticeKind?: "workspace" | "tickets" | "zalo" | "product";
     key?: string;
   }) {
+    if (!canSee(user, pageKey(opts.href))) return null;
+    const prefetch = !isTeaching && (opts.href !== "/" || canSee(user, "home.placement"));
     const hint = noticeHint(opts.notice, opts.noticeKind);
     const count = noticeTotal(opts.notice);
     const title = hint ? `${opts.title} · ${hint}` : opts.title;
@@ -216,9 +218,9 @@ export function AdminShell({
         key={opts.key}
         href={opts.href}
         prefetch={false}
-        onMouseEnter={() => { if (!isTeaching) prefetchNavData(opts.href); }}
+        onMouseEnter={() => { if (prefetch) prefetchNavData(opts.href); }}
         onMouseLeave={() => cancelPrefetchNav(opts.href)}
-        onFocus={() => { if (!isTeaching) prefetchNavData(opts.href); }}
+        onFocus={() => { if (prefetch) prefetchNavData(opts.href); }}
         onBlur={() => cancelPrefetchNav(opts.href)}
         onClick={() => setOpen(false)}
         className={navItemClass(opts.itemActive)}
@@ -295,7 +297,7 @@ export function AdminShell({
                 noticeKind: "workspace",
               })
             : null}
-          {!isAccountant && (isAdmin || isAca || isLeader)
+          {canSee(user, "academic")
             ? renderNavItem({
                 href: "/academic",
                 itemActive: active === "academic",
@@ -342,7 +344,7 @@ export function AdminShell({
               })
             : null}
 
-          {canAccessWeWinAgent(user.role)
+          {canSee(user, "agent")
             ? renderNavItem({
                 href: "/wewin-agent",
                 itemActive: active === "wewin-agent",
@@ -368,7 +370,7 @@ export function AdminShell({
             </>
           ) : null}
 
-          {!compact && !isAccountant && !isTeaching ? (
+          {!compact && navProducts.length > 0 ? (
             <p className="mx-3 mt-4 mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
               {t(m, "navAdminProducts")}
             </p>
@@ -428,7 +430,7 @@ export function AdminShell({
             {headerCenter}
           </div>
 
-          {!isTeaching ? <PanelTaskNotifications /> : null}
+          {canSee(user, "workspace.my-tasks") ? <PanelTaskNotifications /> : null}
 
           <div className="hidden items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/90 md:inline-flex">
             <Globe className="h-3.5 w-3.5 text-wewin-gold" aria-hidden />

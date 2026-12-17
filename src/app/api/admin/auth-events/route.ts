@@ -15,7 +15,7 @@ const querySchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("logs");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

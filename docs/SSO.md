@@ -5,6 +5,8 @@
 Admin Panel uses a local login form against its own Postgres `AdminUser` table.
 Successful login sets `wewin_session` (HMAC-SHA256, same shape as IELTS).
 
+On protected requests the panel resolves the signed account ID against current role, campus and page permissions. The following role descriptions specify defaults. Product SSO bridges check the specific product before minting a token. IELTS and Cambridge Placement have separate permissions. Changes apply on the next server request. They do not revoke native sessions already issued by other products.
+
 `TEACHER` and `TA` can sign in, with access limited to the dashboard overview (`/`, no chats tab),
 assigned classes (`/my-classes`), working schedule (`/working-schedule`) and IT Tickets
 (`/tickets`). Other panel pages redirect home; product data APIs and SSO bridges return

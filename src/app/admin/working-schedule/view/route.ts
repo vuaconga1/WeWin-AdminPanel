@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { getSessionUser, isPanelRole } from "@/lib/session";
@@ -20,11 +21,8 @@ export async function GET(request: Request) {
   if (!user) {
     return Response.redirect(new URL(`/login?next=${next}`, url.origin), 302);
   }
-  if (!isPanelRole(user.role)) {
-    return Response.redirect(
-      new URL(`/login?next=${next}&error=FORBIDDEN_ROLE`, url.origin),
-      302,
-    );
+  if (!isPanelRole(user.role) || !canSee(user, "home.working-schedule")) {
+    return new Response(null, { status: 403 });
   }
 
   const html = await readFile(HTML_PATH, "utf8");
@@ -32,7 +30,7 @@ export async function GET(request: Request) {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, max-age=300",
+      "Cache-Control": "private, no-store",
       Vary: "Cookie",
     },
   });

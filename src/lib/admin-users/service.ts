@@ -96,8 +96,10 @@ function mapUniqueConflict(err: unknown): never {
   throw err;
 }
 
-async function countAdmins(): Promise<number> {
-  return prisma.adminUser.count({ where: { role: "ADMIN" } });
+async function countOtherManagers(id: string): Promise<number> {
+  return prisma.adminUser.count({
+    where: { role: "ADMIN", id: { not: id }, NOT: { hiddenPages: { has: "accounts" } } },
+  });
 }
 
 export async function listAdminUsers(query: ListAdminUsersQuery): Promise<{
@@ -166,7 +168,7 @@ export async function createAdminUser(
 }
 
 export async function updateAdminUser(
-  actor: SessionUser,
+  _actor: SessionUser,
   id: string,
   input: UpdateAdminUserInput,
 ): Promise<LeanAdminUser> {
@@ -189,21 +191,11 @@ export async function updateAdminUser(
     existing.role === "ADMIN" &&
     input.role !== "ADMIN"
   ) {
-    const admins = await countAdmins();
-    if (admins <= 1) {
+    const admins = await countOtherManagers(id);
+    if (admins === 0) {
       throw new AdminUsersError(
         "LAST_ADMIN",
         "Không thể hạ quyền admin cuối cùng.",
-      );
-    }
-  }
-
-  if (actor.id === id && input.role && input.role !== "ADMIN") {
-    const admins = await countAdmins();
-    if (admins <= 1) {
-      throw new AdminUsersError(
-        "LAST_ADMIN",
-        "Không thể tự hạ quyền khi bạn là admin cuối cùng.",
       );
     }
   }
@@ -216,6 +208,7 @@ export async function updateAdminUser(
         ...(input.username !== undefined ? { username: input.username } : {}),
         ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
         ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.role && input.role !== existing.role ? { grantedPages: [] } : {}),
         ...(input.campus !== undefined ? { campus: input.campus } : {}),
         ...(input.password !== undefined
           ? { passwordHash: hashSync(input.password, 12) }
@@ -476,8 +469,8 @@ export async function deleteAdminUser(
   }
 
   if (existing.role === "ADMIN") {
-    const admins = await countAdmins();
-    if (admins <= 1) {
+    const admins = await countOtherManagers(id);
+    if (admins === 0) {
       throw new AdminUsersError(
         "LAST_ADMIN",
         "Không thể xoá admin cuối cùng.",

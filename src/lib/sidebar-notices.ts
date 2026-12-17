@@ -3,10 +3,9 @@ import { listAccessibleAccountIds } from "@/lib/zalo-desk/access";
 
 import { prisma } from "@/lib/db";
 import { PRODUCT_IDS, type ProductId } from "@/lib/products";
-import { isTeachingRole } from "@/lib/roles";
+import { canSee } from "@/lib/page-access";
 import type { SessionUser } from "@/lib/session";
 import {
-  canAccessZalo,
   canAccessZaloDesk,
 } from "@/lib/zalo-desk/access-client";
 import { normalizeEmail, normalizeVi } from "@/lib/workspace/constants";
@@ -88,14 +87,9 @@ async function sumZaloDeskUnread(user: SessionUser): Promise<number> {
 export async function getSidebarNotices(
   user: SessionUser,
 ): Promise<SidebarNotices> {
-  if (isTeachingRole(user.role)) {
-    const [work, news] = await Promise.all([
-      countUnseenBugTickets(user.id),
-      prisma.featureAnnouncement.count({ where: { reads: { none: { userId: user.id } } } }),
-    ]);
-    return { workspace: EMPTY, tickets: { work, news }, zalo: EMPTY, zaloOa: 0, zaloDesk: 0, products: {} };
-  }
-  const email = normalizeEmail(user.email || "");
+  const bugs = canSee(user, "tickets.bugs");
+  const features = canSee(user, "tickets.features");
+  const email = canSee(user, "workspace.my-tasks") ? normalizeEmail(user.email || "") : "";
   const openTasks = {
     status: { not: "done" as const },
     assignees: { some: { email } },
@@ -115,14 +109,14 @@ export async function getSidebarNotices(
         : Promise.resolve(
             [] as { name: string; project: { name: string } | null }[],
           ),
-      prisma.featureAnnouncement.groupBy({
+      features ? prisma.featureAnnouncement.groupBy({
         by: ["system"],
         where: { reads: { none: { userId: user.id } } },
         _count: { _all: true },
-      }),
-      countUnseenBugTickets(user.id),
-      canAccessZalo(user.role) ? sumZaloOaUnread() : Promise.resolve(0),
-      sumZaloDeskUnread(user),
+      }) : [],
+      bugs ? countUnseenBugTickets(user.id) : 0,
+      canSee(user, "zalo.oa") ? sumZaloOaUnread() : Promise.resolve(0),
+      canSee(user, "zalo.ntl") || canSee(user, "zalo.xvnt") ? sumZaloDeskUnread(user) : 0,
     ]);
   const zaloUnread = zaloOa + zaloDesk;
 
@@ -157,7 +151,7 @@ export async function getSidebarNotices(
   const productOut: Partial<Record<ProductId, NoticeSlice>> = {};
   for (const id of PRODUCT_IDS) {
     const slice = products[id];
-    if (slice && (slice.work > 0 || slice.news > 0)) productOut[id] = slice;
+    if (canSee(user, id) && slice && (slice.work > 0 || slice.news > 0)) productOut[id] = slice;
   }
 
   return {

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string; photoId: string }> };
 
 export async function GET(_request: Request, ctx: Ctx) {
-  const { error } = await authPanel();
+  const { error } = await authPanel("bugs");
   if (error) return error;
   const { id, photoId } = await ctx.params;
   if (!isValidId(id) || !isValidId(photoId)) return errorJson("NOT_FOUND", 404);

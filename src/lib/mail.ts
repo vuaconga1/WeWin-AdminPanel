@@ -16,6 +16,7 @@ export type MailInput = {
   subject: string;
   html: string;
   text: string;
+  idempotencyKey?: string;
 };
 
 export function escapeHtml(value: string): string {
@@ -29,10 +30,14 @@ export function escapeHtml(value: string): string {
 
 /** Best-effort send. Never throws; returns whether the provider accepted it. */
 export async function sendMail(input: MailInput): Promise<boolean> {
+  return (await deliverMail(input)) === "accepted";
+}
+
+export async function deliverMail(input: MailInput): Promise<"accepted" | "retry" | "rejected"> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     console.warn("[mail] RESEND_API_KEY is not set; email skipped.");
-    return false;
+    return "retry";
   }
   const from =
     process.env.MAIL_FROM?.trim() || "WeWIN Admin <no-reply@wewin.edu.vn>";
@@ -41,6 +46,7 @@ export async function sendMail(input: MailInput): Promise<boolean> {
     const res = await fetch(RESEND_ENDPOINT, {
       method: "POST",
       headers: {
+        ...(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}),
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
@@ -55,11 +61,11 @@ export async function sendMail(input: MailInput): Promise<boolean> {
     });
     if (!res.ok) {
       console.error("[mail] provider rejected message", res.status);
-      return false;
+      return res.status === 429 || res.status >= 500 ? "retry" : "rejected";
     }
-    return true;
+    return "accepted";
   } catch (err) {
     console.error("[mail] send failed", err instanceof Error ? err.message : err);
-    return false;
+    return "retry";
   }
 }

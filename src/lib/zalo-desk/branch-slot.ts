@@ -11,6 +11,7 @@ export function isZaloDeskCampusLabel(label: string | null | undefined): boolean
 }
 
 export type ParseZaloHubTabOpts = {
+  canOa?: boolean;
   canCampus: boolean;
   campus?: ZaloDeskBranchSlot | null;
   canPersonalDesk: boolean;
@@ -20,7 +21,7 @@ export function parseZaloHubTab(
   raw: string | null | undefined,
   opts: ParseZaloHubTabOpts,
 ): ZaloHubTab {
-  if (raw === "oa") return "oa";
+  if (raw === "oa" && opts.canOa !== false) return "oa";
 
   if (opts.canCampus) {
     if (opts.campus) return opts.campus === "NTL" ? "ntl" : "xvnt";

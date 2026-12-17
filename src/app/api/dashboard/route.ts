@@ -1,3 +1,4 @@
+import { canSee, productKey } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import { aggregateDashboard } from "@/lib/aggregate-dashboard";
 import { requirePanelApi } from "@/lib/api-auth";
@@ -6,13 +7,13 @@ import { SessionError } from "@/lib/session";
 
 export const runtime = "nodejs";
 
-const NO_STORE = { "Cache-Control": "private, max-age=45" };
+const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   const started = performance.now();
   try {
     // Teaching roles get the aggregate-only overview (counts, no PII).
-    const auth = await requirePanelApi({ allowTeaching: true });
+    const auth = await requirePanelApi({ allowTeaching: true, page: "home.placement" });
     if (!auth.ok) {
       return NextResponse.json(
         { code: auth.code },
@@ -22,7 +23,9 @@ export async function GET(request: Request) {
 
     const fresh = new URL(request.url).searchParams.get("fresh") === "1";
     const result = await aggregateDashboard({ fresh });
-    return jsonResponse(result, started, { headers: NO_STORE });
+    const recent = result.recent.filter(row =>
+      canSee(auth.user, row.product === "dailytalk" ? "dailytalk.activity" : productKey(row.product)));
+    return jsonResponse({ ...result, recent }, started, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof SessionError) {
       return NextResponse.json(

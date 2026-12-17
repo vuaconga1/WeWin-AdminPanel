@@ -161,6 +161,8 @@ model AdminUser {
   role            AdminRole @default(ADMIN)
   /// Cơ sở làm việc (NTL / XVNT). Null = chưa gán (legacy rows).
   campus          PlacementBranch?
+  hiddenPages     String[]  @default([])
+  grantedPages    String[]  @default([])
   /// Profile photo bytes (JPEG/PNG/WebP); never selected on list/auth paths.
   avatarData      Bytes?
   avatarMimeType  String?
@@ -421,8 +423,26 @@ model WorkspaceTaskAssignee {
   email  String
   task   WorkspaceTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
+  notification WorkspaceAssignmentMail?
+
   @@id([taskId, email])
   @@index([email])
+}
+
+/// Pending mail only. Removing an assignment cancels its pending delivery.
+model WorkspaceAssignmentMail {
+  id         String                @id @default(cuid())
+  taskId     String
+  email      String
+  assignment WorkspaceTaskAssignee @relation(fields: [taskId, email], references: [taskId, email], onDelete: Cascade)
+  actor      String
+  taskName   String
+  due        String
+  attempts   Int                   @default(0)
+  sendAt     DateTime              @default(now())
+
+  @@unique([taskId, email])
+  @@index([sendAt, id])
 }
 
 model WorkspaceTaskCompletion {

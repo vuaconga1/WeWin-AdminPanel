@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ page: "workspace" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

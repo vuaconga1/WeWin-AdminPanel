@@ -1,3 +1,4 @@
+import { disconnectPanelSockets } from "@/lib/disconnect-panel-sockets";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminApi } from "@/lib/api-auth";
@@ -21,7 +22,7 @@ const idSchema = z.string().trim().min(1).max(64);
 type RouteCtx = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -49,6 +50,7 @@ export async function PATCH(request: Request, ctx: RouteCtx) {
 
   try {
     const user = await updateAdminUser(auth.user, idParsed.data, parsed.data);
+    if (parsed.data.campus !== undefined || parsed.data.role) disconnectPanelSockets(idParsed.data);
     return NextResponse.json({ user }, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof AdminUsersError) {
@@ -74,7 +76,7 @@ export async function PATCH(request: Request, ctx: RouteCtx) {
 }
 
 export async function DELETE(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("accounts");
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -92,6 +94,7 @@ export async function DELETE(_request: Request, ctx: RouteCtx) {
 
   try {
     await deleteAdminUser(auth.user, idParsed.data);
+    disconnectPanelSockets(idParsed.data);
     return NextResponse.json({ ok: true }, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof AdminUsersError) {

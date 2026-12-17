@@ -111,11 +111,13 @@ SSO embed: xem [`SSO.md`](./SSO.md).
 
 | Role | Ý nghĩa ngắn | Guard gợi ý |
 |---|---|---|
-| `ADMIN` | Full panel + `/admin` + accounts | `requireAdminApi` / `requireAdminPage` |
+| `ADMIN` | Full panel + `/admin` + accounts | `requireAdminApi("accounts" | "logs")` / `requireAdminPage` |
 | `LEADER` | Panel gần full, không `/admin` accounts | `requirePanelApi` |
 | `OFFICE` / `ACA` / `MARKETING` | Operator panel; MARKETING không có Sale Pipeline/Contracts/Zalo | `requirePanelApi` |
 | `ACCOUNTANT` | Chủ yếu Sale Pipeline | `requireSalePipelineApi` (ACA bị chặn) |
 | `TEACHER` / `TA` | Tổng quan, Lớp của tôi, Lịch làm việc, IT Ticket | Không có quyền Học vụ; API lớp kiểm tra cả phân công theo tài khoản |
+
+Bảng trên mô tả quyền mặc định. Trang `/admin/accounts/[id]/permissions` và API `PUT /api/admin/users/[id]/permissions` dành cho ADMIN còn quyền Tài khoản. Khai báo trang và giới hạn cấp thêm trong `src/lib/page-access.ts`. Đọc và ghi ngoại lệ từng tài khoản ở `src/lib/admin-users/page-permissions.ts`.
 
 Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 

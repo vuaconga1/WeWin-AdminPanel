@@ -3,7 +3,6 @@ import { prisma } from "@/lib/db";
 import { listAccessibleAccountIds } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { patchContactBodySchema } from "@/lib/zalo-desk/schemas";
-import { isAdminRole } from "@/lib/roles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,22 +26,19 @@ export async function PATCH(request: Request, ctx: Ctx) {
   const existing = await prisma.zaloDeskContact.findUnique({ where: { id } });
   if (!existing) return jsonError("NOT_FOUND", 404);
 
-  if (!isAdminRole(auth.user.role)) {
-    const access = await listAccessibleAccountIds(auth.user);
+  const access = await listAccessibleAccountIds(auth.user);
+  if (access !== "all") {
     const allowed =
-      existing.ownerUserId === auth.user.id ||
+      (!existing.primaryAccountId && existing.ownerUserId === auth.user.id) ||
       (existing.primaryAccountId &&
-        access !== "all" &&
         access.includes(existing.primaryAccountId));
     if (!allowed) return jsonError("CONTACT_FORBIDDEN", 403);
   }
 
   if (parsed.data.primaryAccountId) {
-    const access = await listAccessibleAccountIds(auth.user);
     if (
       access !== "all" &&
-      !access.includes(parsed.data.primaryAccountId) &&
-      !isAdminRole(auth.user.role)
+      !access.includes(parsed.data.primaryAccountId)
     ) {
       return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);
     }

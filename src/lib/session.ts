@@ -16,6 +16,8 @@ export type SessionUser = {
   username: string;
   fullName: string | null;
   role: string;
+  pages?: string[];
+  campus?: "NTL" | "XVNT" | null;
 };
 
 export {
@@ -83,7 +85,10 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const jar = await cookies();
   const token = jar.get(COOKIE_NAME)?.value;
   if (!token) return null;
-  return decodeSession(token);
+  const session = decodeSession(token);
+  if (!session) return null;
+  const { loadViewer } = await import("@/lib/admin-users/page-permissions");
+  return loadViewer(session.id);
 });
 
 export async function requirePanelSession(): Promise<SessionUser> {

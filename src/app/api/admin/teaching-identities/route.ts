@@ -1,3 +1,4 @@
+import { requireAdminApi } from "@/lib/api-auth";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { prisma } from "@/lib/db";
@@ -16,6 +17,8 @@ import {
 export const dynamic = "force-dynamic";
 async function handle(req: Request) {
   return respond(async () => {
+    const auth = await requireAdminApi("accounts");
+    requireThat(auth.ok, "Kh?ng c? quy?n qu?n l? t?i kho?n.", 403);
     const user = await actor(req);
     requireThat(user.role === "ADMIN", "Chỉ Admin được xác minh tài khoản.", 403);
     const choice =

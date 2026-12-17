@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useAllowedTab } from "@/hooks/use-allowed-tab";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
@@ -113,20 +113,6 @@ const PAGES: Record<PageKey, string> = {
   teams: "Team & nhân sự",
 };
 
-function parseWorkspacePage(value: string | null): PageKey {
-  if (
-    value === "dashboard" ||
-    value === "projects" ||
-    value === "tasks" ||
-    value === "my-tasks" ||
-    value === "timeline" ||
-    value === "teams"
-  ) {
-    return value;
-  }
-  return "dashboard";
-}
-
 const STATUSES: Record<Status, string> = {
   todo: "Chưa bắt đầu",
   doing: "Đang làm",
@@ -160,33 +146,11 @@ async function readError(res: Response): Promise<string> {
   return body?.message || body?.code || `HTTP ${res.status}`;
 }
 
-export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const tabParam = searchParams.get("tab");
+export function WorkspaceApp({ allowed }: { allowed: string[] }) {
   const [board, setBoard] = useState<Board | null>(null);
-  const [page, setPage] = useState<PageKey>(() =>
-    tabParam === "teams" && !canViewTeams ? "dashboard" : parseWorkspacePage(tabParam),
-  );
-  const goToPage = useCallback(
-    (next: PageKey) => {
-      if (next === "teams" && !canViewTeams) next = "dashboard";
-      setPage(next);
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
-    },
-    [pathname, router, canViewTeams],
-  );
-
-  useEffect(() => {
-    const next = tabParam === "teams" && !canViewTeams
-      ? "dashboard"
-      : parseWorkspacePage(tabParam);
-    if (next !== page) setPage(next);
-    if (tabParam !== next) {
-      router.replace(`${pathname}?tab=${next}`, { scroll: false });
-    }
-  }, [tabParam, page, pathname, router, canViewTeams]);
+  const [page, goToPage] = useAllowedTab<PageKey>(allowed);
+  const canViewTeams = allowed.includes("teams");
+  const canViewTasks = allowed.includes("tasks");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(
@@ -342,13 +306,6 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
       el.close();
     }
   }, [editor, detailTask]);
-
-  // "Công việc" (all tasks) is admin-only. OFFICE/ACA only see "Công việc của tôi".
-  useEffect(() => {
-    if (board && !board.user.admin && page === "tasks") {
-      goToPage("my-tasks");
-    }
-  }, [board, page, goToPage]);
 
   const canCreate = !!board?.teams.some((t) => t.canEdit);
 
@@ -652,10 +609,7 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
     );
   }
 
-  const isAdmin = board.user.admin;
-  const visiblePages = (Object.keys(PAGES) as PageKey[]).filter(
-    (key) => (key !== "tasks" || isAdmin) && (key !== "teams" || canViewTeams),
-  );
+  const visiblePages = (Object.keys(PAGES) as PageKey[]).filter(key => allowed.includes(key));
 
   return (
     <div className="workspace-root">
@@ -697,7 +651,8 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
               <Dashboard
                 board={board}
                 canCreate={canCreate}
-                canViewAllTasks={isAdmin}
+                canViewAllTasks={canViewTasks}
+                canViewProjects={allowed.includes("projects")}
                 canViewTeams={canViewTeams}
                 overdue={overdue}
                 peopleNames={peopleNames}
@@ -712,14 +667,14 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
               <ProjectsPage
                 board={board}
                 canCreate={canCreate}
-                canViewAllTasks={isAdmin}
+                canViewAllTasks={canViewTasks}
                 teamName={teamName}
                 peopleNames={peopleNames}
                 onNew={() => void openEditor("projects", {})}
                 onEdit={(p) => void openEditor("projects", p)}
                 onViewTasks={(projectId) => {
                   setFilters({ query: "", status: "", team: "", project: projectId });
-                  if (isAdmin) goToPage("tasks");
+                  if (canViewTasks) goToPage("tasks");
                 }}
                 onAssign={(project) =>
                   void openEditor(
@@ -730,7 +685,7 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
                 }
               />
             ) : null}
-            {page === "tasks" && isAdmin ? (
+            {page === "tasks" && canViewTasks ? (
               <TasksPage
                 board={board}
                 canCreate={canCreate}
@@ -743,7 +698,7 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
                 overdue={overdue}
                 busy={busy}
                 onNew={() => void openEditor("tasks", {})}
-                onEdit={(t) => void openEditor("tasks", t)}
+                onEdit={(t) => t.canEdit ? void openEditor("tasks", t) : void openDetail(t)}
                 onDetail={(t) => void openDetail(t)}
                 onStatus={updateStatus}
               />
@@ -752,7 +707,7 @@ export function WorkspaceApp({ canViewTeams }: { canViewTeams: boolean }) {
               <MyTasksPage
                 board={board}
                 tasks={myTasks}
-                canViewAllTasks={isAdmin}
+                canViewAllTasks={canViewTasks}
                 teamName={teamName}
                 projectName={projectName}
                 overdue={overdue}
@@ -1041,6 +996,7 @@ function Dashboard({
   board,
   canCreate,
   canViewAllTasks,
+  canViewProjects,
   canViewTeams,
   overdue,
   peopleNames,
@@ -1053,6 +1009,7 @@ function Dashboard({
   board: Board;
   canCreate: boolean;
   canViewAllTasks?: boolean;
+  canViewProjects: boolean;
   canViewTeams: boolean;
   overdue: (t: Task) => boolean;
   peopleNames: (emails: string[]) => string;
@@ -1211,9 +1168,9 @@ function Dashboard({
         <section className="panel">
           <div className="panel-head">
             <h2>Tiến độ dự án</h2>
-            <button type="button" className="text-button" onClick={() => onGo("projects")}>
+            {canViewProjects && <button type="button" className="text-button" onClick={() => onGo("projects")}>
               Xem dự án →
-            </button>
+            </button>}
           </div>
           <ProgressList
             records={projectsInScope.slice(0, 6)}

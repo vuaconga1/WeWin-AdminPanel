@@ -12,7 +12,7 @@ Nhánh review: **feat/teacher-class-profile**. Không deploy hoặc bật gửi 
 
 ## 2. IT: cài trên Apps Script **mới**, không dán vào dự án cũ
 
-Dùng tài khoản IT được phép đọc master và các file đích. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
+Dùng tài khoản `wewineduca@gmail.com` được phép đọc master và các file đích. Connector kiểm tra đúng email này khi chạy. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
 
 Script Properties (mỗi dòng là một thuộc tính riêng, không có dấu ngoặc kép quanh giá trị):
 

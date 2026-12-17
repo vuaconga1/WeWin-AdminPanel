@@ -106,6 +106,7 @@ const STAGES = ["NEW", "CONTACTED", "INTERESTED", "CONVERTED", "LOST"] as const;
 
 type Props = {
   userRole: string;
+  canViewAccounts?: boolean;
   /** Lock Desk to one campus nick slot (XVNT / NTL). */
   branchSlot?: ZaloDeskBranchSlot;
 };
@@ -469,7 +470,7 @@ function MessageMedia({
   );
 }
 
-export function ZaloDeskApp({ userRole, branchSlot }: Props) {
+export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts }: Props) {
   const isAdmin = canManageZaloDeskGrants(userRole);
   const [accounts, setAccounts] = useState<ZaloDeskAccountDto[]>([]);
   const [accountsReady, setAccountsReady] = useState(false);
@@ -3222,7 +3223,7 @@ export function ZaloDeskApp({ userRole, branchSlot }: Props) {
                     Xoá tài khoản
                   </button>
                 ) : null}
-                {isAdmin ? (
+                {isAdmin && canViewAccounts ? (
                   <a href="/admin/accounts" className="flex w-full items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2.5 text-[13px] font-medium text-[#081c36] ring-1 ring-[#e5e7eb]">
                     <Users className="h-4 w-4" />
                     Phân quyền theo cơ sở

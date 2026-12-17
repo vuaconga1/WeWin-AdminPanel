@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { ExternalLink, MessageCircle, Send } from "lucide-react";
 import { redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
@@ -23,6 +24,7 @@ export default async function WeWinAgentPage() {
   const user = await requirePanelPage("/wewin-agent");
   if (!canAccessWeWinAgent(user.role)) redirect(defaultHomePath(user.role));
   const config = getWeWinAgentConfig(user.role);
+  const teams = config.teams.filter(team => canSee(user, "agent." + team.id));
 
   return (
     <AdminShell user={user} products={listProducts()} active="wewin-agent">
@@ -32,20 +34,20 @@ export default async function WeWinAgentPage() {
           <h1 className="mt-2 text-2xl font-bold">WeWIN Agent</h1>
           <p className="mt-3 text-sm text-white/80">Trợ lý dành cho team của bạn.</p>
         </section>
-        {config.telegram ? (
+        {config.telegram && canSee(user, "agent.telegram") ? (
           <section className="rounded-xl border border-wewin-border bg-white p-5 shadow-sm sm:p-6">
             <h2 className="flex items-center gap-2 text-lg font-bold text-wewin-navy"><Send className="h-5 w-5 text-wewin-accent-blue" aria-hidden />Telegram · WeWIN Agent</h2>
             <p className="mt-2 text-sm text-zinc-600">Trò chuyện với trợ lý của team Học vụ.</p>
             <LaunchLink url={config.telegram.url} label="Mở Telegram" />
           </section>
         ) : null}
-        <section className="space-y-3" aria-labelledby="chatgpt-heading">
+        {teams.length > 0 && <section className="space-y-3" aria-labelledby="chatgpt-heading">
           <div>
             <h2 id="chatgpt-heading" className="flex items-center gap-2 text-lg font-bold text-wewin-navy"><MessageCircle className="h-5 w-5" aria-hidden />ChatGPT theo team</h2>
             <p className="mt-1 text-sm text-zinc-600">Mở GPT của team bằng tài khoản ChatGPT của bạn để trò chuyện riêng.</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {config.teams.map(team => (
+            {teams.map(team => (
               <article key={team.id} className="rounded-xl border border-wewin-border bg-white p-5 shadow-sm">
                 <p className="text-xs font-semibold text-wewin-accent-blue">ChatGPT</p>
                 <h3 className="mt-2 text-base font-bold text-wewin-navy">WeWIN · {team.label}</h3>
@@ -53,7 +55,7 @@ export default async function WeWinAgentPage() {
               </article>
             ))}
           </div>
-        </section>
+        </section>}
       </div>
     </AdminShell>
   );

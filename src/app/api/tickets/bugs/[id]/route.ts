@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, ctx: Ctx) {
-  const { error } = await authPanel();
+  const { error } = await authPanel("bugs");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);
@@ -30,7 +30,7 @@ export async function GET(_request: Request, ctx: Ctx) {
 
 /** IT triage (status / owner / resolution) — ADMIN only. */
 export async function PATCH(request: Request, ctx: Ctx) {
-  const { user, error } = await authAdmin();
+  const { user, error } = await authAdmin("bugs");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);

@@ -31,7 +31,9 @@ const ZaloDeskApp = nextDynamic(
 
 type Props = {
   zalo: ZaloPublicConfig;
+  canViewAccounts: boolean;
   isAdmin: boolean;
+  canOa: boolean;
   canCampus: boolean;
   campus?: "NTL" | "XVNT" | null;
   canPersonalDesk: boolean;
@@ -41,7 +43,9 @@ type Props = {
 
 export function ZaloHub({
   zalo,
+  canViewAccounts,
   isAdmin,
+  canOa,
   canCampus,
   campus,
   canPersonalDesk,
@@ -57,11 +61,12 @@ export function ZaloHub({
   const tab = useMemo(
     () =>
       parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
+        canOa,
         canCampus,
         campus,
         canPersonalDesk,
       }),
-    [searchParams, initialTab, canCampus, campus, canPersonalDesk, defaultTab],
+    [searchParams, initialTab, canOa, canCampus, campus, canPersonalDesk, defaultTab],
   );
 
   const deskBranch: ZaloDeskBranchSlot | null =
@@ -79,6 +84,7 @@ export function ZaloHub({
         {deskBranch ? (
           <ZaloDeskApp
             key={deskBranch}
+            canViewAccounts={canViewAccounts}
             userRole={userRole}
             branchSlot={deskBranch}
           />

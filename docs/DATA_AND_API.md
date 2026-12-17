@@ -65,6 +65,14 @@ export async function GET(request: Request) {
 }
 ```
 
+### Quyền xem trang theo tài khoản
+
+ADMIN có quyền Tài khoản mở `/admin/accounts/[id]/permissions`. API `PUT /api/admin/users/[id]/permissions` nhận `{ selected: string[], updatedAt: string }`, kiểm tra từng khóa theo vai trò và cơ sở trong DB. Bản ghi cũ trả 409. Admin đang đăng nhập không thể tự tắt Tài khoản.
+
+Hai mảng `AdminUser.hiddenPages` và `grantedPages` chỉ lưu ngoại lệ. Mảng rỗng giữ mặc định cũ, kể cả quyền Công việc theo `WorkspaceSetting.workspaceAdminEmails`. Khi đổi vai trò, hệ thống xóa quyền cấp thêm. Học vụ có thể cấp thêm cho OFFICE và MARKETING. Các vai trò vận hành được cấp thêm tab Công việc và Team & nhân sự trong phạm vi dữ liệu hiện có. Quyền xem không đổi quyền ghi hay quyền quản lý team. Các tab Workspace dùng chung dữ liệu board đã lọc theo người dùng. Tổng quan IT Ticket chỉ tải những danh sách được cấp quyền.
+
+`getSessionUser` xác thực chữ ký rồi đọc tài khoản và cấu hình Workspace song song theo khóa chính. Dùng `canSee` và `tabsFor` với danh sách do máy chủ tính. Kiểm tra cả URL trực tiếp, API dữ liệu, iframe, Socket.IO và cầu nối SSO. Khi thay đổi quyền, phiên cũ dùng quyền mới ở request kế tiếp. Tải lại trang đang mở để cập nhật giao diện.
+
 ### Headers
 
 `requirePanelApi()` từ chối `TEACHER` / `TA` mặc định. Chỉ các endpoint tickets,
@@ -80,7 +88,7 @@ Trang chủ GV/TA chỉ có Tổng quan; Lịch làm việc là trang riêng. H�
 | Loại endpoint | Cache-Control |
 |---|---|
 | Auth, ghi, admin, tickets, SSO, workspace mutate | `private, no-store` |
-| Read aggregate đã auth (dashboard, placement, attempts) | `private, max-age=30..45` được phép |
+| Dashboard, placement và attempts có quyền theo tài khoản | `private, no-store` |
 | Cron / webhook / internal sync | `no-store` + secret `timingSafeEqual` |
 
 ### Lỗi JSON
@@ -138,7 +146,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ## 7. Workspace description contract
 
-- Tab **Team & nhân sự** (`/workspace?tab=teams`) chỉ hiển thị cho **ADMIN / OFFICE**, theo role trong server session; role khác truy cập URL này được chuyển về tổng quan Workspace. Quyền quản lý dữ liệu Workspace vẫn theo các guard hiện có.
+- Tab **Team & nhân sự** mặc định bật cho ADMIN và OFFICE. Quyền quản lý dữ liệu Workspace vẫn theo các guard hiện có.
+- Khi tạo hoặc sửa công việc, chỉ email vừa được thêm và khớp tài khoản AdminUser được xếp hàng vào `WorkspaceAssignmentMail` trong cùng giao dịch. Khóa ngoại tới người được giao tự hủy thư đang chờ khi gỡ phân công. Thay đổi trạng thái hoặc giữ nguyên người nhận không gửi lại.
+- `after()` xử lý sau phản hồi. Worker Node của VPS kiểm tra mỗi 15 giây để tiếp tục sau khởi động lại. Mỗi lần lấy tối đa 10 thư qua index `(sendAt, id)`, giữ lượt xử lý 120 giây. Mỗi người nhận một thư riêng. Resend dùng khóa chống trùng theo ID thư, timeout 8 giây, tối đa 5 lần thử cho lỗi mạng, 429 hoặc 5xx. Lỗi cuối ghi ID vào log.
+- Dùng `RESEND_API_KEY`, `MAIL_FROM` và `NEXT_PUBLIC_ADMIN_ORIGIN` hiện có. Khi thiếu khóa, thư chờ trong DB. Kiểm thử với cơ sở dữ liệu cục bộ trống đã chạy migration bằng `WEWIN_TEST_DB=1 node --conditions=react-server --import tsx scripts/test-workspace-assignment.ts`. Script mô phỏng Resend và tạo dữ liệu thử.
 - `GET /api/workspace/board` trả project/task với `description: ""` (payload lean).
 - Trước khi mở editor / detail: `GET /api/workspace/descriptions?kind=tasks|projects&id=...` (cùng quyền xem board).
 - Lưu vẫn gửi full `description` trong POST `/api/workspace/records` — **không** để form lưu chuỗi rỗng vì chưa hydrate.

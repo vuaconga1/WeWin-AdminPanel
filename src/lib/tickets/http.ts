@@ -1,4 +1,5 @@
 import "server-only";
+import { canSee } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { requireAdminApi, requirePanelApi } from "@/lib/api-auth";
@@ -29,19 +30,20 @@ export function invalidInput(error: z.ZodError) {
   return errorJson("INVALID_INPUT", 400, fieldErrors(error));
 }
 
-export async function authPanel() {
-  const auth = await requirePanelApi({ allowTeaching: true });
-  return auth.ok
-    ? { user: auth.user, error: null }
-    : { user: null, error: errorJson(auth.code, auth.status) };
+type TicketScope = "bugs" | "features" | "archive" | "export";
+
+async function ticketAuth(scope: TicketScope, admin: boolean) {
+  const auth = admin ? await requireAdminApi("tickets") : await requirePanelApi({ allowTeaching: true, page: "tickets" });
+  if (!auth.ok) return { user: null, error: errorJson(auth.code, auth.status) };
+  const allowed = scope === "export"
+    ? canSee(auth.user, "tickets.bugs") || canSee(auth.user, "tickets.features")
+    : canSee(auth.user, "tickets." + scope);
+  if (!allowed) return { user: null, error: errorJson("FORBIDDEN_ROLE", 403) };
+  return { user: auth.user, error: null };
 }
 
-export async function authAdmin() {
-  const auth = await requireAdminApi();
-  return auth.ok
-    ? { user: auth.user, error: null }
-    : { user: null, error: errorJson(auth.code, auth.status) };
-}
+export const authPanel = (scope: TicketScope) => ticketAuth(scope, false);
+export const authAdmin = (scope: TicketScope) => ticketAuth(scope, true);
 
 /** Map thrown errors to a safe JSON response (never leak stack traces). */
 export function handleError(scope: string, err: unknown) {

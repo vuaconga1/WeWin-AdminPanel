@@ -56,7 +56,8 @@ docs/
 
 1. **Auth & role guards on every protected surface:**
    - RSC pages: `requirePanelPage(returnPath)` or `requireAdminPage(returnPath)` (`src/lib/require-admin-page.ts`).
-   - API routes: `requirePanelApi()`, `requireAdminApi()`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `MARKETING` / `TEACHER` / `TA` are rejected from Sale Pipeline.
+   - Per-account pages: `/admin/accounts/[id]/permissions` (ADMIN with accounts access). Use `src/lib/page-access.ts` for page/tab defaults, hard bounds and extra grants. Authorize on the server, including direct links, views and SSO. See `docs/DATA_AND_API.md`.
+   - API routes: `requirePanelApi({ page })`, `requireAdminApi(page)`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `MARKETING` / `TEACHER` / `TA` are rejected from Sale Pipeline.
    - Never trust `userId` or `role` sent from client requests.
    - `TEACHER` / `TA`: only `/` (dashboard overview), `/my-classes` and assigned class pages, `/working-schedule`, `/tickets`. `requirePanelApi()` rejects these roles by default; opt in only for dashboard, assigned classes with live scope guard, tickets, schedule, own account and filtered notices. No Academic or product admin APIs or SSO bridges.
 2. **Server vs Client boundaries:**
@@ -70,6 +71,7 @@ docs/
    - **Light theme only:** Do not add `dark:` Tailwind classes.
    - Keep Tailwind utility names statically detectable (no dynamic `` `bg-${color}-500` `` concatenation).
 5. **External BFF, Webhook & Cron resilience:**
+   - Workspace assignments enqueue mail for newly assigned account emails in the write transaction. Keep Resend delivery outside it (see `src/lib/workspace/assignment-mail.ts`).
    - Verify cron/webhook/internal-sync secrets with `timingSafeEqual`.
    - Set explicit timeouts on upstream product APIs, Google Drive calls, and mail/webhook requests; fail softly in BFF aggregators so one slow product does not hang the whole hub.
 6. **Structure & data conventions:**

@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -40,6 +41,10 @@ export async function POST(request: Request) {
   if (!parsed.success) return jsonError("INVALID_BODY", 400);
 
   const label = parsed.data.label ?? "Zalo nick";
+  if (!(canSee(auth.user, "zalo.ntl") && canSee(auth.user, "zalo.xvnt")) &&
+      (!["NTL", "XVNT"].includes(label) || !canSee(auth.user, "zalo." + label.toLowerCase()))) {
+    return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);
+  }
   const row = await prisma.zaloDeskAccount.create({
     data: {
       label,

@@ -1,4 +1,4 @@
-import { canViewAcademic } from "@/lib/academic-access";
+import { canSee } from "@/lib/page-access";
 import { jsonResponse } from "@/lib/server-timing";
 import { getSessionUser } from "@/lib/session";
 import { branchSchema, periodSchema, profileSchema, sectionSchema } from "@/server/academic/contract";
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
   const user = await getSessionUser();
   if (!user) return reply(401, { error: "LOGIN_REQUIRED" });
-  if (!canViewAcademic(user.role)) return reply(403, { error: "FORBIDDEN_ROLE" });
+  if (!canSee(user, "academic")) return reply(403, { error: "FORBIDDEN_ROLE" });
   const query = new URL(request.url).searchParams;
   const branch = branchSchema.safeParse(query.get("branch"));
   const profile = query.get("profile");

@@ -13,7 +13,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
  * ADMIN only — OA admin clicks Allow → Zalo hits /api/zalo/oauth/callback.
  */
 export async function GET(request: Request) {
-  const auth = await requireAdminApi();
+  const auth = await requireAdminApi("zalo.oa");
   if (!auth.ok) {
     if (auth.status === 401) {
       const login = new URL("/login", request.url);

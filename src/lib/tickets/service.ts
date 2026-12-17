@@ -811,9 +811,9 @@ export async function listArchiveMonths() {
 
 const EXPORT_LIMIT = 5000;
 
-export async function exportRows(q: TicketListQuery) {
+export async function exportRows(q: TicketListQuery, scope: { bugs: boolean; features: boolean }) {
   const [bugs, features] = await Promise.all([
-    prisma.bugTicket.findMany({
+    !scope.bugs ? [] : prisma.bugTicket.findMany({
       where: bugWhere(q),
       orderBy: { createdAt: "desc" },
       take: EXPORT_LIMIT,
@@ -824,7 +824,7 @@ export async function exportRows(q: TicketListQuery) {
       },
     }),
     // Features have no team/status; only month + text search apply.
-    q.team || q.status
+    !scope.features || q.team || q.status
       ? Promise.resolve([])
       : prisma.featureAnnouncement.findMany({
           where: featureWhere(q),

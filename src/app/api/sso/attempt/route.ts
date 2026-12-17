@@ -1,3 +1,4 @@
+import { canSee, productKey } from "@/lib/page-access";
 import { isTeachingRole } from "@/lib/roles";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -85,6 +86,9 @@ export async function GET(request: Request) {
         { code: "UNSUPPORTED_PRODUCT" },
         { status: 400, headers: NO_STORE },
       );
+    }
+    if (!canSee(user, productKey(parsed.data.product))) {
+      return NextResponse.json({ code: "FORBIDDEN_ROLE" }, { status: 403, headers: NO_STORE });
     }
     const product = parsed.data.product;
 

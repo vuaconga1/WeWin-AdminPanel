@@ -5,7 +5,7 @@ import { HubHome } from "@/components/hub-home";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { canViewSalePipeline, isAccountantRole } from "@/lib/session";
+import { tabsFor } from "@/lib/page-access";
 import { isTeachingRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
@@ -14,15 +14,15 @@ export default async function HomePage({searchParams}: { searchParams: Promise<{
   const user = await requirePanelPage("/");
   if (isTeachingRole(user.role) && (await searchParams).tab === "working-schedule") redirect("/working-schedule");
   const products = listProducts();
-  const salePipelineOnly = isAccountantRole(user.role);
+  const allowed = tabsFor(user, "home");
   return (
     <AdminShell user={user} products={products} active="home">
       <Suspense fallback={<PanelLoadingFallback />}>
-        <HubHome
-          canViewSalePipeline={canViewSalePipeline(user.role)}
-          salePipelineOnly={salePipelineOnly}
-          teachingOnly={isTeachingRole(user.role)}
-        />
+        {allowed.length ? (
+          <HubHome allowed={allowed} pages={user.pages ?? []} teachingOnly={isTeachingRole(user.role)} />
+        ) : (
+          <p className="rounded-xl bg-white p-6 text-wewin-navy">Bạn chưa được cấp quyền xem trang nào. Vui lòng liên hệ quản trị viên.</p>
+        )}
       </Suspense>
     </AdminShell>
   );

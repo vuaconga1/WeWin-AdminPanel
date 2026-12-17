@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { canManageZaloDeskGrants } from "@/lib/zalo-desk/access";
+import { assertAccountAccess, canManageZaloDeskGrants } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { zaloDeskAccountIdSchema } from "@/lib/zalo-desk/schemas";
 import { disconnectAccount } from "@/lib/zalo-desk/session-manager";
@@ -22,6 +22,8 @@ export async function DELETE(_request: Request, ctx: Ctx) {
   }
 
   const { id } = await ctx.params;
+  const access = await assertAccountAccess(auth.user, id);
+  if (!access.ok) return jsonError(access.code, access.status);
   if (!zaloDeskAccountIdSchema.safeParse(id).success) {
     return jsonError("INVALID_ID", 400);
   }

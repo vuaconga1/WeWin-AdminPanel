@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function isAdminRequest(_request: Request): Promise<boolean> {
-  const auth = await requirePanelApi({ allowTeaching: true });
+  const auth = await requirePanelApi({ allowTeaching: true, page: "home.working-schedule" });
   return auth.ok === true;
 }
 

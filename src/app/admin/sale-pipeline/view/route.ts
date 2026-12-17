@@ -1,3 +1,4 @@
+import { canSee } from "@/lib/page-access";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { canViewSalePipeline, getSessionUser } from "@/lib/session";
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     return Response.redirect(new URL(`/login?next=${next}`, url.origin), 302);
   }
   // ACA (and any non-panel role) must not open the Sale Pipeline view.
-  if (!canViewSalePipeline(user.role)) {
+  if (!canViewSalePipeline(user.role) || !canSee(user, "home.sale-pipeline")) {
     return Response.redirect(new URL("/", url.origin), 302);
   }
 
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, max-age=300",
+      "Cache-Control": "private, no-store",
       Vary: "Cookie",
     },
   });

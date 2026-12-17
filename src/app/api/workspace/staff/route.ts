@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function POST(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ page: "workspace.teams" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ page: "workspace.teams" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

@@ -1,6 +1,6 @@
 import "server-only";
 import type { Namespace } from "socket.io";
-import { listCampusAccountUserIds } from "@/lib/zalo-desk/access";
+import { allowedDeskAdmins, listCampusAccountUserIds } from "@/lib/zalo-desk/access";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -12,7 +12,7 @@ export function notifyTicketTabs(reporterId?: string) {
   const notices = globalThis.__wewinNotices;
   if (!notices) return;
   const audience = reporterId ? notices.except(`user:${reporterId}`) : notices;
-  audience.emit("notice:new", "tickets");
+  audience.to("tickets").emit("notice:new", "tickets");
 }
 
 export function notifyOaTabs() {
@@ -22,14 +22,14 @@ export function notifyOaTabs() {
 export async function notifyDeskTabs(accountId: string) {
   const notices = globalThis.__wewinNotices;
   if (!notices?.sockets.size) return;
-  notices.to("desk:admin").emit("notice:new", "zaloDesk");
   try {
     const sockets = await notices.fetchSockets();
     const officeIds = [...new Set(sockets.filter(socket => socket.data.user?.role === "OFFICE")
       .map(socket => socket.data.user.id as string))];
-    const userIds = await listCampusAccountUserIds(accountId, officeIds);
+    const admins = await allowedDeskAdmins(accountId, sockets.map(socket => socket.data.user));
+    const userIds = [...admins, ...await listCampusAccountUserIds(accountId, officeIds)];
     if (userIds.length) {
-      notices.to(userIds.map(id => `desk:office:${id}`)).emit("notice:new", "zaloDesk");
+      notices.to(userIds.map(id => `user:${id}`)).emit("notice:new", "zaloDesk");
     }
   } catch {
     // Fail closed. The authenticated sidebar count remains the fallback.

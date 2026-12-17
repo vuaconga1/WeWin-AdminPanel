@@ -731,90 +731,73 @@ export async function saveWorkspaceRecord(
       record.assignees,
       previous?.assignees.map((a) => a.email) || [],
     );
-    if (previous) {
-      const becomingDone =
-        record.status === "done" && previous.status !== "done";
-      await prisma.$transaction(async (tx) => {
-        await tx.workspaceTask.update({
-          where: { id: previous.id },
-          data: {
-            name: record.name,
-            description: record.description || "",
-            teamId: record.teamId,
-            projectId,
-            parentId,
-            status: record.status,
-            priority: record.priority,
-            startDate: parseIsoDate(record.start),
-            dueDate: parseIsoDate(record.due),
-            versionToken: version,
-          },
+    const taskId = previous?.id ?? createId();
+    const oldEmails = new Set(previous?.assignees.map(a => normalizeEmail(a.email)));
+    const added = assignees.filter(email => !oldEmails.has(email));
+    const taskData = {
+      name: record.name,
+      description: record.description || "",
+      teamId: record.teamId,
+      projectId,
+      parentId,
+      status: record.status,
+      priority: record.priority,
+      startDate: parseIsoDate(record.start),
+      dueDate: parseIsoDate(record.due),
+      versionToken: version,
+    };
+    await prisma.$transaction(async tx => {
+      if (previous) {
+        // Check again at write time so concurrent edits cannot duplicate a notification.
+        const result = await tx.workspaceTask.updateMany({
+          where: { id: taskId, versionToken: previous.versionToken },
+          data: taskData,
         });
+        if (!result.count) {
+          throw new WorkspaceError("STALE_VERSION", "Dữ liệu vừa thay đổi. Tải lại trước khi lưu.");
+        }
         await tx.workspaceTaskAssignee.deleteMany({
-          where: { taskId: previous.id },
+          where: { taskId, email: { notIn: assignees, mode: "insensitive" } },
         });
+      } else {
+        await tx.workspaceTask.create({ data: { id: taskId, ...taskData }, select: { id: true } });
+      }
+      if (added.length) {
         await tx.workspaceTaskAssignee.createMany({
-          data: assignees.map((email) => ({ taskId: previous.id, email })),
+          data: added.map(email => ({ taskId, email })),
         });
-        if (becomingDone) {
-          const team = snap.teams.find((t) => t.id === record.teamId)!;
-          await tx.workspaceTaskCompletion.create({
-            data: {
-              taskId: previous.id,
-              completedAt: new Date(),
-              leaderEmail: normalizeEmail(team.leaderEmail),
-              teamId: team.id,
-              teamName: team.name,
-              projectName: project?.name || "",
-              taskName: record.name,
-              assignees,
-              dueDate: parseIsoDate(record.due),
-              actorEmail: boardUserEmail,
-            },
+        const accounts = await tx.adminUser.findMany({
+          where: { email: { in: added } },
+          select: { email: true },
+          take: added.length,
+        });
+        if (accounts.length) {
+          await tx.workspaceAssignmentMail.createMany({
+            data: accounts.map(({ email }) => ({
+              taskId, email, taskName: record.name, due: record.due,
+              actor: user.fullName || user.username,
+            })),
           });
         }
-      });
-    } else {
-      const id = createId();
-      await prisma.workspaceTask.create({
-        data: {
-          id,
-          name: record.name,
-          description: record.description || "",
-          teamId: record.teamId,
-          projectId,
-          parentId,
-          status: record.status,
-          priority: record.priority,
-          startDate: parseIsoDate(record.start),
-          dueDate: parseIsoDate(record.due),
-          versionToken: version,
-          assignees: {
-            create: assignees.map((email) => ({ email })),
+      }
+      if (record.status === "done" && previous?.status !== "done") {
+        const team = snap.teams.find(t => t.id === record.teamId)!;
+        await tx.workspaceTaskCompletion.create({
+          data: {
+            taskId,
+            completedAt: new Date(),
+            leaderEmail: normalizeEmail(team.leaderEmail),
+            teamId: team.id,
+            teamName: team.name,
+            projectName: project?.name || "",
+            taskName: record.name,
+            assignees,
+            dueDate: parseIsoDate(record.due),
+            actorEmail: boardUserEmail,
           },
-          ...(record.status === "done"
-            ? {
-                completions: {
-                  create: {
-                    completedAt: new Date(),
-                    leaderEmail: normalizeEmail(
-                      snap.teams.find((t) => t.id === record.teamId)!.leaderEmail,
-                    ),
-                    teamId: record.teamId,
-                    teamName:
-                      snap.teams.find((t) => t.id === record.teamId)!.name,
-                    projectName: project?.name || "",
-                    taskName: record.name,
-                    assignees,
-                    dueDate: parseIsoDate(record.due),
-                    actorEmail: boardUserEmail,
-                  },
-                },
-              }
-            : {}),
-        },
-      });
-    }
+        });
+      }
+    });
   }
 
   return getWorkspaceBoard(user);

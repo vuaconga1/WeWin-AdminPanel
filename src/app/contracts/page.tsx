@@ -1,3 +1,4 @@
+import { tabsFor } from "@/lib/page-access";
 import { redirect } from "next/navigation";
 import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
@@ -30,7 +31,7 @@ export default async function ContractsPage() {
 
   return (
     <AdminShell user={user} products={products} active="contracts">
-      <ContractsApp />
+      <ContractsApp allowed={tabsFor(user, "contracts")} />
     </AdminShell>
   );
 }

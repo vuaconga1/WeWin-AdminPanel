@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useAllowedTab } from "@/hooks/use-allowed-tab";
+import { canSee, productKey } from "@/lib/page-access";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -247,72 +248,20 @@ function DistBar({
   );
 }
 
-const HOME_TABS: readonly HubSection[] = [
-  "placement",
-  "chats",
-  "sale-pipeline",
-  "working-schedule",
-];
-
-function parseHomeTab(
-  value: string | null,
-  canViewSalePipeline: boolean,
-  salePipelineOnly = false,
-  teachingOnly = false,
-): HubSection {
-  if (salePipelineOnly) return "sale-pipeline";
-  if (
-    value &&
-    (HOME_TABS as readonly string[]).includes(value) &&
-    (value !== "sale-pipeline" || canViewSalePipeline) &&
-    (!teachingOnly || value === "placement")
-  ) {
-    return value as HubSection;
-  }
-  return "placement";
-}
-
 function displayCount(value: number | null | undefined): string {
   return value == null ? "—" : value.toLocaleString("vi-VN");
 }
 
-export function HubHome({
-  canViewSalePipeline = true,
-  salePipelineOnly = false,
-  teachingOnly = false,
-}: {
-  canViewSalePipeline?: boolean;
-  /** ACCOUNTANT: only Sale Pipeline tab is available. */
-  salePipelineOnly?: boolean;
-  /** TEACHER / TA use the standalone schedule in the sidebar. */
-  teachingOnly?: boolean;
+export function HubHome({ allowed, pages, teachingOnly }: {
+  allowed: string[];
+  pages: string[];
+  teachingOnly: boolean;
 }) {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const tabParam = searchParams.get("tab");
-  const [section, setSection] = useState<HubSection>(() =>
-    parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly),
-  );
+  const [section, changeSection] = useAllowedTab<HubSection>(allowed);
   const [platformQuery, setPlatformQuery] = useState("");
   const [platformCategory, setPlatformCategory] = useState<
     "all" | PlatformCategory
   >("all");
-  const changeSection = useCallback(
-    (next: HubSection) => {
-      setSection(next);
-      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
-    },
-    [pathname],
-  );
-
-  useEffect(() => {
-    const next = parseHomeTab(tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly);
-    if (next !== section) setSection(next);
-    if (tabParam !== next) {
-      window.history.replaceState(null, "", `${pathname}?tab=${next}`);
-    }
-  }, [tabParam, canViewSalePipeline, salePipelineOnly, teachingOnly, section, pathname]);
-
   const [data, setData] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(() => !data);
   const [error, setError] = useState<string | null>(null);
@@ -392,9 +341,10 @@ export function HubHome({
     return PLATFORMS.map((p) => {
       const stats = p.productId ? productById.get(p.productId) : undefined;
       const count = stats ? stats.count : null;
-      return { ...p, count, ok: stats?.ok ?? true };
+      const adminHref = p.productId && !canSee({ pages }, productKey(p.productId)) ? null : p.adminHref;
+      return { ...p, adminHref, count, ok: stats?.ok ?? true };
     });
-  }, [productById]);
+  }, [productById, pages]);
 
   const filteredPlatforms = useMemo(() => {
     const q = platformQuery.trim().toLocaleLowerCase("vi");
@@ -424,16 +374,12 @@ export function HubHome({
   const failedSources =
     data?.byProduct.filter((p) => !p.ok).map((p) => p.label) ?? [];
 
-  const tabs = salePipelineOnly
-    ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
-    : [
-        { id: "placement", label: "Tổng quan" },
-        ...(teachingOnly ? [] : [{ id: "chats", label: "Chat History" }]),
-        ...(canViewSalePipeline
-          ? [{ id: "sale-pipeline", label: "Sale Pipeline" }]
-          : []),
-        ...(teachingOnly ? [] : [{ id: "working-schedule", label: "Lịch làm việc" }]),
-      ];
+  const tabs = [
+    { id: "placement", label: "Tổng quan" },
+    { id: "chats", label: "Chat History" },
+    { id: "sale-pipeline", label: "Sale Pipeline" },
+    { id: "working-schedule", label: "Lịch làm việc" },
+  ].filter(item => allowed.includes(item.id) && !(teachingOnly && item.id === "working-schedule"));
 
   const kpis = [
     {
@@ -523,7 +469,7 @@ export function HubHome({
       >
         {!teachingOnly && section === "chats" ? <FastbotsChats hideHero /> : null}
 
-        {canViewSalePipeline && section === "sale-pipeline" ? (
+        {section === "sale-pipeline" ? (
           <section className="overflow-hidden rounded-xl border border-wewin-border bg-white shadow-sm">
             <iframe
               title="Sale Pipeline WeWIN"

@@ -6,7 +6,6 @@ import {
   contactsQuerySchema,
   createContactBodySchema,
 } from "@/lib/zalo-desk/schemas";
-import { isAdminRole } from "@/lib/roles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,13 +51,12 @@ export async function GET(request: Request) {
 
   const access = await listAccessibleAccountIds(auth.user);
   const accountFilter =
-    access === "all" || isAdminRole(auth.user.role)
+    access === "all"
       ? undefined
       : {
           OR: [
             { primaryAccountId: { in: access } },
             { primaryAccountId: null, ownerUserId: auth.user.id },
-            { ownerUserId: auth.user.id },
           ],
         };
 
@@ -111,8 +109,7 @@ export async function POST(request: Request) {
     const access = await listAccessibleAccountIds(auth.user);
     if (
       access !== "all" &&
-      !access.includes(parsed.data.primaryAccountId) &&
-      !isAdminRole(auth.user.role)
+      !access.includes(parsed.data.primaryAccountId)
     ) {
       return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);
     }

@@ -16,7 +16,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 type Props = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: Props) {
-  const auth = await requirePanelApi();
+  const auth = await requirePanelApi({ page: "workspace" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

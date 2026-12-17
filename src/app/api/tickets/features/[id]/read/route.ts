@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, ctx: Ctx) {
-  const { user, error } = await authPanel();
+  const { user, error } = await authPanel("features");
   if (error) return error;
   const { id } = await ctx.params;
   if (!isValidId(id)) return errorJson("NOT_FOUND", 404);

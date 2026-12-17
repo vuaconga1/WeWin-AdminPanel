@@ -114,9 +114,10 @@ function messageFromBody(body: { code?: string; message?: string } | null) {
 
 type Props = {
   currentUserId: string;
+  canViewLogs: boolean;
 };
 
-export function AdminAccounts({ currentUserId }: Props) {
+export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
   const [role, setRole] = useState<"ALL" | AdminRole>("ALL");
   const [q, setQ] = useState("");
   const [draftQ, setDraftQ] = useState("");
@@ -191,6 +192,10 @@ export function AdminAccounts({ currentUserId }: Props) {
   }, [load]);
 
   useEffect(() => {
+    if (window.location.hash === "#permissions-saved") {
+      showToast("Đã lưu phân quyền.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
@@ -400,7 +405,8 @@ export function AdminAccounts({ currentUserId }: Props) {
             <h1 className="mt-1 text-2xl font-bold text-wewin-navy">
               Quản lý tài khoản & role
             </h1>
-            <div className="mt-3 flex flex-wrap gap-2 text-sm">
+            <p className="mt-2 text-sm text-zinc-600">Bấm vào tên tài khoản để phân quyền theo trang và tab.</p>
+            {canViewLogs && <div className="mt-3 flex flex-wrap gap-2 text-sm">
               <Link
                 href="/admin"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-wewin-border px-3 py-1.5 font-medium text-zinc-700 hover:bg-zinc-50"
@@ -408,7 +414,7 @@ export function AdminAccounts({ currentUserId }: Props) {
                 <Shield className="h-3.5 w-3.5" aria-hidden />
                 Nhật ký đăng nhập
               </Link>
-            </div>
+            </div>}
           </div>
           <button
             type="button"
@@ -521,7 +527,13 @@ export function AdminAccounts({ currentUserId }: Props) {
                     >
                       <td className="px-4 py-3">
                         <p className="font-medium text-zinc-900">
-                          {row.fullName || row.username}
+                          <Link
+                            href={`/admin/accounts/${row.id}/permissions`}
+                            title="Phân quyền trang"
+                            className="font-semibold text-wewin-accent-blue underline-offset-4 hover:underline"
+                          >
+                            {row.fullName || row.username}
+                          </Link>
                           {isSelf ? (
                             <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide text-wewin-gold">
                               Bạn
