@@ -39,7 +39,7 @@ export function isLeaderRole(role: string | null | undefined): boolean {
   return role === "LEADER";
 }
 
-/** Teacher — dashboard overview (no chats), academic lookup, schedule and IT Tickets. */
+/** Teacher — dashboard overview, assigned classes, schedule and IT Tickets. */
 export function isTeacherRole(role: string | null | undefined): boolean {
   return role === "TEACHER";
 }
@@ -58,7 +58,8 @@ export function isTeachingAllowedPath(path: string): boolean {
   const bare = path.split("?")[0];
   return (
     bare === "/" ||
-    bare === "/academic" ||
+    bare === "/my-classes" ||
+    /^\/my-classes\/[a-zA-Z0-9_-]+$/.test(bare) ||
     bare === "/working-schedule" ||
     bare === "/tickets"
   );

@@ -68,14 +68,14 @@ export async function GET(request: Request) {
 ### Headers
 
 `requirePanelApi()` từ chối `TEACHER` / `TA` mặc định. Chỉ các endpoint tickets,
-lịch làm việc, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
+lịch làm việc, dashboard, lớp được giao, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
 Sidebar notices cho GV/TA chỉ tính tickets; các slice Workspace/Zalo/products trả rỗng.
 
 Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. ACCOUNTANT không tham gia. Chỉ ADMIN và OFFICE nhận tín hiệu Zalo, với OFFICE giới hạn theo cơ sở hiện tại trong DB. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
 
 Tab nền giữ tiêu đề báo tin đến khi người dùng quay lại. Tab đang hoạt động hiển thị tối đa 8 giây. Web Audio phát tiếng báo sau khi trình duyệt cho phép. Các tab cùng tài khoản dùng chung mốc thời gian phát âm thanh trong 1,5 giây. Khi mất Socket.IO, trình duyệt kiểm tra số chưa đọc theo từng nguồn mỗi 60 giây, kể cả ở tab nền. Lần tải đầu làm mốc và không báo lại tin cũ.
 
-Trang chủ GV/TA là `HubHome` với `teachingOnly` (tab Tổng quan + Lịch làm việc; không Chat History, thẻ nền tảng không link). `/api/dashboard` mở cho GV/TA vì chỉ trả số liệu tổng hợp. Học vụ `/academic` + `/api/admin/academic` mở qua `canViewAcademic`.
+Trang chủ GV/TA chỉ có Tổng quan; Lịch làm việc là trang riêng. Học vụ chỉ cho ADMIN, ACA, LEADER. Xem [Class Web](class-web/README.md) về phân công, quyền từng lớp, hợp đồng đồng bộ và các chế độ vận hành.
 
 | Loại endpoint | Cache-Control |
 |---|---|

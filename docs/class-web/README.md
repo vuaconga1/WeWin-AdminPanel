@@ -1,0 +1,56 @@
+# Lớp của tôi: hướng dẫn bàn giao và chạy thử
+
+Nhánh review: **feat/teacher-class-profile**. Không deploy hoặc bật gửi thật chỉ vì build thành công. Sale đã có trong lịch sử nhánh; không cần cherry-pick Sale lần hai.
+
+## 1. Cộng sự quản lý web
+
+1. Dùng môi trường thử độc lập với PostgreSQL riêng, không dùng bản sao thông tin phụ huynh thật. Chạy migration Prisma theo quy trình repo và generate client. Cấu hình SESSION_SECRET và NEXT_PUBLIC_ADMIN_ORIGIN đúng origin HTTPS. Khai báo hai khóa server CLASS_WEB_SECRET_NTL / CLASS_WEB_SECRET_XVNT riêng biệt (32 byte ngẫu nhiên trở lên, mã hóa hex), không tái sử dụng khóa ACA/Sale. Không đưa khóa vào mã client hoặc Git.
+2. Cần bản directory ACA tương ứng với mỗi cơ sở. Khóa tra lớp là chi nhánh + mã WW, đối chiếu thêm profileId và trạng thái active ở ACA. Khi thử bản sao, phải dùng directory giả khớp ID file **bản sao**, không trỏ đồng bộ master thật sang môi trường thử. Tab lịch sử đọc các bản lưu ACA của đúng lớp, không sửa lịch sử. Sale chỉ lấy số liệu lớp qua /api/admin/sale-pipeline/low-enrollment.
+3. Tạo tài khoản thử GV, TA và gán họ tên qua chức năng quản trị. Admin / ACA quản lý tất cả lớp đã đồng bộ. GV / TA chỉ thấy lớp có phân công khớp họ tên (giữ dấu, chuẩn hóa Unicode, khoảng trắng và chữ hoa). Nhãn trong lớp không phụ thuộc vai trò đăng nhập hoặc cơ sở tài khoản. Leader tiếp tục xem ACA. Office, Marketing và Accountant không tự nhận quyền lớp.
+4. Khi có hai tài khoản trùng tên: Admin vào **Lớp của tôi → Xử lý trùng tài khoản phân công**. Chọn tài khoản chính nếu là một người; với hai người khác nhau chỉ gán từng lớp. Liên kết từng lớp được ưu tiên hơn liên kết toàn cục. Không đủ thông tin để phân biệt hai người cùng họ tên **trong cùng một lớp** thì không gán tự động; xác minh ngoài hệ thống trước. Không đổi vai trò đăng nhập để chữa lỗi phân công.
+5. Soát ACL trước khi mở: GV/TA dùng Trang chủ, Lớp của tôi, Lịch làm việc và IT Ticket; không được tải trang, iframe hay API ACA. Không cho người dùng tự sửa họ tên hoặc các cột phân công. Xác minh môi trường thử trước khi mở sidebar trên production: không có Connector thì chưa có danh sách lớp.
+
+## 2. IT: cài trên Apps Script **mới**, không dán vào dự án cũ
+
+Dùng tài khoản IT được phép đọc master và các file đích. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
+
+Script Properties (mỗi dòng là một thuộc tính riêng, không có dấu ngoặc kép quanh giá trị):
+
+| Tên | Giá trị |
+|---|---|
+| CLASS_WEB_BRANCH | NTL hoặc XVNT |
+| CLASS_WEB_MASTER_ID | ID master đúng cơ sở |
+| CLASS_WEB_ACTIVE_FOLDER_IDS | ID thư mục lớp Active; nhiều ID cách nhau bằng dấu phẩy |
+| CLASS_WEB_ARCHIVE_FOLDER_IDS | ID Archive, không được trùng với Active |
+| CLASS_WEB_API_URL | https://<host-thử>/api/internal/class-web, không có dấu / cuối; production sau duyệt: https://admin.wewin.edu.vn/api/internal/class-web |
+| CLASS_WEB_SECRET | Khớp riêng với CLASS_WEB_SECRET_NTL hoặc CLASS_WEB_SECRET_XVNT ở server |
+| CLASS_WEB_MODE | READ_ONLY khi cài, sau đó WRITE trên bản sao; SEND chỉ khi có phê duyệt và đã kiểm tra đích |
+| CLASS_WEB_PILOT_CLASSES | Một mã WW của lớp thử; danh sách phân tách bằng dấu phẩy. Chỉ dùng ALL sau nghiệm thu |
+| CLASS_WEB_LIST_SHEET | Xác nhận bảng phân công hiện hành: mặc định ClassList ở NTL, CL ở XVNT. Không dùng ClassList lịch sử của XVNT |
+| CLASS_WEB_LIST_START | Dòng đầu phân công, mặc định 13 |
+| CLASS_WEB_STAFF_COLUMNS | JSON cột theo số, đếm A=1. Ví dụ {"GV1":3,"GV2":4,"TA":5} **chỉ khi đã xác minh** C=GV1, D=GV2, E=TA. Nếu D là TA thì dùng {"GV1":3,"TA":4}. Không dự đoán cột TA |
+| CLASS_WEB_POLICY | Tùy chọn JSON theo mã lớp, ví dụ {"WW00001":{"dailyRequired":true,"zalo":false,"classType":"LARGE"}}. Đối chiếu ngoại lệ lớp trước khi mở |
+| CLASS_WEB_BRANCH_CODE | Mã ở registry ghi danh, mặc định WeWIN01 hoặc XVNT. Khác với nhãn NTL/XVNT của báo cáo |
+| CLASS_WEB_ZALO_ID | Chỉ cho SEND: ID bảng trung tâm có CONTACTS, registry, hàng chờ, bảng đối chiếu lớp, log và biên nhận |
+| CLASS_WEB_ATTENDANCE_ID | Chỉ cho SEND: ID bảng Attendance có ATTENDANCE_LOG và tab Tutor nếu áp dụng |
+| CLASS_WEB_PORTAL_URL / CLASS_WEB_PORTAL_SECRET | Hai thuộc tính riêng cho API đồng bộ Parent Portal của đúng môi trường, URL HTTPS kết thúc bằng /api/index.php |
+| CLASS_WEB_OFFICE_MAIL / CLASS_WEB_OFFICE_TO | Hai thuộc tính riêng. Mặc định không gửi; chỉ bật ON khi xác nhận danh sách email Office nội bộ của WeWIN, cách nhau bằng dấu phẩy |
+
+Chạy **classWebPreview** trước. Hàm chỉ đọc theo cấu hình và in số lớp / lớp có phân công. Xác minh cột A mã lớp, B tên lớp, cột GV/TA, link J ở master và đúng folder. Chạy **classWebInstall** ở READ_ONLY để tạo một trigger classWebTick mỗi phút trong project mới. Mở lớp trên web, chờ Connector đọc dữ liệu. Đối chiếu ít nhất một lớp NTL và một lớp XVNT, gồm vai trò thực tế, lịch, mã học viên, các ô điểm và tiêu chí nhận xét. Đổi chế độ bằng Script Properties khi được duyệt; không thay trigger cũ.
+
+## 3. Kiểm tra trước khi mở gửi
+
+- READ_ONLY: chỉ xem. Khi phân công quá 15 phút, web từ chối truy cập. Nếu không khớp tên, mã, hồ sơ, liên kết hoặc không nhận dạng được mẫu, kiểm tra nguồn trước; không tạo lại mã.
+- WRITE: chỉ thử trên file sao chép. Kiểm tra cả hai chiều, nhập đồng thời, 4.5/9 và 4,5/9, ngày có sẵn và cột trống, ô công thức, khóa sau gửi, chuyển tháng và khi đổi phân công. Không đổi cấu trúc, định dạng, xác thực dữ liệu hay quyền. Mẫu cũ từ chối phân số hoặc hết cột cần xử lý riêng. Web không bật AI; lịch điểm danh tự động và hành vi khi nhập trên Sheet vẫn thuộc hệ thống cũ.
+- SEND: dùng bảng Zalo thử không có trigger gửi thật, registry hợp lệ, hồ sơ và Portal thử, email thử được phê duyệt. Soát riêng mẫu nhỏ/lớn, Tutor, ba hoặc bốn kỹ năng, các tab _Minitest_Ledger, Báo cáo cá nhân, MINITEST_REVIEW_AUDIT, hàng chờ và bảng đối chiếu phải có sẵn. Chỉ mở thật sau xác nhận chủ hệ thống. Không đổi thông tin Zalo OA của Admin Panel.
+- Xác nhận bản xem trước gồm đúng danh sách; phần bị loại không ghi sang các kênh. Khi nguồn thay đổi sau xác nhận thì dừng và đối soát. Chỉ dùng **một nơi gửi cho mỗi buổi/bài**. Không có khóa xuyên hệ thống với menu cũ; không thao tác đồng thời. Không gửi lại qua Sheet khi web báo đang xử lý hoặc chưa rõ kết quả.
+- Kiểm tra đường đi: Student Profile → Portal → Attendance (ngày) hoặc bảng điểm/nhật ký Office (bài) → trạng thái hàng chờ/biên nhận. QUEUED không phải SENT. Quy trình gửi chính và retry ban đêm vẫn ở bảng Zalo trung tâm. Bản phát hành lưu theo bài; Feedback trên Sheet là vùng chung, phải kiểm tra lại H/I khi đổi bài.
+- Mục tiêu web lưu nháp sau 1,3 giây ngừng nhập, đồng bộ lớp đang mở 1–3 phút, danh sách khoảng 5 phút. Đo trên hai cơ sở, cả lúc cao điểm, kiểm tra thời lượng Apps Script và số lần lỗi. Không bảo đảm 1–3 phút khi quá tải.
+- Dừng khẩn: đổi sang READ_ONLY rồi chạy **classWebStop** trên từng project mới, vô hiệu khóa phía server nếu cần. Chờ tác vụ đã được nhận kết thúc; thao tác đã thực hiện hoặc tin đã vào hàng chờ không bị thu hồi. Đối soát trạng thái REVIEW / UNKNOWN với log cũ, không ép gửi lại. Admin/ACA có thể bỏ nháp dừng hoặc mở khóa đính chính sau khi xác minh và nhập lý do. Không phát lại hàng chờ tự động sau gián đoạn dài hoặc đổi chế độ.
+
+## 4. Giao thức và kiểm thử
+
+- API đăng nhập /api/my-classes, /:id, /:id/history, /:id/status; PATCH draft, POST preview, publish, unlock và discard theo lớp. /api/admin/teaching-identities chỉ cho Admin. Mã lớp trên client không phải ID file. Các tab lịch sử chỉ đọc; không lấy thông tin liên hệ từ CONTACTS về lớp.
+- POST nội bộ sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
+- Migration class_web bổ sung bảng riêng. Cần theo dõi ClassSyncJob, ClassDelivery, ClassAuditLog và kiểm soát quyền truy cập dữ liệu. Giữ khóa, log và dữ liệu thử thực ngoài repo.
+- Kiểm thử: npm run typecheck, npm run lint, npm run test:session; node --import tsx --test docs/class-web/test.ts docs/sale-pipeline/test-low-enrollment.ts docs/academic/test-academic.ts. Bài docs/class-web/test-db.ts chỉ sử dụng DB thử mới, rỗng, đã migrate, localhost cổng 56671, user classweb. Không chạy npm run build với URL production chỉ để kiểm tra vì có bước migrate deploy.

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { HubHome } from "@/components/hub-home";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
@@ -9,8 +10,9 @@ import { isTeachingRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage({searchParams}: { searchParams: Promise<{tab?: string}> }) {
   const user = await requirePanelPage("/");
+  if (isTeachingRole(user.role) && (await searchParams).tab === "working-schedule") redirect("/working-schedule");
   const products = listProducts();
   const salePipelineOnly = isAccountantRole(user.role);
   return (

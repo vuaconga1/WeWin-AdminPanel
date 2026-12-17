@@ -1,0 +1,409 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { prisma } from "@/lib/db";
+import {
+  boardSchema,
+  staffSchema,
+  fieldError,
+  manages,
+  nameKey,
+  type Board,
+  type Roster,
+} from "@/lib/class-web";
+import {
+  asJson,
+  audit,
+  canOpen,
+  directory,
+  lock,
+  patches,
+  quarantine,
+  requireThat,
+  resolveGrants,
+  userById,
+  visibleBoard,
+  type Db,
+} from "./access";
+
+const modes = z.enum(["READ_ONLY", "WRITE", "SEND"]);
+const item = z.object({
+  code: z.string().regex(/^WW\d+$/),
+  profileId: z.string().regex(/^[\w-]{25,100}$/),
+  staff: staffSchema,
+});
+const delivery = z.object({
+  recipient: z.string().max(110),
+  channel: z.enum(["STUDENT", "PORTAL", "ATTENDANCE", "ZALO", "EMAIL", "AUDIT"]),
+  state: z.enum(["DONE", "QUEUED", "SKIPPED", "FAILED", "UNKNOWN", "SENT"]),
+  detail: z.string().max(240),
+});
+const report = z.object({
+  job: z.string(),
+  lease: z.string(),
+  board: boardSchema.optional(),
+  error: z.string().max(300).optional(),
+  deliveries: z.array(delivery).max(2500).optional(),
+  more: z.boolean().optional(),
+  invalidAssignment: z.boolean().optional(),
+});
+export function authenticate(req: Request, op: string, raw: string) {
+  const read = (k: string) => req.headers.get("x-class-" + k) || "";
+  const branch = z.enum(["NTL", "XVNT"]).parse(read("branch")),
+    at = read("time"),
+    nonce = read("nonce"),
+    signature = read("signature");
+  const key = process.env["CLASS_WEB_SECRET_" + branch];
+  requireThat(
+    key &&
+      key.length >= 32 &&
+      /^\d{10}$/.test(at) &&
+      Math.abs(Date.now() - Number(at) * 1000) < 120000 &&
+      /^[\w-]{20,80}$/.test(nonce) &&
+      /^[a-f0-9]{64}$/.test(signature),
+    "Unauthorized",
+    401,
+  );
+  const expected = createHmac("sha256", key).update([branch, op, at, nonce, raw].join("\n")).digest();
+  requireThat(timingSafeEqual(expected, Buffer.from(signature, "hex")), "Unauthorized", 401);
+  return { branch, nonce };
+}
+async function sync(tx: Db, branch: string, data: unknown, previous: Date | null) {
+  const v = z.object({ at: z.number().int(), mode: modes, classes: z.array(item).max(600) }).parse(data);
+  requireThat(
+    Math.abs(Date.now() - v.at) < 300000 && v.at > (previous?.getTime() || 0),
+    "Old assignment data",
+  );
+  const masters = await directory(tx, branch),
+    resolve = await resolveGrants(tx);
+  const ids = new Set<string>(),
+    files = new Set<string>();
+  requireThat(new Set(v.classes.map((c) => c.code)).size === v.classes.length, "Ambiguous assignment");
+  const observedAt = new Date(v.at);
+  // Never silently replay writes queued before a pause or connector outage.
+  const interrupted = !previous || v.at - previous.getTime() > 900000;
+  const prior = await tx.classAssignment.findMany({
+    where: { branch },
+    select: { id: true, profileId: true, mode: true, active: true, staff: true, grants: true },
+  });
+  const changed = new Set<string>();
+  const byId = new Map(prior.map((row) => [row.id, row]));
+  for (const row of v.classes) {
+    const id = branch + "-" + row.code,
+      master = masters.get(id);
+    requireThat(!files.has(row.profileId), "Ambiguous assignment");
+    files.add(row.profileId);
+    if (!master || row.profileId !== master.profileId) continue;
+    ids.add(id);
+    const old = byId.get(id);
+    if (old && old.profileId !== row.profileId) {
+      await tx.classAssignment.update({
+        where: { id },
+        data: { active: false, issue: "Đã đổi file lớp, cần xác minh." },
+      });
+      ids.delete(id);
+      continue;
+    }
+    const grants = asJson(resolve({ id, staff: row.staff }));
+    if (old && (!isDeepStrictEqual(old.staff, row.staff) || !isDeepStrictEqual(old.grants, grants)))
+      changed.add(id);
+    const fields = {
+      branch,
+      code: row.code,
+      profileId: row.profileId,
+      staff: row.staff,
+      grants,
+      active: true,
+      observedAt,
+      mode: v.mode,
+    };
+    await tx.classAssignment.upsert({ where: { id }, create: { id, ...fields }, update: fields });
+  }
+  await tx.classAssignment.updateMany({
+    where: { branch, id: { notIn: [...ids] } },
+    data: { active: false },
+  });
+  const paused = prior
+    .filter((r) => interrupted || r.mode !== v.mode || !ids.has(r.id) || !r.active || changed.has(r.id))
+    .map((r) => r.id);
+  await quarantine(tx, paused);
+  await tx.classWebRequest.update({ where: { branch }, data: { directoryAt: observedAt } });
+  return { ok: true, active: ids.size };
+}
+
+async function claim(tx: Db, branch: string, mode: string) {
+  const now = new Date();
+  const busy = await tx.classSyncJob.findFirst({
+    where: { branch, state: "RUNNING", availableAt: { gt: now } },
+    select: { id: true },
+  });
+  if (busy) return { job: null };
+  const expired = await tx.classSyncJob.findMany({
+    where: { branch, state: "RUNNING", availableAt: { lte: now } },
+  });
+  for (const j of expired) {
+    const uncertain = j.kind === "PUBLISH" || j.kind === "WRITE";
+    await tx.classSyncJob.update({
+      where: { id: j.id },
+      data: { state: uncertain ? "REVIEW" : j.kind === "READ" ? "DONE" : "PENDING", lease: null },
+    });
+    if (uncertain)
+      await tx.classAssignment.update({
+        where: { id: j.classId },
+        data: { issue: "Tác vụ mất phản hồi, cần đối soát trước khi thử lại.", dataAt: null },
+      });
+  }
+  const kinds = mode === "SEND" ? ["PUBLISH", "WRITE", "VERIFY"] : mode === "WRITE" ? ["WRITE"] : [];
+  let j = await tx.classSyncJob.findFirst({
+    where: { branch, state: "PENDING", availableAt: { lte: now }, kind: { in: kinds } },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!j) {
+    const c = await tx.classAssignment.findFirst({
+      where: {
+        branch,
+        active: true,
+        observedAt: { gte: new Date(Date.now() - 900000) },
+        openedAt: { gte: new Date(Date.now() - 240000) },
+        OR: [{ dataAt: null }, { dataAt: { lt: new Date(Date.now() - 55000) } }],
+      },
+      orderBy: { dataAt: { sort: "asc", nulls: "first" } },
+      select: { id: true },
+    });
+    if (!c) return { job: null };
+    j = await tx.classSyncJob.create({
+      data: { classId: c.id, branch, actor: "connector", kind: "READ", payload: {} },
+    });
+  }
+  const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
+  const master = (await directory(tx, branch)).get(c.id);
+  const pending = j.kind === "WRITE" ? await patches(tx, c.id) : {};
+  const actorIds = [
+    ...new Set(
+      j.kind === "WRITE"
+        ? Object.values(pending).map((p) => p.actor)
+        : j.kind === "READ" || j.kind === "VERIFY"
+          ? []
+          : [j.actor],
+    ),
+  ];
+  const actors = [];
+  const grants = actorIds.length ? (await resolveGrants(tx))(c) : {};
+  const managers = new Set<string>();
+  let valid =
+    c.active &&
+    master?.profileId === c.profileId &&
+    Date.now() - c.observedAt.getTime() <= 900000 &&
+    (j.kind === "READ" || c.mode === mode);
+  for (const who of actorIds) {
+    const person = await userById(tx, who);
+    if (!person || !canOpen({ ...c, grants }, person)) {
+      valid = false;
+      break;
+    }
+    if (manages(person.role)) managers.add(who);
+    actors.push({ name: person.fullName, manager: manages(person.role), roles: grants[who] || [] });
+  }
+  const roster = master?.roster.map((s) => ({ ...s, code: nameKey(s.code) })) ?? [];
+  if (new Set(roster.map((s) => s.code)).size !== roster.length) valid = false;
+  const payload = j.payload as { publicationId?: string; cycle?: string };
+  const publication = payload.publicationId
+    ? await tx.classPublication.findFirst({ where: { id: payload.publicationId, classId: c.id } })
+    : null;
+  if (j.kind === "PUBLISH" || j.kind === "VERIFY") {
+    if (!publication) valid = false;
+    else if (j.kind === "PUBLISH") {
+      const { unit, edition, snapshot } = publication;
+      const frozen = snapshot as unknown as { cycle: string; roster: Roster };
+      const session = await tx.classSession.findUnique({
+        where: { classId_unit: { classId: c.id, unit } },
+      });
+      const enrolled = new Map(roster.map((s) => [s.code, s.name]));
+      valid =
+        valid &&
+        !!session?.locked &&
+        session.edition === edition &&
+        publication.actor === j.actor &&
+        (!edition || managers.has(j.actor)) &&
+        frozen.cycle === (c.snapshot as unknown as Board | null)?.cycle &&
+        frozen.roster.every((s) => enrolled.get(s.code) === s.name);
+    }
+  } else if (j.kind === "WRITE") {
+    const board = c.snapshot && visibleBoard(c.snapshot as unknown as Board, roster);
+    const units = [...new Set(Object.values(pending).map((p) => p.unit))];
+    const sessions = await tx.classSession.findMany({ where: { classId: c.id, unit: { in: units } } });
+    valid =
+      valid &&
+      !!board &&
+      !!c.dataAt &&
+      board.cycle === payload.cycle &&
+      units.length > 0 &&
+      Object.entries(pending).every(([key, p]) => {
+        const session = sessions.find((s) => s.unit === p.unit);
+        const override = managers.has(p.actor) && !!session?.reason;
+        return (
+          session &&
+          !session.locked &&
+          (!session.edition || override) &&
+          p.cycle === board.cycle &&
+          (board.values[key] || "") === p.base &&
+          !fieldError(board, p.unit, key, p.value, override)
+        );
+      });
+  }
+  if (!valid) {
+    await tx.classSyncJob.update({ where: { id: j.id }, data: { state: "REVIEW" } });
+    await tx.classAssignment.update({
+      where: { id: c.id },
+      data: { issue: "Phân công hoặc hồ sơ thay đổi. Kiểm tra lại." },
+    });
+    return { job: null };
+  }
+  const lease = randomUUID();
+  await tx.classSyncJob.update({
+    where: { id: j.id },
+    data: {
+      state: "RUNNING",
+      lease,
+      attempts: { increment: 1 },
+      availableAt: new Date(Date.now() + 420000),
+    },
+  });
+  const deliveries = publication
+    ? await tx.classDelivery.findMany({ where: { publicationId: publication.id } })
+    : [];
+  return {
+    job: j.id,
+    lease,
+    kind: j.kind,
+    code: c.code,
+    profileId: c.profileId,
+    staff: c.staff,
+    actors,
+    roster: master!.roster,
+    patches: j.kind === "WRITE" ? pending : {},
+    payload: j.payload,
+    publication,
+    deliveries,
+  };
+}
+
+async function finish(tx: Db, branch: string, data: unknown) {
+  const v = report.parse(data);
+  const j = await tx.classSyncJob.findFirst({
+    where: { id: v.job, branch, lease: v.lease, state: "RUNNING", availableAt: { gt: new Date() } },
+  });
+  requireThat(j, "Stale lease");
+  const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
+  const pub = (j.payload as { publicationId?: string }).publicationId;
+  requireThat(!v.more || j.kind === "PUBLISH", "Unexpected continuation");
+  requireThat(!v.board || j.kind !== "VERIFY", "Unexpected board");
+  requireThat(pub || !v.deliveries?.length, "Unexpected deliveries");
+  let issue = v.error || null;
+  const updates: Prisma.ClassAssignmentUpdateInput = {};
+  if (v.invalidAssignment) {
+    requireThat(issue && !v.board && !v.deliveries, "Invalid assignment report");
+    updates.active = false;
+    updates.dataAt = null;
+  }
+  if (v.board) {
+    updates.snapshot = asJson(v.board);
+    updates.dataAt = issue ? null : new Date();
+    if (j.kind === "WRITE") {
+      const pending = await patches(tx, c.id);
+      for (const [k, p] of Object.entries(pending)) {
+        if (p.cycle === v.board.cycle && (v.board.values[k] || "") === p.value) delete pending[k];
+      }
+      if (Object.keys(pending).length && !issue)
+        issue = "Sheet có thay đổi. Đối chiếu các ô trước khi lưu.";
+      await tx.classDraft.updateMany({ where: { classId: c.id }, data: { patches: asJson(pending) } });
+    }
+  } else if (!pub) {
+    issue = issue || "Không đọc được dữ liệu lớp.";
+    updates.dataAt = null;
+    updates.openedAt = null;
+  }
+  if (pub) {
+    const prior = await tx.classDelivery.findMany({
+      where: { publicationId: pub },
+      select: { recipient: true, channel: true, state: true, detail: true },
+    });
+    const byKey = new Map(prior.map((d) => [d.channel + ":" + d.recipient, d]));
+    const seen = new Set<string>();
+    for (const d of v.deliveries || []) {
+      const key = d.channel + ":" + d.recipient,
+        old = byKey.get(key);
+      requireThat(!seen.has(key), "Duplicate receipt");
+      seen.add(key);
+      if (j.kind === "VERIFY") {
+        requireThat(
+          d.channel === "ZALO" &&
+            old?.state === "QUEUED" &&
+            old.detail === d.detail &&
+            ["QUEUED", "SENT", "UNKNOWN"].includes(d.state),
+          "Invalid verification",
+        );
+      } else requireThat(!old || old.state === "FAILED", "Delivery already recorded");
+      const where = {
+        publicationId_recipient_channel: {
+          publicationId: pub,
+          recipient: d.recipient,
+          channel: d.channel,
+        },
+      };
+      await tx.classDelivery.upsert({ where, create: { publicationId: pub, ...d }, update: d });
+    }
+    if (!v.deliveries?.length && !issue) issue = "Thiếu xác nhận phát hành.";
+  }
+  const records = pub ? await tx.classDelivery.findMany({ where: { publicationId: pub } }) : [];
+  const retry = records.some((d) => d.state === "FAILED"),
+    unknown = records.some((d) => d.state === "UNKNOWN");
+  const queued = records.some((d) => d.state === "QUEUED");
+  if (v.more && j.attempts >= 100) issue = "Chưa hoàn tất phát hành. Cần đối soát.";
+  const again =
+    !issue && !unknown && (v.more || (retry && j.attempts < 4) || (!retry && queued && j.attempts < 100));
+  if (!again && queued && !issue) issue = "Chưa có biên nhận Zalo. Cần đối soát.";
+  if (unknown) issue = "Chưa rõ kết quả gửi. Cần đối soát.";
+  if (!again && retry) issue = "Một phần phát hành lỗi. Cần đối soát.";
+  const state = again ? "PENDING" : issue ? "REVIEW" : "DONE";
+  await tx.classSyncJob.update({
+    where: { id: j.id },
+    data: {
+      lease: null,
+      state,
+      kind: again && queued && !retry && !v.more ? "VERIFY" : j.kind,
+      availableAt: new Date(Date.now() + (v.more ? 0 : queued && !retry ? 600000 : 120000)),
+    },
+  });
+  if (j.kind !== "VERIFY" || issue) updates.issue = issue;
+  if (Object.keys(updates).length)
+    await tx.classAssignment.update({ where: { id: c.id }, data: updates });
+  if (v.invalidAssignment) await quarantine(tx, [c.id]);
+  if (j.kind !== "READ" || issue) await audit(tx, c.id, j.actor, j.kind, { job: j.id, state, issue });
+  return { ok: true };
+}
+
+export async function connector(branch: string, nonce: string, op: string, data: unknown) {
+  return prisma.$transaction(
+    async (tx) => {
+      await lock(tx, branch);
+      const old = await tx.classWebRequest.findUnique({ where: { branch } });
+      const nonces = Object.entries((old?.nonces || {}) as Record<string, number>).filter(
+        ([, stamp]) => Date.now() - stamp < 250000,
+      );
+      requireThat(!nonces.some(([k]) => k === nonce), "Replay", 409);
+      const fresh = Object.fromEntries([...nonces, [nonce, Date.now()]]);
+      await tx.classWebRequest.upsert({
+        where: { branch },
+        create: { branch, nonces: fresh },
+        update: { nonces: fresh },
+      });
+      if (op === "sync") return sync(tx, branch, data, old?.directoryAt ?? null);
+      if (op === "claim") return claim(tx, branch, z.object({ mode: modes }).parse(data).mode);
+      if (op === "result") return finish(tx, branch, data);
+      throw new Error("Unknown operation");
+    },
+    { timeout: 20000 },
+  );
+}

@@ -5,6 +5,7 @@ import { canAccessWeWinAgent } from "@/lib/wewin-agent-access";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
+  GraduationCap,
   Briefcase,
   ClipboardList,
   FileText,
@@ -50,6 +51,7 @@ type ActiveNav =
   | "home"
   | "working-schedule"
   | "academic"
+  | "my-classes"
   | "contracts"
   | "workspace"
   | "tickets"
@@ -277,6 +279,9 @@ export function AdminShell({
             title: isAccountant ? t(m, "navSalePipeline") : t(m, "navHome"),
             icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
           })}
+          {isTeaching || isAdmin || isAca
+            ? renderNavItem({ href: "/my-classes", itemActive: active === "my-classes", title: t(m, "navMyClasses"), icon: <GraduationCap className="h-4 w-4" aria-hidden /> })
+            : null}
           {isTeaching
             ? renderNavItem({ href: "/working-schedule", itemActive: active === "working-schedule", title: "Lịch làm việc", icon: <Briefcase className="h-4 w-4" aria-hidden /> })
             : null}
@@ -290,7 +295,7 @@ export function AdminShell({
                 noticeKind: "workspace",
               })
             : null}
-          {!isAccountant && (isAdmin || isAca || isLeader || isTeaching)
+          {!isAccountant && (isAdmin || isAca || isLeader)
             ? renderNavItem({
                 href: "/academic",
                 itemActive: active === "academic",

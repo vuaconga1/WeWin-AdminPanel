@@ -54,6 +54,9 @@ test("tracking uses the union of observed past dates, never today or an unavaila
 test("Academic permissions exclude Office and unauthenticated users", () => {
   assert.equal(canViewAcademic("ADMIN"), true);
   assert.equal(canViewAcademic("ACA"), true);
+  assert.equal(canViewAcademic("TEACHER"), false);
+  assert.equal(canViewAcademic("TA"), false);
+  assert.equal(canViewAcademic("LEADER"), true);
   assert.equal(canViewAcademic("OFFICE"), false);
   assert.equal(canViewAcademic(undefined), false);
 });

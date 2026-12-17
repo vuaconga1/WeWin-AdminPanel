@@ -24,7 +24,8 @@ async function main() {
   const tamperedBody = Buffer.from(JSON.stringify({ id: "session-test-user", username: "session-test", role: "ADMIN" })).toString("base64url");
   assert.equal(decodeSession(`${tamperedBody}.${token.split(".")[1]}`), null);
   assert.equal(decodeSession("invalid"), null);
-  for (const path of ["/", "/academic", "/working-schedule", "/tickets", "/tickets?tab=bugs"]) assert.equal(isTeachingAllowedPath(path), true, path);
+  for (const path of ["/", "/my-classes", "/my-classes/NTL-WW00101", "/working-schedule", "/tickets", "/tickets?tab=bugs"]) assert.equal(isTeachingAllowedPath(path), true, path);
+  for (const path of ["/academic","/my-classes-other","/my-classes/../academic"]) assert.equal(isTeachingAllowedPath(path), false);
   for (const path of ["/workspace", "/contracts", "/admin", "/p/ielts", "/zalo", "/classes", "/classes-other", "//example.com"]) assert.equal(isTeachingAllowedPath(path), false, path);
   for (const role of ["ADMIN", "OFFICE", "ACA", "MARKETING", "LEADER", "ACCOUNTANT"]) {
     assert.equal(isPanelRole(role), true);
@@ -46,9 +47,13 @@ async function main() {
     const sidebar = html.match(/<nav class="mt-2[\s\S]*?<\/nav>/)?.[0];
     assert.ok(sidebar, "Sidebar rendered");
     const links = [...sidebar.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
-    assert.deepEqual(links, ["/", "/working-schedule", "/academic", "/tickets"]);
-    for (const path of ["/workspace", "/contracts", "/classes", "/p/ielts", "/zalo", "/admin"]) {
+    assert.deepEqual(links, ["/", "/my-classes", "/working-schedule", "/tickets"]);
+    const legacy = await fetch(base + "/?tab=working-schedule", { headers, redirect: "manual" });
+    if (legacy.status === 200) assert.match(await legacy.text(), /url=\/working-schedule/);
+    else assert.equal(legacy.headers.get("location"),"/working-schedule");
+    for (const path of ["/academic", "/workspace", "/contracts", "/classes", "/p/ielts", "/zalo", "/admin"]) {
       const response = await fetch(`${base}${path}`, { headers, redirect: "manual" });
+      if (path === "/classes" && response.status === 404) continue; // No legacy route on current main.
       if (response.status === 200) {
         // Next.js can stream the loading boundary before the guard redirects.
         const body = await response.text();
@@ -62,7 +67,10 @@ async function main() {
       const response = await fetch(`${base}${path}`, { headers, redirect: "manual" });
       assert.equal(response.status, 403, `${role} ${path}`);
     }
-    for (const path of ["/academic", "/admin/academic/view", "/working-schedule", "/tickets", "/admin/working-schedule/view"]) {
+    for (const path of ["/admin/academic/view", "/api/admin/academic"]) {
+      assert.equal((await fetch(base + path, {headers})).status,403);
+    }
+    for (const path of ["/my-classes", "/working-schedule", "/tickets", "/admin/working-schedule/view"]) {
       const response = await fetch(`${base}${path}`, { headers });
       assert.equal(response.status, 200, `${role} ${path}`);
       await response.text();
