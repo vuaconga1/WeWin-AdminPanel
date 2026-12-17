@@ -1,0 +1,188 @@
+import { Prisma } from "@prisma/client";
+import { ZodError } from "zod";
+import { createHash } from "node:crypto";
+import { prisma } from "@/lib/db";
+import {
+  allowed,
+  grantsFor,
+  manages,
+  nameKey,
+  type Staff,
+  type Grants,
+  type Board,
+  type Roster,
+  type Patches,
+} from "@/lib/class-web";
+import { requirePanelApi } from "@/lib/api-auth";
+import type { Classroom } from "@/server/academic/contract";
+
+export type Db = Prisma.TransactionClient;
+export type Actor = { id: string; role: string; fullName: string | null };
+export class Problem extends Error {
+  constructor(
+    message: string,
+    readonly status = 409,
+  ) {
+    super(message);
+  }
+}
+export function requireThat(condition: unknown, message: string, status = 409): asserts condition {
+  if (!condition) throw new Problem(message, status);
+}
+export function reply(body: unknown, status = 200) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "private, no-store", Vary: "Cookie" },
+  });
+}
+export async function respond(work: () => Promise<unknown>) {
+  try {
+    return reply(await work());
+  } catch (e) {
+    if (e instanceof Problem) return reply({ error: e.message }, e.status);
+    if (e instanceof ZodError || e instanceof SyntaxError)
+      return reply({ error: "Dữ liệu không hợp lệ." }, 400);
+    if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(e.code))
+      return reply({ error: "Dữ liệu vừa thay đổi. Hãy tải lại." }, 409);
+    return reply({ error: "Chưa thể xử lý. Vui lòng thử lại." }, 503);
+  }
+}
+export async function actor(req: Request) {
+  if (req.method !== "GET") {
+    requireThat(
+      req.headers.get("content-type")?.startsWith("application/json") &&
+        (!req.headers.has("origin") ||
+          req.headers.get("origin") === new URL(req.url).origin ||
+          req.headers.get("origin") === process.env.NEXT_PUBLIC_ADMIN_ORIGIN),
+      "Yêu cầu không hợp lệ.",
+      403,
+    );
+  }
+  const auth = await requirePanelApi({ allowTeaching: true });
+  if (!auth.ok) throw new Problem("Cần đăng nhập.", auth.status);
+  const user = await userById(prisma, auth.user.id);
+  requireThat(
+    user && allowed(user.role) && user.role === auth.user.role,
+    "Không có quyền truy cập.",
+    403,
+  );
+  return user;
+}
+export const userById = (tx: Db, id: string) =>
+  tx.adminUser.findUnique({ where: { id }, select: { id: true, role: true, fullName: true } });
+export const people = (tx: Db) =>
+  tx.adminUser.findMany({
+    where: { role: { in: ["TEACHER", "TA"] } },
+    select: { id: true, fullName: true, username: true },
+  });
+export async function currentUser(tx: Db, user: Actor) {
+  const current = await userById(tx, user.id);
+  requireThat(
+    current && allowed(current.role) && current.role === user.role && current.fullName === user.fullName,
+    "Tài khoản đã thay đổi. Hãy tải lại.",
+    403,
+  );
+  return current;
+}
+// Account edits and duplicate names can invalidate grants between directory syncs.
+export async function resolveGrants(tx: Db) {
+  const [accounts, links] = await Promise.all([
+    people(tx),
+    tx.teachingIdentity.findMany({ select: { scope: true, name: true, userId: true } }),
+  ]);
+  return (c: { staff: unknown; id: string }) => grantsFor(c.staff as Staff, c.id, accounts, links);
+}
+export const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+export const asJson = (v: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(v));
+export async function lock(tx: Db, id: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"class-web:" + id}))`;
+}
+export function audit(tx: Db, classId: string, who: string, action: string, detail: unknown) {
+  return tx.classAuditLog.create({ data: { classId, actor: who, action, detail: asJson(detail) } });
+}
+export async function directory(tx: Db, branch?: string) {
+  const rows = await tx.weWinAcademicSnapshot.findMany({
+    where: { branch, profileId: "", period: "", section: "directory", status: "ok" },
+    select: { branch: true, payload: true },
+  });
+  return new Map(
+    rows.flatMap((d) =>
+      (d.payload as unknown as Classroom[])
+        .filter((c) => c.availability === "active")
+        .map((c) => [d.branch + "-" + c.code, c] as const),
+    ),
+  );
+}
+export function canOpen(
+  c: { active: boolean; observedAt: Date; staff: unknown; grants: unknown },
+  user: Actor,
+) {
+  if (!c.active || !allowed(user.role) || Date.now() - c.observedAt.getTime() > 15 * 60000) return false;
+  if (manages(user.role)) return true;
+  const roles = (c.grants as Grants)[user.id];
+  return (
+    !!roles?.length &&
+    (c.staff as Staff).some(
+      (s) => roles.includes(s.role) && nameKey(s.name) === nameKey(user.fullName || ""),
+    )
+  );
+}
+export async function access(tx: Db, id: string, user: Actor) {
+  const [row, grants] = await Promise.all([
+    tx.classAssignment.findUnique({ where: { id } }),
+    resolveGrants(tx),
+    currentUser(tx, user),
+  ]);
+  const c = row && { ...row, grants: grants(row) };
+  requireThat(c && canOpen(c, user), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
+  const master = (await directory(tx, c.branch)).get(id);
+  requireThat(master && master.profileId === c.profileId, "Hồ sơ lớp đã thay đổi. Chờ đồng bộ.");
+  const roster = master.roster.map((s) => ({ ...s, code: nameKey(s.code) }));
+  requireThat(
+    new Set(roster.map((s) => s.code)).size === roster.length,
+    "Trùng mã học viên trong danh sách lớp.",
+  );
+  const snapshot = c.snapshot as unknown as Board | null;
+  return { c, master, roster, snapshot };
+}
+export function visibleBoard(board: Board, roster: Roster) {
+  const enrolled = new Set(roster.map((r) => r.code));
+  const members = board.members.filter((code) => enrolled.has(code));
+  const values = Object.fromEntries(
+    Object.entries(board.values).filter(
+      ([k]) => k.includes(":lesson:") || members.includes(k.split(":").at(-1)!),
+    ),
+  );
+  return {
+    ...board,
+    members,
+    values,
+    excluded: [...new Set([...board.excluded, ...board.members.filter((x) => !enrolled.has(x))])],
+  };
+}
+export async function patches(tx: Db, classId: string) {
+  const row = await tx.classDraft.findUnique({ where: { classId } });
+  return (row?.patches ?? {}) as unknown as Patches;
+}
+
+// Caller holds the branch lock. Never resume mutations after an assignment gap.
+export async function quarantine(tx: Db, classIds: string[]) {
+  if (!classIds.length) return;
+  const jobs = await tx.classSyncJob.findMany({
+    where: {
+      classId: { in: classIds },
+      state: { in: ["RUNNING", "PENDING"] },
+      kind: { in: ["WRITE", "PUBLISH"] },
+    },
+    select: { id: true, classId: true },
+  });
+  if (!jobs.length) return;
+  await tx.classSyncJob.updateMany({
+    where: { id: { in: jobs.map((j) => j.id) } },
+    data: { state: "REVIEW", lease: null },
+  });
+  await tx.classAssignment.updateMany({
+    where: { id: { in: jobs.map((j) => j.classId) } },
+    data: { issue: "Tác vụ trước khi tạm dừng cần được đối soát." },
+  });
+}

@@ -48,6 +48,9 @@ async function main() {
     assert.ok(sidebar, "Sidebar rendered");
     const links = [...sidebar.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
     assert.deepEqual(links, ["/", "/my-classes", "/working-schedule", "/tickets"]);
+    const legacy = await fetch(base + "/?tab=working-schedule", { headers, redirect: "manual" });
+    if (legacy.status === 200) assert.match(await legacy.text(), /url=\/working-schedule/);
+    else assert.equal(legacy.headers.get("location"),"/working-schedule");
     for (const path of ["/academic", "/workspace", "/contracts", "/classes", "/p/ielts", "/zalo", "/admin"]) {
       const response = await fetch(`${base}${path}`, { headers, redirect: "manual" });
       if (path === "/classes" && response.status === 404) continue; // No legacy route on current main.
