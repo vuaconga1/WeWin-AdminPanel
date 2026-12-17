@@ -3,7 +3,6 @@ import { ZodError } from "zod";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import {
-  allowed,
   grantsFor,
   manages,
   nameKey,
@@ -14,6 +13,7 @@ import {
   type Patches,
 } from "@/lib/class-web";
 import { requirePanelApi } from "@/lib/api-auth";
+import { effectivePages } from "@/lib/page-access";
 import type { Classroom } from "@/server/academic/contract";
 
 export type Db = Prisma.TransactionClient;
@@ -62,14 +62,14 @@ export async function actor(req: Request) {
   if (!auth.ok) throw new Problem("Cần đăng nhập.", auth.status);
   const user = await userById(prisma, auth.user.id);
   requireThat(
-    user && allowed(user.role) && user.role === auth.user.role,
+    user && effectivePages(user).includes("my-classes") && user.role === auth.user.role,
     "Không có quyền truy cập.",
     403,
   );
   return user;
 }
 export const userById = (tx: Db, id: string) =>
-  tx.adminUser.findUnique({ where: { id }, select: { id: true, role: true, fullName: true, hiddenPages: true } });
+  tx.adminUser.findUnique({ where: { id }, select: { id: true, role: true, fullName: true, hiddenPages: true, grantedPages: true } });
 export const people = (tx: Db) =>
   tx.adminUser.findMany({
     where: { role: { in: ["TEACHER", "TA"] } },
@@ -78,7 +78,7 @@ export const people = (tx: Db) =>
 export async function currentUser(tx: Db, user: Actor) {
   const current = await userById(tx, user.id);
   requireThat(
-    current && allowed(current.role) && current.role === user.role && current.fullName === user.fullName,
+    current && effectivePages(current).includes("my-classes") && current.role === user.role && current.fullName === user.fullName,
     "Tài khoản đã thay đổi. Hãy tải lại.",
     403,
   );
@@ -115,10 +115,10 @@ export async function directory(tx: Db, branch?: string) {
 }
 export function canOpen(
   c: { active: boolean; observedAt: Date; staff: unknown; grants: unknown },
-  user: Actor & { hiddenPages?: string[] },
+  user: Actor & { hiddenPages?: string[]; grantedPages?: string[] },
 ) {
-  if (user.hiddenPages?.includes("my-classes")) return false;
-  if (!c.active || !allowed(user.role) || Date.now() - c.observedAt.getTime() > 15 * 60000) return false;
+  if (!effectivePages(user).includes("my-classes")) return false;
+  if (!c.active || Date.now() - c.observedAt.getTime() > 15 * 60000) return false;
   if (manages(user.role)) return true;
   const roles = (c.grants as Grants)[user.id];
   return (

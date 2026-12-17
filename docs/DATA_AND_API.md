@@ -16,8 +16,10 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 - Connection budget trên VPS Postgres: Prisma + `sale-pipeline-server.mjs` + `working-schedule-server.mjs` (`pg.Pool({ max: 1 })`) + cron — giữ tổng pool dưới `max_connections` local.
 - Production dùng Postgres local (`127.0.0.1`); `DATABASE_URL` và `DIRECT_URL` cùng host. Local/dev có thể dùng Postgres riêng (xem `.env.example`).
 - Hai máy chạy `localhost:3000` với PostgreSQL local riêng có dữ liệu tài khoản riêng. Để dùng chung tài khoản, các máy truy cập cùng ứng dụng tại `admin.wewin.edu.vn`; CRUD tài khoản ghi vào PostgreSQL của server xử lý request, không tự đồng bộ database giữa các máy.
+- Đồng bộ một lần từ production về Docker Postgres local: `node scripts/sync-accounts-from-vps.mjs` xem trước, thêm `--apply` để chạy. Script chỉ đọc production qua SSH, bắt buộc database đích ở localhost, sao lưu toàn bộ DB local bằng `pg_dump` vào `.local-backups/` (gitignored), rồi đồng bộ trường tài khoản, mật khẩu băm, ảnh và quyền. Giữ ID local của tài khoản khớp để giữ liên kết; tài khoản chỉ có ở local được lưu trong backup trước khi loại khỏi bản sao. Cuối cùng đối chiếu toàn bộ trường đã đồng bộ. Đây là bản sao tại thời điểm chạy, không phải đồng bộ liên tục.
 - Danh sách `/admin/accounts` đọc trực tiếp API với `no-store`, tải lại khi quay về tab/cửa sổ và sau CRUD. Request cũ bị huỷ khi đổi bộ lọc; tạo tài khoản xong xoá bộ lọc để tránh ẩn tài khoản vừa tạo.
 - Kiểm tra CRUD local: chạy dev server, sau đó `npx tsx scripts/test-admin-users.ts`. Script tạo tài khoản tạm, kiểm tra API + dữ liệu PostgreSQL và dọn tài khoản/HR thử nghiệm khi kết thúc.
+- Tạo tài khoản bằng `/api/admin/users` luôn tạo/kích hoạt hồ sơ `HrStaff` cho cả 8 vai trò, gồm ADMIN, TEACHER và TA, trong cùng transaction. Đổi email giữ hồ sơ nhân sự và các trường vị trí/team đã nhập; xóa tài khoản sẽ ngưng kích hoạt hồ sơ tương ứng. Không gửi mật khẩu sang `HrStaff`. Giao diện xóa cache Workspace sau thao tác tài khoản, Workspace tải lại khi quay về tab/cửa sổ. Bổ sung hồ sơ cũ bằng `node --conditions=react-server --import tsx scripts/backfill-staff-hr.ts`; chạy theo lô 200 tài khoản, không ghi đè tên/vị trí/team của hồ sơ có sẵn.
 
 ---
 
@@ -67,23 +69,21 @@ export async function GET(request: Request) {
 
 ### Quyền xem trang theo tài khoản
 
-ADMIN có quyền Tài khoản mở `/admin/accounts/[id]/permissions`. API `PUT /api/admin/users/[id]/permissions` nhận `{ selected: string[], updatedAt: string }`, kiểm tra từng khóa theo vai trò và cơ sở trong DB. Bản ghi cũ trả 409. Admin đang đăng nhập không thể tự tắt Tài khoản.
+ADMIN có quyền Tài khoản mở `/admin/accounts/[id]/permissions`. API `PUT /api/admin/users/[id]/permissions` nhận `{ selected: string[], updatedAt: string }`, kiểm tra từng khóa thuộc danh mục trang/tab cho tài khoản panel. Admin có thể chọn mọi mục, kể cả ngoài mặc định vai trò, đội và cơ sở. Bản ghi cũ trả 409. Admin đang đăng nhập không thể tự tắt Tài khoản.
 
-Hai mảng `AdminUser.hiddenPages` và `grantedPages` chỉ lưu ngoại lệ. Mảng rỗng giữ mặc định cũ, kể cả quyền Công việc theo `WorkspaceSetting.workspaceAdminEmails`. Khi đổi vai trò, hệ thống xóa quyền cấp thêm. Học vụ có thể cấp thêm cho OFFICE và MARKETING. Các vai trò vận hành được cấp thêm tab Công việc và Team & nhân sự trong phạm vi dữ liệu hiện có. Quyền xem không đổi quyền ghi hay quyền quản lý team. Các tab Workspace dùng chung dữ liệu board đã lọc theo người dùng. Tổng quan IT Ticket chỉ tải những danh sách được cấp quyền.
+Hai mảng `AdminUser.hiddenPages` và `grantedPages` chỉ lưu ngoại lệ. Mảng rỗng giữ mặc định cũ, kể cả quyền Công việc theo `WorkspaceSetting.workspaceAdminEmails`. Khi đổi vai trò bằng API quản lý tài khoản, hệ thống xóa quyền cấp thêm. Mọi vai trò panel có thể được cấp mọi trang/tab, gồm Học vụ, Sale Pipeline, Contracts, Zalo từng cơ sở, từng GPT/Telegram, Tài khoản và Nhật ký. Quyền xem không đổi quyền sửa tài khoản, phân quyền, quản lý team hay phân công lớp. Tài khoản ngoài ADMIN được cấp Tài khoản chỉ xem danh sách; POST/PATCH/DELETE và trang sửa phân quyền vẫn dành cho ADMIN. Các tab Workspace dùng chung dữ liệu board đã lọc theo người dùng. Tổng quan IT Ticket chỉ tải những danh sách được cấp quyền.
 
 `getSessionUser` xác thực chữ ký rồi đọc tài khoản và cấu hình Workspace song song theo khóa chính. Dùng `canSee` và `tabsFor` với danh sách do máy chủ tính. Kiểm tra cả URL trực tiếp, API dữ liệu, iframe, Socket.IO và cầu nối SSO. Khi thay đổi quyền, phiên cũ dùng quyền mới ở request kế tiếp. Tải lại trang đang mở để cập nhật giao diện.
 
 ### Headers
 
-`requirePanelApi()` từ chối `TEACHER` / `TA` mặc định. Chỉ các endpoint tickets,
-lịch làm việc, dashboard, lớp được giao, tài khoản cá nhân và sidebar notices dùng `{ allowTeaching: true }`.
-Sidebar notices cho GV/TA chỉ tính tickets; các slice Workspace/Zalo/products trả rỗng.
+`requirePanelApi({ page })` kiểm tra quyền hiện tại của tài khoản cho mọi vai trò panel. Khi không truyền `page`, `TEACHER` / `TA` vẫn cần `{ allowTeaching: true }` (tài khoản cá nhân và sidebar notices). Sidebar notices chỉ tính các trang đã được cấp quyền.
 
-Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. ACCOUNTANT không tham gia. Chỉ ADMIN và OFFICE nhận tín hiệu Zalo, với OFFICE giới hạn theo cơ sở hiện tại trong DB. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
+Thông báo trên tab trình duyệt dùng namespace Socket.IO `/notices` qua đường dẫn `/api/zalo/realtime`. Máy chủ xác thực phiên và chỉ phát `notice:new` kèm tên nguồn `tickets`, `zaloOa` hoặc `zaloDesk`. Ticket mới loại trừ người gửi. Bản tin tính năng mới hoặc đã chỉnh sửa cũng thuộc IT Ticket. Mọi vai trò nhận tín hiệu theo trang/tab được cấp. Zalo Desk kiểm tra lại cơ sở mặc định và quyền cấp thêm trong DB khi phát. Lịch sử đồng bộ và tin tự gửi không phát tín hiệu.
 
 Tab nền giữ tiêu đề báo tin đến khi người dùng quay lại. Tab đang hoạt động hiển thị tối đa 8 giây. Web Audio phát tiếng báo sau khi trình duyệt cho phép. Các tab cùng tài khoản dùng chung mốc thời gian phát âm thanh trong 1,5 giây. Khi mất Socket.IO, trình duyệt kiểm tra số chưa đọc theo từng nguồn mỗi 60 giây, kể cả ở tab nền. Lần tải đầu làm mốc và không báo lại tin cũ.
 
-Trang chủ GV/TA chỉ có Tổng quan; Lịch làm việc là trang riêng. Học vụ chỉ cho ADMIN, ACA, LEADER. Xem [Class Web](class-web/README.md) về phân công, quyền từng lớp, hợp đồng đồng bộ và các chế độ vận hành.
+Mặc định trang chủ GV/TA chỉ có Tổng quan; Lịch làm việc là trang riêng. Học vụ mặc định cho ADMIN, ACA, LEADER; ADMIN có thể cấp thêm. Quyền Lớp của tôi không tự cấp quyền xem/sửa từng lớp. Xem [Class Web](class-web/README.md) về phân công, quyền từng lớp, hợp đồng đồng bộ và các chế độ vận hành. Kiểm thử: `npx tsx scripts/test-page-permissions.ts`; với dev server và database local, `npx tsx scripts/test-page-grants.ts` tạo tài khoản tạm, kiểm tra cấp/thu hồi quyền qua API, URL trực tiếp, SSO và Socket.IO rồi xóa tài khoản thử.
 
 | Loại endpoint | Cache-Control |
 |---|---|
@@ -160,9 +160,9 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 - REST: `GET/POST /api/zalo/conversations*`, `POST .../reply` (text), `POST .../send-media` (JPG/PNG ≤1MB → upload `v2.0/oa/upload/image` + `message/cs` media template), webhook `POST /api/webhooks/zalo` — lean DTO; không trả token OA.
 - Thread GET: latest page (`take`≤80), `before` ISO để load tin cũ hơn, `refreshProfile=1` force enrich `user/detail`. Response có `hasMore`.
-- Access: **ADMIN + OFFICE** only (`requireZaloApi` / Socket allowlist). Other panel roles: no sidebar, `/zalo` redirects home, OA REST 403.
-- Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + ADMIN/OFFICE on handshake (không tin role từ client).
-- Events: `conversation:upsert`, `message:new`, `profile:updated`. Rooms: `panel:zalo`, `conversation:{id}`.
+- Access: mặc định ADMIN + OFFICE; các vai trò khác cần cấp thêm `zalo.oa`. REST và Socket.IO kiểm tra quyền hiện tại.
+- Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + quyền `zalo.oa` trong DB (không tin role từ client).
+- Events: `conversation:upsert`, `message:new`, `profile:updated`. Phát tới từng socket sau khi kiểm tra quyền hiện tại; room không tự cấp quyền nhận nội dung.
 - UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn; poll lại khi focus/visible). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `entrypointHint` (`node server.mjs`). Webhook + Socket.IO phải cùng process; nếu `ioAttached=false` UI chỉ bắt kịp qua poll.
 
 ---
@@ -170,9 +170,9 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 ## 8b. Zalo Desk (personal multi-nick, zca-js) — tách OA
 
 - **Không** dùng `/zalo`, `/api/zalo/*`, webhook OA, hay models `ZaloConversation` / `ZaloMessage` OA.
-- UI: ADMIN → `/zalo?tab=oa|xvnt|ntl` (campus shared slots); OFFICE → OA + `/zalo?tab=xvnt|ntl` theo `AdminUser.campus` (cùng một nick cho cả cơ sở). `/zalo-desk` redirects by role. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
+- UI mặc định: ADMIN → `/zalo?tab=oa|xvnt|ntl`; OFFICE → OA + Desk theo `AdminUser.campus`. ADMIN có thể cấp thêm `zalo.xvnt` và `zalo.ntl` cho bất kỳ vai trò panel nào. `/zalo-desk` chuyển tới tab đã được cấp. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
 - Unofficial personal Zalo via `zca-js` (QR + encrypted session cipher). **Rủi ro ToS/ban nick** — rate limit gửi (`ZALO_DESK_SEND_PER_MINUTE` / `ZALO_DESK_SEND_PER_DAY`).
-- Roles: `ADMIN` | `OFFICE` only (LEADER removed). `ADMIN` xem mọi nick; `OFFICE` chỉ nick có label chính xác bằng campus hiện tại trong DB. Nếu có nick trùng label từ trước, chọn ID tăng dần đầu tiên cho cả UI/API/realtime. Grant cũ không mở rộng quyền. OFFICE thiếu campus không có Desk. Tạo nick = ADMIN-only.
+- Mặc định ADMIN xem mọi nick; OFFICE chỉ nick có label chính xác bằng campus hiện tại trong DB, thiếu campus thì không có Desk. Quyền cấp thêm `zalo.ntl`/`zalo.xvnt` mở nick dùng chung của cơ sở đó, kể cả khi khác vai trò/cơ sở mặc định. Nếu có nick trùng label, chọn ID tăng dần đầu tiên cho cả UI/API/realtime. Grant nick theo cơ chế cũ không mở rộng quyền. Tạo nick = ADMIN-only.
 - Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Publish trực tiếp từng socket sau khi kiểm tra campus hiện tại; không dùng room do client chọn để cấp quyền. Events `account:status`, `conversation:upsert`, `message:new`.
 - Session blob never returned to client; encrypt with `SESSION_SECRET` prefix `wewin-zalo-desk:`.
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
@@ -199,12 +199,12 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ## 8c. WeWIN Agent
 
-- `/wewin-agent`: sidebar ngay dưới vị trí Zalo; quyền ACA, MARKETING, OFFICE (Sale), ADMIN.
-- Server lọc team trước khi render: ACA → ACA, MARKETING → Marketing, OFFICE → Sale; ADMIN xem cả ba. Không gửi link GPT team khác vào HTML/RSC của thành viên.
-- `WEWIN_AGENT_TELEGRAM_URL`: link HTTPS `t.me/<bot_username>`, chỉ ACA/ADMIN.
+- `/wewin-agent`: sidebar ngay dưới vị trí Zalo; mặc định ACA, MARKETING, OFFICE (Sale), ADMIN. ADMIN có thể cấp thêm từng GPT/Telegram cho mọi vai trò panel.
+- Server lọc team theo quyền `agent.ACA`/`agent.MARKETING`/`agent.SALE` trước khi render. Mặc định ACA → ACA, MARKETING → Marketing, OFFICE → Sale; ADMIN xem cả ba. Không gửi link GPT chưa được cấp vào HTML/RSC.
+- `WEWIN_AGENT_TELEGRAM_URL`: link HTTPS `t.me/<bot_username>`, mặc định ACA/ADMIN; có thể cấp thêm `agent.telegram`.
 - `WEWIN_AGENT_ACA_CHATGPT_URL`, `WEWIN_AGENT_MARKETING_CHATGPT_URL`, `WEWIN_AGENT_SALE_CHATGPT_URL`: link custom GPT HTTPS `chatgpt.com/g/g-…` (hoặc `chat.openai.com/g/g-…`). Thiếu/sai URL thì hiện chờ cấu hình.
 - Cùng một GPT cho mỗi team; người dùng mở bằng tài khoản ChatGPT cá nhân và trò chuyện riêng. Panel không lưu hoặc chia sẻ lịch sử chat. Quyền truy cập GPT ở phía ChatGPT cần được chủ GPT cấu hình riêng.
-- Role MARKETING có trong Prisma enum, form tạo/sửa/lọc tài khoản, phiên đăng nhập và danh bạ HR. Không có quyền Zalo/Sale Pipeline/Contracts/admin accounts.
+- Role MARKETING có trong Prisma enum, form tạo/sửa/lọc tài khoản, phiên đăng nhập và danh bạ HR. Mặc định không có Zalo/Sale Pipeline/Contracts/Tài khoản; có thể được ADMIN cấp thêm quyền xem.
 - Migrations: `20261216090000_zalo_desk_campus_access` thêm index Desk; `20261216100000_add_marketing_role` bổ sung enum MARKETING. Chạy `prisma migrate deploy` trước khi tạo/chuyển tài khoản Marketing.
 - Kiểm thử: `node --conditions=react-server --import tsx scripts/test-wewin-agent.ts`.
 

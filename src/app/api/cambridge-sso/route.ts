@@ -1,5 +1,4 @@
 import { canSee } from "@/lib/page-access";
-import { isTeachingRole } from "@/lib/roles";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -42,7 +41,7 @@ export async function GET(request: Request) {
         headers: NO_STORE,
       });
     }
-    if (!isPanelRole(user.role) || isTeachingRole(user.role) || !canSee(user, "ielts.cambridge")) {
+    if (!isPanelRole(user.role) || !canSee(user, "ielts.cambridge")) {
       return NextResponse.json(
         { code: "FORBIDDEN_ROLE" },
         { status: 403, headers: NO_STORE },

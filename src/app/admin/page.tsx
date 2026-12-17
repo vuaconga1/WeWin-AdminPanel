@@ -3,7 +3,7 @@ import nextDynamic from "next/dynamic";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
-import { requireAdminPage } from "@/lib/require-admin-page";
+import { requirePanelPage } from "@/lib/require-admin-page";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ const AdminAuthLogs = nextDynamic(
 );
 
 export default async function AdminLogsPage() {
-  const user = await requireAdminPage("/admin");
+  const user = await requirePanelPage("/admin");
   const products = listProducts();
 
   return (

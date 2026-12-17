@@ -298,6 +298,16 @@ export function WorkspaceApp({ allowed }: { allowed: string[] }) {
   }, []);
 
   useEffect(() => {
+    const refresh = () => { if (!document.hidden) void load(true); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [load]);
+
+  useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (editor || detailTask) {

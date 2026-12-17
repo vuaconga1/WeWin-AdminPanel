@@ -10,6 +10,7 @@ import type { SessionUser } from "../src/lib/session";
 async function main() {
   const campuses = new Map<string, string | null>([["tan", "NTL"], ["minh", "NTL"], ["thu", "XVNT"], ["unassigned", null]]);
   const user = (id: string, role = "OFFICE"): SessionUser => ({ id, role, username: id, email: null, fullName: null });
+  const grants = new Map<string, string[]>();
   const originalUser = prisma.adminUser.findUnique;
   const originalAccounts = prisma.zaloDeskAccount.findMany;
   const originalAccount = prisma.zaloDeskAccount.findUnique;
@@ -17,7 +18,10 @@ async function main() {
   const originalUsers = prisma.adminUser.findMany;
   prisma.zaloDeskAccount.findUnique = (async ({ where }: { where: { id: string } }) => ({ label: where.id.replace("nick-", "") })) as typeof originalAccount;
   prisma.zaloDeskAccount.findFirst = (async ({ where }: { where: { label: string } }) => ({ id: `nick-${where.label}` })) as typeof originalCanonical;
-  prisma.adminUser.findMany = (async ({ where }: { where: { id: { in: string[] }; campus: string } }) => where.id.in.filter(id => campuses.get(id) === where.campus).map(id => ({ id }))) as typeof originalUsers;
+  prisma.adminUser.findMany = (async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({
+    id, role: id === "admin" ? "ADMIN" : id === "guest" ? "MARKETING" : "OFFICE",
+    campus: campuses.get(id), hiddenPages: [], grantedPages: grants.get(id) ?? [],
+  }))) as typeof originalUsers;
   prisma.adminUser.findUnique = (async ({ where }: { where: { id: string } }) => ({ role: "OFFICE", campus: campuses.get(where.id) ?? null })) as typeof originalUser;
   prisma.zaloDeskAccount.findMany = (async ({ where }: { where: { label: string } }) => [{ id: `nick-${where.label}` }]) as typeof originalAccounts;
   try {
@@ -32,6 +36,9 @@ async function main() {
       assert.equal((await assertAccountAccess(user("tan", role), "nick-NTL")).ok, false);
     }
     assert.equal(await listAccessibleAccountIds(user("admin", "ADMIN")), "all");
+    assert.deepEqual(await listAccessibleAccountIds({ ...user("tan"), pages: ["zalo.ntl", "zalo.xvnt"] }), ["nick-NTL", "nick-XVNT"]);
+    assert.deepEqual(await listAccessibleAccountIds({ ...user("guest", "MARKETING"), pages: ["zalo.xvnt"] }), ["nick-XVNT"]);
+    assert.equal((await assertAccountAccess({ ...user("guest", "MARKETING"), pages: ["zalo.xvnt"] }, "nick-NTL")).ok, false);
     assert.equal(canCreateZaloDeskAccount("OFFICE"), false);
     assert.equal(canCreateZaloDeskAccount("ADMIN"), true);
     for (const raw of [undefined, "desk", "ntl", "xvnt", "unexpected"]) {
@@ -60,6 +67,17 @@ async function main() {
     publishDeskMessageNew(message);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(received.sort(), ["admin", "minh"], "Changing campus immediately revokes delivery to an existing socket");
+    users.push(user("guest", "MARKETING"));
+    grants.set("guest", ["zalo.ntl"]);
+    received.length = 0;
+    publishDeskMessageNew(message);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received.sort(), ["admin", "guest", "minh"]);
+    grants.delete("guest");
+    received.length = 0;
+    publishDeskMessageNew(message);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received.sort(), ["admin", "minh"], "Revoking an extra campus grant stops an existing socket");
     console.log("Shared campus access, cross-campus denial, legacy grant exclusion, tabs, agent roles and realtime revocation passed.");
   } finally {
     prisma.adminUser.findUnique = originalUser;

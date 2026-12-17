@@ -1,16 +1,13 @@
 import { canSee } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { ZaloHubTabs } from "@/components/zalo/zalo-hub-tabs";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { defaultHomePath, isAdminRole } from "@/lib/session";
+import { isAdminRole } from "@/lib/session";
 import {
-  canAccessZalo,
-  canAccessZaloCampusSlots,
   canAccessZaloPersonalDesk,
 } from "@/lib/zalo-desk/access";
 import { parseZaloHubTab } from "@/lib/zalo-desk/branch-slot";
@@ -38,9 +35,6 @@ type PageProps = {
 
 export default async function ZaloPage({ searchParams }: PageProps) {
   const user = await requirePanelPage("/zalo");
-  if (!canAccessZalo(user.role)) {
-    redirect(defaultHomePath(user.role));
-  }
 
   const products = listProducts();
   const env = getZaloEnvConfig();
@@ -56,7 +50,7 @@ export default async function ZaloPage({ searchParams }: PageProps) {
   const xvnt = canSee(user, "zalo.xvnt");
   const ntl = canSee(user, "zalo.ntl");
   const campus = xvnt && ntl ? null : xvnt ? "XVNT" : ntl ? "NTL" : null;
-  const canCampus = canAccessZaloCampusSlots(user.role) && (xvnt || ntl);
+  const canCampus = xvnt || ntl;
   const canPersonalDesk = canAccessZaloPersonalDesk(user.role);
   const sp = await searchParams;
   const initialTab = parseZaloHubTab(sp.tab, { canOa, canCampus, campus, canPersonalDesk });

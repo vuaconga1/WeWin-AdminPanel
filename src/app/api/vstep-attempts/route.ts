@@ -1,5 +1,4 @@
 import { canSee } from "@/lib/page-access";
-import { isTeachingRole } from "@/lib/roles";
 import { NextResponse } from "next/server";
 import {
   fetchVstepAttempts,
@@ -24,7 +23,7 @@ export async function GET(request: Request) {
         { status: 401, headers: NO_STORE },
       );
     }
-    if (!isPanelRole(user.role) || isTeachingRole(user.role) || !canSee(user, "vstep")) {
+    if (!isPanelRole(user.role) || !canSee(user, "vstep")) {
       return NextResponse.json(
         { code: "FORBIDDEN_ROLE" },
         { status: 403, headers: NO_STORE },

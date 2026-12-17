@@ -1,3 +1,4 @@
+import "server-only";
 import { compare, hashSync } from "bcryptjs";
 import { Prisma, type AdminRole, type PlacementBranch } from "@prisma/client";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@/lib/admin-users/schemas";
 import { prisma } from "@/lib/db";
 import { sniffImageMime } from "@/lib/image-mime";
-import { isHrDirectoryRole, type SessionUser } from "@/lib/session";
+import type { SessionUser } from "@/lib/session";
 import {
   deactivateHrStaffByEmail,
   ensureActiveHrStaff,
@@ -146,21 +147,23 @@ export async function listAdminUsers(query: ListAdminUsersQuery): Promise<{
 export async function createAdminUser(
   input: CreateAdminUserInput,
 ): Promise<LeanAdminUser> {
+  const passwordHash = hashSync(input.password, 12);
   try {
-    const row = await prisma.adminUser.create({
-      data: {
-        email: input.email,
-        username: input.username,
-        fullName: input.fullName,
-        role: input.role,
-        campus: input.campus,
-        passwordHash: hashSync(input.password, 12),
-      },
-      select: leanUserSelect,
+    const row = await prisma.$transaction(async tx => {
+      const account = await tx.adminUser.create({
+        data: {
+          email: input.email,
+          username: input.username,
+          fullName: input.fullName,
+          role: input.role,
+          campus: input.campus,
+          passwordHash,
+        },
+        select: leanUserSelect,
+      });
+      await ensureActiveHrStaff(account, tx);
+      return account;
     });
-    if (isHrDirectoryRole(row.role)) {
-      await ensureActiveHrStaff(row);
-    }
     return toLean(row);
   } catch (err) {
     mapUniqueConflict(err);
@@ -200,31 +203,32 @@ export async function updateAdminUser(
     }
   }
 
+  const passwordHash = input.password !== undefined ? hashSync(input.password, 12) : undefined;
   try {
-    const row = await prisma.adminUser.update({
-      where: { id },
-      data: {
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        ...(input.username !== undefined ? { username: input.username } : {}),
-        ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
-        ...(input.role !== undefined ? { role: input.role } : {}),
-        ...(input.role && input.role !== existing.role ? { grantedPages: [] } : {}),
-        ...(input.campus !== undefined ? { campus: input.campus } : {}),
-        ...(input.password !== undefined
-          ? { passwordHash: hashSync(input.password, 12) }
-          : {}),
-      },
-      select: leanUserSelect,
-    });
-
-    if (isHrDirectoryRole(row.role)) {
+    const row = await prisma.$transaction(async tx => {
+      const account = await tx.adminUser.update({
+        where: { id },
+        data: {
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.username !== undefined ? { username: input.username } : {}),
+          ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+          ...(input.role !== undefined ? { role: input.role } : {}),
+          ...(input.role && input.role !== existing.role ? { grantedPages: [] } : {}),
+          ...(input.campus !== undefined ? { campus: input.campus } : {}),
+          ...(input.password !== undefined
+            ? { passwordHash }
+            : {}),
+        },
+        select: leanUserSelect,
+      });
       await syncHrStaffEmailChange({
         previousEmail: existing.email,
-        nextEmail: row.email,
-        username: row.username,
-        fullName: row.fullName,
-      });
-    }
+        nextEmail: account.email,
+        username: account.username,
+        fullName: account.fullName,
+      }, tx);
+      return account;
+    });
 
     return toLean(row);
   } catch (err) {
@@ -479,10 +483,10 @@ export async function deleteAdminUser(
   }
 
   try {
-    await prisma.adminUser.delete({ where: { id } });
-    if (isHrDirectoryRole(existing.role)) {
-      await deactivateHrStaffByEmail(existing.email);
-    }
+    await prisma.$transaction(async tx => {
+      await tx.adminUser.delete({ where: { id } });
+      await deactivateHrStaffByEmail(existing.email, tx);
+    });
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&

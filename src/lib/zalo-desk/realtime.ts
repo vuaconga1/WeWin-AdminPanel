@@ -1,6 +1,6 @@
 import "server-only";
 import type { Server as SocketServer } from "socket.io";
-import { allowedDeskAdmins, listCampusAccountUserIds } from "@/lib/zalo-desk/access";
+import { listDeskAccountUserIds } from "@/lib/zalo-desk/access";
 import {
   ZALO_DESK_SOCKET_EVENTS,
   type ZaloDeskAccountStatusPayload,
@@ -23,13 +23,8 @@ async function publishForAccount(accountId: string, event: string, payload: unkn
   const io = getZaloDeskIo();
   if (!io) return;
   const sockets = await io.fetchSockets();
-  const officeIds = [...new Set(sockets.filter(socket => socket.data.user?.role === "OFFICE")
-    .map(socket => socket.data.user.id as string))];
-  const [admins, office] = await Promise.all([
-    allowedDeskAdmins(accountId, sockets.map(socket => socket.data.user)),
-    listCampusAccountUserIds(accountId, officeIds),
-  ]);
-  const allowed = new Set([...admins, ...office]);
+  const ids = [...new Set(sockets.flatMap(socket => socket.data.user ? [socket.data.user.id as string] : []))];
+  const allowed = new Set(await listDeskAccountUserIds(accountId, ids));
   for (const socket of sockets) {
     const user = socket.data.user;
     if (user && allowed.has(user.id)) {

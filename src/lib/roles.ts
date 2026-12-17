@@ -65,23 +65,17 @@ export function isTeachingAllowedPath(path: string): boolean {
   );
 }
 
-/** Roles that sync into Workspace HR directory (non-admin operators). */
+/** Every panel account has a matching Workspace HR directory entry. */
 export function isHrDirectoryRole(role: string | null | undefined): boolean {
-  return (
-    role === "OFFICE" ||
-    role === "ACA" ||
-    role === "MARKETING" ||
-    role === "ACCOUNTANT" ||
-    role === "LEADER"
-  );
+  return isPanelRole(role);
 }
 
-/** Non-admin panel roles never land on /admin* after login. */
+/** Whether the account has a non-admin panel role (page grants are separate). */
 export function isNonAdminPanelRole(role: string | null | undefined): boolean {
   return isPanelRole(role) && !isAdminRole(role);
 }
 
-/** Sale Pipeline: ADMIN, OFFICE, ACCOUNTANT, LEADER. ACA / TEACHER / TA never see it. */
+/** Sale Pipeline role defaults; explicit page grants are evaluated separately. */
 export function canViewSalePipeline(role: string | null | undefined): boolean {
   return (
     role === "ADMIN" ||
@@ -91,7 +85,7 @@ export function canViewSalePipeline(role: string | null | undefined): boolean {
   );
 }
 
-/** Contracts: ADMIN, OFFICE, ACCOUNTANT only. */
+/** Contracts role defaults; explicit page grants are evaluated separately. */
 export function canViewContracts(role: string | null | undefined): boolean {
   return (
     role === "ADMIN" || role === "OFFICE" || role === "ACCOUNTANT"

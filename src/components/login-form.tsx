@@ -4,10 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   defaultHomePath,
-  isNonAdminPanelRole,
   isPanelRole,
-  isTeachingRole,
-  isTeachingAllowedPath,
 } from "@/lib/roles";
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -29,12 +26,8 @@ function resolvePostLoginPath(
   role: string | null | undefined,
   nextPath: string,
 ): string {
-  if (isTeachingRole(role) && !isTeachingAllowedPath(nextPath)) return defaultHomePath(role);
-  if (isNonAdminPanelRole(role) && nextPath.startsWith("/admin")) {
-    return defaultHomePath(role);
-  }
-  if (role === "ACCOUNTANT") return defaultHomePath(role);
-  return nextPath;
+  // Page guards resolve current grants after login; only the default landing uses role.
+  return nextPath === "/" ? defaultHomePath(role) : nextPath;
 }
 
 function messageForCode(code: string | null | undefined): string | null {
@@ -47,7 +40,7 @@ export function LoginForm() {
   const search = useSearchParams();
   const nextPath = useMemo(() => {
     const raw = search.get("next")?.trim() || "/";
-    return raw.startsWith("/") ? raw : "/";
+    return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
   }, [search]);
 
   const [email, setEmail] = useState("");

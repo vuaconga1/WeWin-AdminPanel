@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeEmail } from "@/lib/workspace/constants";
 
@@ -7,6 +8,7 @@ type PanelPerson = {
   username: string;
   fullName?: string | null;
 };
+type HrDb = Pick<Prisma.TransactionClient, "hrStaff">;
 
 function displayName(person: PanelPerson, email: string): string {
   const name = person.fullName?.trim() || person.username.trim() || email;
@@ -14,56 +16,48 @@ function displayName(person: PanelPerson, email: string): string {
 }
 
 /**
- * Ensure a panel OFFICE/ACA account appears in the Workspace HR directory.
+ * Ensure every panel account appears in the Workspace HR directory.
  * Does not overwrite position / hrTeams (HR fills those later).
  */
 export async function ensureActiveHrStaff(
   person: PanelPerson,
+  db: HrDb = prisma,
 ): Promise<void> {
   const email = normalizeEmail(person.email || "");
   if (!email) return;
 
-  const existing = await prisma.hrStaff.findUnique({
+  await db.hrStaff.upsert({
     where: { email },
-    select: { id: true, fullName: true },
-  });
-
-  if (!existing) {
-    await prisma.hrStaff.create({
-      data: {
-        email,
-        fullName: displayName(person, email),
-        position: "",
-        hrTeams: [],
-        active: true,
-        syncedAt: new Date(),
-      },
-    });
-    return;
-  }
-
-  await prisma.hrStaff.update({
-    where: { id: existing.id },
-    data: {
+    create: {
+      email,
+      fullName: displayName(person, email),
+      position: "",
+      hrTeams: [],
       active: true,
       syncedAt: new Date(),
-      // Only fill blank names; keep HR-edited names intact.
-      ...(existing.fullName.trim()
-        ? {}
-        : { fullName: displayName(person, email) }),
     },
+    update: {
+      active: true,
+      syncedAt: new Date(),
+    },
+    select: { id: true },
+  });
+  // Conditional update preserves HR edits, including concurrent changes.
+  await db.hrStaff.updateMany({
+    where: { email, fullName: "" },
+    data: { fullName: displayName(person, email) },
   });
 }
 
 /**
- * Keep HrStaff in sync when an OFFICE/ACA panel account email changes.
+ * Keep HrStaff in sync when a panel account email changes.
  */
 export async function syncHrStaffEmailChange(opts: {
   previousEmail: string;
   nextEmail: string;
   username: string;
   fullName?: string | null;
-}): Promise<void> {
+}, db: HrDb = prisma): Promise<void> {
   const previousEmail = normalizeEmail(opts.previousEmail);
   const nextEmail = normalizeEmail(opts.nextEmail);
   if (!nextEmail) return;
@@ -73,23 +67,23 @@ export async function syncHrStaffEmailChange(opts: {
       email: nextEmail,
       username: opts.username,
       fullName: opts.fullName,
-    });
+    }, db);
     return;
   }
 
   const [previous, next] = await Promise.all([
-    prisma.hrStaff.findUnique({
+    db.hrStaff.findUnique({
       where: { email: previousEmail },
       select: { id: true, position: true, hrTeams: true, fullName: true },
     }),
-    prisma.hrStaff.findUnique({
+    db.hrStaff.findUnique({
       where: { email: nextEmail },
       select: { id: true },
     }),
   ]);
 
   if (previous && !next) {
-    await prisma.hrStaff.update({
+    await db.hrStaff.update({
       where: { id: previous.id },
       data: {
         email: nextEmail,
@@ -111,10 +105,10 @@ export async function syncHrStaffEmailChange(opts: {
     email: nextEmail,
     username: opts.username,
     fullName: opts.fullName,
-  });
+  }, db);
 
   if (previous && next && previous.id !== next.id) {
-    await prisma.hrStaff.update({
+    await db.hrStaff.update({
       where: { id: previous.id },
       data: { active: false, syncedAt: new Date() },
     });
@@ -122,32 +116,40 @@ export async function syncHrStaffEmailChange(opts: {
 }
 
 /** Deactivate directory row when a panel account is removed. */
-export async function deactivateHrStaffByEmail(email: string): Promise<void> {
+export async function deactivateHrStaffByEmail(email: string, db: HrDb = prisma): Promise<void> {
   const key = normalizeEmail(email || "");
   if (!key) return;
-  await prisma.hrStaff.updateMany({
+  await db.hrStaff.updateMany({
     where: { email: key, active: true },
     data: { active: false, syncedAt: new Date() },
   });
 }
 
-/** Backfill all non-admin panel operator rows into HrStaff (idempotent). */
+/** Backfill every account in bounded batches without overwriting HR-maintained fields. */
 export async function backfillStaffIntoHrDirectory(): Promise<number> {
-  const staff = await prisma.adminUser.findMany({
-    where: { role: { in: ["OFFICE", "ACA", "MARKETING", "ACCOUNTANT", "LEADER"] } },
-    select: { email: true, username: true, fullName: true },
-  });
-
-  let createdOrReactivated = 0;
-  for (const row of staff) {
-    const email = normalizeEmail(row.email);
-    if (!email) continue;
-    const before = await prisma.hrStaff.findUnique({
-      where: { email },
-      select: { id: true, active: true },
+  let cursor: string | undefined;
+  let touched = 0;
+  for (;;) {
+    const accounts = await prisma.adminUser.findMany({
+      select: { id: true, email: true, username: true, fullName: true },
+      orderBy: { id: "asc" }, take: 200,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    await ensureActiveHrStaff(row);
-    if (!before || !before.active) createdOrReactivated += 1;
+    if (!accounts.length) break;
+    const now = new Date();
+    const people = accounts.filter(row => normalizeEmail(row.email)).map(row => ({
+      email: normalizeEmail(row.email), fullName: displayName(row, normalizeEmail(row.email)),
+      position: "", hrTeams: [], active: true, syncedAt: now,
+    }));
+    const [created, reactivated] = await prisma.$transaction([
+      prisma.hrStaff.createMany({ data: people, skipDuplicates: true }),
+      prisma.hrStaff.updateMany({
+        where: { email: { in: people.map(person => person.email) }, active: false },
+        data: { active: true, syncedAt: now },
+      }),
+    ]);
+    touched += created.count + reactivated.count;
+    cursor = accounts[accounts.length - 1].id;
   }
-  return createdOrReactivated;
+  return touched;
 }

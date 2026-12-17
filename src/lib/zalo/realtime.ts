@@ -4,12 +4,12 @@
  * Client code must only import from `@/lib/zalo/realtime-events`.
  */
 import "server-only";
+import { prisma } from "@/lib/db";
+import { effectivePages } from "@/lib/page-access";
 import type { Server as SocketServer } from "socket.io";
 import {
-  ZALO_ROOM_PANEL,
   ZALO_SOCKET_EVENTS,
   ZALO_SOCKET_PATH,
-  zaloConversationRoom,
   type ZaloConversationListItemDto,
   type ZaloMessageNewPayload,
   type ZaloProfileUpdatedPayload,
@@ -34,6 +34,27 @@ function warnMissingIo(event: string): void {
   );
 }
 
+/** Existing sockets lose chat delivery as soon as their page permission is revoked. */
+async function deliver(event: string, payload: unknown) {
+  const io = getGlobalIo();
+  if (!io) return;
+  const sockets = await io.fetchSockets();
+  const ids = [...new Set(sockets.flatMap(socket => socket.data.user ? [socket.data.user.id as string] : []))];
+  if (!ids.length) return;
+  const users = await prisma.adminUser.findMany({
+    where: { id: { in: ids } }, take: ids.length,
+    select: { id: true, role: true, hiddenPages: true, grantedPages: true },
+  });
+  const allowed = new Set(users.filter(user => effectivePages(user).includes("zalo.oa")).map(user => user.id));
+  for (const socket of sockets) {
+    if (allowed.has(socket.data.user?.id)) socket.emit(event, payload);
+  }
+}
+
+function publish(event: string, payload: unknown) {
+  void deliver(event, payload).catch(error => console.error("[zalo-realtime] delivery failed", error));
+}
+
 export function publishConversationUpsert(
   conversation: ZaloConversationListItemDto,
 ): void {
@@ -42,10 +63,7 @@ export function publishConversationUpsert(
     warnMissingIo(ZALO_SOCKET_EVENTS.conversationUpsert);
     return;
   }
-  io.to(ZALO_ROOM_PANEL).emit(
-    ZALO_SOCKET_EVENTS.conversationUpsert,
-    conversation,
-  );
+  publish(ZALO_SOCKET_EVENTS.conversationUpsert, conversation);
 }
 
 export function publishMessageNew(payload: ZaloMessageNewPayload): void {
@@ -54,11 +72,7 @@ export function publishMessageNew(payload: ZaloMessageNewPayload): void {
     warnMissingIo(ZALO_SOCKET_EVENTS.messageNew);
     return;
   }
-  io.to(ZALO_ROOM_PANEL).emit(ZALO_SOCKET_EVENTS.messageNew, payload);
-  io.to(zaloConversationRoom(payload.conversationId)).emit(
-    ZALO_SOCKET_EVENTS.messageNew,
-    payload,
-  );
+  publish(ZALO_SOCKET_EVENTS.messageNew, payload);
 }
 
 export function publishProfileUpdated(
@@ -69,5 +83,5 @@ export function publishProfileUpdated(
     warnMissingIo(ZALO_SOCKET_EVENTS.profileUpdated);
     return;
   }
-  io.to(ZALO_ROOM_PANEL).emit(ZALO_SOCKET_EVENTS.profileUpdated, payload);
+  publish(ZALO_SOCKET_EVENTS.profileUpdated, payload);
 }

@@ -1,6 +1,6 @@
 import "server-only";
 import type { Namespace } from "socket.io";
-import { allowedDeskAdmins, listCampusAccountUserIds } from "@/lib/zalo-desk/access";
+import { listDeskAccountUserIds } from "@/lib/zalo-desk/access";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -24,10 +24,8 @@ export async function notifyDeskTabs(accountId: string) {
   if (!notices?.sockets.size) return;
   try {
     const sockets = await notices.fetchSockets();
-    const officeIds = [...new Set(sockets.filter(socket => socket.data.user?.role === "OFFICE")
-      .map(socket => socket.data.user.id as string))];
-    const admins = await allowedDeskAdmins(accountId, sockets.map(socket => socket.data.user));
-    const userIds = [...admins, ...await listCampusAccountUserIds(accountId, officeIds)];
+    const ids = [...new Set(sockets.flatMap(socket => socket.data.user ? [socket.data.user.id as string] : []))];
+    const userIds = await listDeskAccountUserIds(accountId, ids);
     if (userIds.length) {
       notices.to(userIds.map(id => `user:${id}`)).emit("notice:new", "zaloDesk");
     }

@@ -55,7 +55,7 @@ export function AccountPermissions({ id, self, updatedAt, groups, initial }: Pro
   return (
     <div className="space-y-4">
       <p className="text-sm leading-6 text-zinc-600">
-        Chọn cả trang hoặc từng tab bên trong. Các ô khóa phụ thuộc vào vai trò, đội và cơ sở.
+        Chọn cả trang hoặc từng tab bên trong. Bạn có thể cấp thêm trang ngoài mặc định của vai trò, đội và cơ sở.
         Quyền xem trang không thay đổi quyền sửa dữ liệu hay phạm vi công việc.
         {self && " Bạn cần giữ quyền Tài khoản để quản lý phân quyền."}
       </p>

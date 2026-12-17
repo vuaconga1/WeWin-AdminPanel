@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import type { SessionUser } from "@/lib/session";
 import {
-  canViewContracts,
   defaultHomePath,
   isAccountantRole,
   isAdminRole,
@@ -40,9 +39,6 @@ import { ChangePasswordDialog } from "@/components/change-password-dialog";
 import { SidebarAvatar } from "@/components/sidebar-avatar";
 import { PanelTaskNotifications } from "@/components/panel-task-notifications";
 import { useInactivityLogout } from "@/hooks/use-inactivity-logout";
-import {
-  canAccessZalo,
-} from "@/lib/zalo-desk/access-client";
 import type { NoticeSlice } from "@/lib/sidebar-notices-types";
 import { useSidebarNotices } from "@/hooks/use-sidebar-notices";
 import { cancelPrefetchNav, prefetchNavData } from "@/lib/client-cache";
@@ -141,7 +137,7 @@ export function AdminShell({
   }
   const toggleLabel = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const notices = useSidebarNotices(user.id, user.role);
+  const notices = useSidebarNotices(user.id, user.role, user.pages ?? []);
 
   useInactivityLogout(true);
 
@@ -154,8 +150,8 @@ export function AdminShell({
   const isTeacher = isTeacherRole(user.role);
   const isTa = isTaRole(user.role);
   const isTeaching = isTeachingRole(user.role);
-  const showContracts = canViewContracts(user.role);
-  const showZalo = canAccessZalo(user.role);
+  const showContracts = canSee(user, "contracts");
+  const showZalo = canSee(user, "zalo");
   const homeHref = defaultHomePath(user.role);
   const roleLabel = isAdmin
     ? t(m, "roleAdmin")
@@ -281,13 +277,13 @@ export function AdminShell({
             title: isAccountant ? t(m, "navSalePipeline") : t(m, "navHome"),
             icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
           })}
-          {isTeaching || isAdmin || isAca
+          {canSee(user, "my-classes")
             ? renderNavItem({ href: "/my-classes", itemActive: active === "my-classes", title: t(m, "navMyClasses"), icon: <GraduationCap className="h-4 w-4" aria-hidden /> })
             : null}
           {isTeaching
             ? renderNavItem({ href: "/working-schedule", itemActive: active === "working-schedule", title: "Lịch làm việc", icon: <Briefcase className="h-4 w-4" aria-hidden /> })
             : null}
-          {!isAccountant && !isTeaching
+          {canSee(user, "workspace")
             ? renderNavItem({
                 href: "/workspace",
                 itemActive: active === "workspace",
@@ -313,7 +309,7 @@ export function AdminShell({
                 icon: <FileText className="h-4 w-4 shrink-0" aria-hidden />,
               })
             : null}
-          {!isAccountant
+          {canSee(user, "tickets")
             ? renderNavItem({
                 href: "/tickets",
                 itemActive: active === "tickets",
@@ -353,7 +349,7 @@ export function AdminShell({
               })
             : null}
 
-          {isAdmin ? (
+          {(canSee(user, "accounts") || canSee(user, "logs")) ? (
             <>
               {renderNavItem({
                 href: "/admin/accounts",

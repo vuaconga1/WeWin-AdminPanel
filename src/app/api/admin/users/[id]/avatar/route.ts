@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requireAdminApi, requirePanelApi } from "@/lib/api-auth";
 import { messageForCode } from "@/lib/admin-users/schemas";
 import {
   AdminUsersError,
@@ -30,7 +30,7 @@ async function parseId(ctx: RouteCtx) {
 }
 
 export async function HEAD(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requirePanelApi({ page: "accounts" });
   if (!auth.ok) {
     return new NextResponse(null, {
       status: auth.status,
@@ -54,7 +54,7 @@ export async function HEAD(_request: Request, ctx: RouteCtx) {
 }
 
 export async function GET(_request: Request, ctx: RouteCtx) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requirePanelApi({ page: "accounts" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

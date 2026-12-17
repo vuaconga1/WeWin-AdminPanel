@@ -7,16 +7,13 @@ assert.equal(keys.length, new Set(keys).size);
 for (const role of roles) {
   const user = { role, pages: effectivePages({ role }) };
   const granted = { role, pages: effectivePages({ role, grantedPages: keys }) };
-  assert.equal(canSee(granted, "accounts"), role === "ADMIN");
-  assert.equal(canSee(granted, "logs"), role === "ADMIN");
-  assert.equal(canSee(granted, "home.sale-pipeline"), ["ADMIN", "OFFICE", "LEADER", "ACCOUNTANT"].includes(role));
-  assert.equal(canSee(granted, "zalo.ntl"), role === "ADMIN");
+  assert.deepEqual(granted.pages, keys);
+  assert.ok(pageGroups({ role }).every(group => group.items.every(item => item.available)));
   assert.equal(canSee(user, "workspace.tasks"), role === "ADMIN");
   assert.equal(canSee(user, "workspace.teams"), ["ADMIN", "OFFICE"].includes(role));
   if (role === "TEACHER" || role === "TA") {
-    assert.deepEqual(granted.pages, user.pages);
     assert.deepEqual(tabsFor(user, "home"), ["placement", "working-schedule"]);
-    assert.equal(canSee(granted, "workspace"), false);
+    assert.equal(canSee(user, "workspace"), false);
   }
   if (role === "ACCOUNTANT") assert.deepEqual(tabsFor(user, "home"), ["sale-pipeline"]);
   for (const key of granted.pages) {
@@ -28,9 +25,11 @@ for (const role of roles) {
 const office = { role: "OFFICE", campus: "NTL" };
 assert.equal(effectivePages(office).includes("academic"), false);
 assert.equal(effectivePages({ ...office, workspaceAdmin: true }).includes("workspace.tasks"), true);
-assert.deepEqual(tabsFor({ pages: effectivePages({ ...office, grantedPages: keys }) }, "zalo"), ["oa", "ntl"]);
+assert.deepEqual(tabsFor({ pages: effectivePages({ ...office, grantedPages: keys }) }, "zalo"), ["oa", "xvnt", "ntl"]);
+assert.deepEqual(effectivePages({ role: "UNKNOWN", grantedPages: keys }), []);
+assert.deepEqual(effectivePages({ role: "OFFICE", grantedPages: ["unknown", "accounts"], hiddenPages: keys }), []);
 assert.equal(pageKey("/p/ielts/test-id"), "ielts.ielts");
 assert.equal(pageKey("/p/ielts?tab=cambridge"), "ielts.cambridge");
 assert.equal(pageKey("/admin/accounts/test/permissions"), "accounts");
 assert.equal(firstPage({ role: "OFFICE", pages: [] }), "/");
-console.log("Page defaults, extra grants, hard role/campus restrictions and fallback routes passed.");
+console.log("Role defaults, all-page grants, explicit revocation, unknown keys and fallback routes passed.");

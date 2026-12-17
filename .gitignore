@@ -9,6 +9,7 @@ out
 npm-debug.log*
 .DS_Store
 tsconfig.tsbuildinfo
+.local-backups/
 
 # Nested sibling repo (pushed separately)
 wewin-ielts/

@@ -1,5 +1,6 @@
 import "server-only";
-import { agentTeamsForRole, canAccessTelegramAgent, type AgentTeam } from "@/lib/wewin-agent-access";
+import { canSee } from "@/lib/page-access";
+import { AGENT_TEAMS, agentTeamsForRole, canAccessTelegramAgent, type AgentTeam } from "@/lib/wewin-agent-access";
 
 const TEAM_LABELS: Record<AgentTeam, string> = {
   ACA: "Học vụ (ACA)", MARKETING: "Marketing", SALE: "Sale (Office)",
@@ -23,12 +24,15 @@ export function agentLaunchUrl(raw: string | undefined, channel: "telegram" | "c
 }
 
 /** Filter on the server before serializing any other team's configured links. */
-export function getWeWinAgentConfig(role: string) {
+export function getWeWinAgentConfig(account: string | { pages?: string[] }) {
+  const telegram = typeof account === "string" ? canAccessTelegramAgent(account) : canSee(account, "agent.telegram");
+  const teams = typeof account === "string" ? agentTeamsForRole(account)
+    : AGENT_TEAMS.filter(team => canSee(account, "agent." + team));
   return {
-    telegram: canAccessTelegramAgent(role)
+    telegram: telegram
       ? { url: agentLaunchUrl(process.env.WEWIN_AGENT_TELEGRAM_URL, "telegram") }
       : null,
-    teams: agentTeamsForRole(role).map(team => ({
+    teams: teams.map(team => ({
       id: team,
       label: TEAM_LABELS[team],
       url: agentLaunchUrl(process.env[`WEWIN_AGENT_${team}_CHATGPT_URL`], "chatgpt"),

@@ -55,11 +55,11 @@ docs/
 ## Non-negotiable conventions
 
 1. **Auth & role guards on every protected surface:**
-   - RSC pages: `requirePanelPage(returnPath)` or `requireAdminPage(returnPath)` (`src/lib/require-admin-page.ts`).
-   - Per-account pages: `/admin/accounts/[id]/permissions` (ADMIN with accounts access). Use `src/lib/page-access.ts` for page/tab defaults, hard bounds and extra grants. Authorize on the server, including direct links, views and SSO. See `docs/DATA_AND_API.md`.
-   - API routes: `requirePanelApi({ page })`, `requireAdminApi(page)`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Note `ACCOUNTANT` is restricted to Sale Pipeline; `ACA` / `MARKETING` / `TEACHER` / `TA` are rejected from Sale Pipeline.
+   - RSC pages: `requirePanelPage(returnPath)` for granted page access; `requireAdminPage(returnPath)` for admin operations such as editing permissions (`src/lib/require-admin-page.ts`).
+   - Per-account pages: `/admin/accounts/[id]/permissions` (ADMIN with accounts access). Use `src/lib/page-access.ts` for page/tab defaults and extra grants. ADMIN may grant any listed page/tab to any panel role, including other Zalo campuses, agent teams, accounts and logs. Role descriptions above are defaults. Authorize on the server, including direct links, views and SSO. See `docs/DATA_AND_API.md`.
+   - API routes: `requirePanelApi({ page })`, `requireAdminApi(page)`, or `requireSalePipelineApi()` (`src/lib/api-auth.ts`). Page access uses current per-account grants. Account mutations and permission editing remain ADMIN-only; granting `accounts` to other roles permits read access only.
    - Never trust `userId` or `role` sent from client requests.
-   - `TEACHER` / `TA`: only `/` (dashboard overview), `/my-classes` and assigned class pages, `/working-schedule`, `/tickets`. `requirePanelApi()` rejects these roles by default; opt in only for dashboard, assigned classes with live scope guard, tickets, schedule, own account and filtered notices. No Academic or product admin APIs or SSO bridges.
+   - `TEACHER` / `TA` defaults: `/` (dashboard overview), `/my-classes` and assigned class pages, `/working-schedule`, `/tickets`. Explicit page grants can enable other pages, product APIs and SSO bridges. `requirePanelApi()` without a named page still rejects these roles unless `allowTeaching` is enabled. Class assignments and data mutation guards remain separate from page access.
 2. **Server vs Client boundaries:**
    - Keep `"use client"` at interactive leaves. Never import DB (`@/lib/db`), secrets, or `server-only` modules into Client Components.
    - Keep root `src/app/layout.tsx` free of blocking DB/auth queries so navigation stays fast.
@@ -77,6 +77,7 @@ docs/
 6. **Structure & data conventions:**
    - Prefer [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) when adding folders/modules.
    - Prefer [`docs/DATA_AND_API.md`](docs/DATA_AND_API.md) for Prisma selects, indexes, Cache-Control, and workspace description hydration.
+   - Every panel account, including ADMIN/TEACHER/TA, must have an active Workspace `HrStaff` row after account creation. Write account + HR changes in the same DB transaction; preserve HR-managed fields. Account removal deactivates the HR entry.
 7. **Before completing work:**
    - Run `npm run typecheck` and `npm run lint` (plus `npm run test:session` or `npm run build` when relevant to auth/schema/route changes).
    - Keep docs (`docs/SSO.md`, `docs/FRONTEND_DESIGN.md`, `docs/PROJECT_STRUCTURE.md`, `docs/DATA_AND_API.md`, `AGENTS.md`) accurate when routes, roles, or env vars change.

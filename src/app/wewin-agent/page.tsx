@@ -1,11 +1,8 @@
 import { canSee } from "@/lib/page-access";
 import { ExternalLink, MessageCircle, Send } from "lucide-react";
-import { redirect } from "next/navigation";
 import { AdminShell } from "@/components/admin-shell";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { defaultHomePath } from "@/lib/roles";
-import { canAccessWeWinAgent } from "@/lib/wewin-agent-access";
 import { getWeWinAgentConfig } from "@/lib/wewin-agent-config";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +19,7 @@ function LaunchLink({ url, label }: { url: string | null; label: string }) {
 
 export default async function WeWinAgentPage() {
   const user = await requirePanelPage("/wewin-agent");
-  if (!canAccessWeWinAgent(user.role)) redirect(defaultHomePath(user.role));
-  const config = getWeWinAgentConfig(user.role);
+  const config = getWeWinAgentConfig(user);
   const teams = config.teams.filter(team => canSee(user, "agent." + team.id));
 
   return (

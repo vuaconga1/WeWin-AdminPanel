@@ -1,7 +1,7 @@
 import { canSee } from "@/lib/page-access";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { canViewSalePipeline, getSessionUser } from "@/lib/session";
+import { isPanelRole, getSessionUser } from "@/lib/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,8 +21,8 @@ export async function GET(request: Request) {
   if (!user) {
     return Response.redirect(new URL(`/login?next=${next}`, url.origin), 302);
   }
-  // ACA (and any non-panel role) must not open the Sale Pipeline view.
-  if (!canViewSalePipeline(user.role) || !canSee(user, "home.sale-pipeline")) {
+  // The server checks the current account grant, including direct iframe URLs.
+  if (!isPanelRole(user.role) || !canSee(user, "home.sale-pipeline")) {
     return Response.redirect(new URL("/", url.origin), 302);
   }
 

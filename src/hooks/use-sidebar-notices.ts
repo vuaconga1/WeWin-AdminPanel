@@ -3,12 +3,11 @@
 import { useEffect, useState } from "react";
 import type { Socket } from "socket.io-client";
 import { cachedFetch, invalidateCache, peekCache } from "@/lib/client-cache";
-import { isAccountantRole } from "@/lib/roles";
+import { canSee } from "@/lib/page-access";
 import { SIDEBAR_NOTICES_EVENT } from "@/lib/sidebar-notices-events";
 import type { SidebarNotices } from "@/lib/sidebar-notices-types";
 import { installTabNotification } from "@/lib/tab-notification";
 import { ZALO_SOCKET_PATH } from "@/lib/zalo/realtime-events";
-import { canAccessZalo } from "@/lib/zalo-desk/access-client";
 
 const TTL_MS = 45_000;
 const POLL_MS = 60_000;
@@ -23,8 +22,9 @@ async function fetchNotices() {
   return (await res.json()) as SidebarNotices;
 }
 
-export function useSidebarNotices(userId: string, role: string) {
-  const key = `/api/sidebar-notices:${userId}:${role}`;
+export function useSidebarNotices(userId: string, role: string, pages: string[]) {
+  const permissions = pages.join(",");
+  const key = `/api/sidebar-notices:${userId}:${role}:${permissions}`;
   const [notices, setNotices] = useState(() => peekCache<SidebarNotices>(key));
 
   useEffect(() => {
@@ -34,8 +34,9 @@ export function useSidebarNotices(userId: string, role: string) {
     let previous = peekCache<SidebarNotices>(key);
     let loading = false;
     let needsRefresh = false;
-    const tab = isAccountantRole(role) ? null : installTabNotification(userId);
-    const hasZalo = canAccessZalo(role);
+    const viewer = { pages: permissions.split(",") };
+    const tab = canSee(viewer, "tickets") || canSee(viewer, "zalo") ? installTabNotification(userId) : null;
+    const hasZalo = canSee(viewer, "zalo");
     const announced = new Set<Source>();
 
     async function load() {
@@ -117,7 +118,7 @@ export function useSidebarNotices(userId: string, role: string) {
       socket?.disconnect();
       tab?.dispose();
     };
-  }, [key, userId, role]);
+  }, [key, userId, permissions]);
 
   return notices;
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requirePanelApi } from "@/lib/api-auth";
 import { prisma } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ const querySchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi("logs");
+  const auth = await requirePanelApi({ page: "logs" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

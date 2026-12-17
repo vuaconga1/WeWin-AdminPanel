@@ -14,7 +14,7 @@ export type PageAccount = {
 type PageRule = { key: string; label: string; enabled: boolean; available: boolean };
 export type PageGroup = { label: string; href: string; items: PageRule[] };
 
-/** Defaults mirror the original sidebar. Extra grants are opt-in per rule. */
+/** Roles define defaults; an admin may grant any page to a panel account. */
 export function pageGroups(account: PageAccount): PageGroup[] {
   const { role, campus } = account;
   const admin = role === "ADMIN";
@@ -22,8 +22,8 @@ export function pageGroups(account: PageAccount): PageGroup[] {
   const general = panel && role !== "ACCOUNTANT";
   const operator = general && !isTeachingRole(role);
   const teams = agentTeamsForRole(role);
-  const rule = (key: string, label: string, enabled: boolean, available = enabled) =>
-    ({ key, label, enabled, available });
+  const rule = (key: string, label: string, enabled: boolean) =>
+    ({ key, label, enabled, available: panel });
   return [
     { label: "Trang chủ", href: "/", items: [
       rule("home.placement", "Tổng quan", general),
@@ -31,16 +31,16 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("home.sale-pipeline", "Sale Pipeline", canViewSalePipeline(role)),
       rule("home.working-schedule", "Lịch làm việc", general),
     ] },
-    { label: "L?p c?a t?i", href: "/my-classes", items: [rule("my-classes", "L?p c?a t?i", admin || role === "ACA" || isTeachingRole(role))] },
+    { label: "Lớp của tôi", href: "/my-classes", items: [rule("my-classes", "Lớp của tôi", admin || role === "ACA" || isTeachingRole(role))] },
     { label: "Workspace", href: "/workspace", items: [
       rule("workspace.dashboard", "Tổng quan", operator),
       rule("workspace.projects", "Dự án", operator),
-      rule("workspace.tasks", "Công việc", operator && (admin || !!account.workspaceAdmin), operator),
+      rule("workspace.tasks", "Công việc", operator && (admin || !!account.workspaceAdmin)),
       rule("workspace.my-tasks", "Công việc của tôi", operator),
       rule("workspace.timeline", "Timeline", operator),
-      rule("workspace.teams", "Team & nhân sự", admin || role === "OFFICE", operator),
+      rule("workspace.teams", "Team & nhân sự", admin || role === "OFFICE"),
     ] },
-    { label: "Học vụ", href: "/academic", items: [rule("academic", "Học vụ", canViewAcademic(role), operator)] },
+    { label: "Học vụ", href: "/academic", items: [rule("academic", "Học vụ", canViewAcademic(role))] },
     { label: "Contracts", href: "/contracts", items: [
       rule("contracts.overview", "Tổng quan", canViewContracts(role)),
       rule("contracts.contracts", "Hợp đồng", canViewContracts(role)),

@@ -32,9 +32,6 @@ const PANEL_ROLES = new Set([
   "TA",
 ]);
 
-const ZALO_ROLES = new Set(["ADMIN", "OFFICE"]);
-const ZALO_DESK_ROLES = new Set(["ADMIN", "OFFICE"]);
-
 const dev = process.env.NODE_ENV !== "production";
 const hostname = process.env.HOSTNAME || "0.0.0.0";
 const port = Number(process.env.PORT || (dev ? 3000 : 3002));
@@ -78,7 +75,17 @@ function decodeSession(token) {
   }
 }
 
-function attachAuth(io, roleAllowlist) {
+// These transport keys mirror page-access.ts; the database supplies current exceptions.
+function socketCanSee(account, key) {
+  if (!PANEL_ROLES.has(account.role) || account.hiddenPages.includes(key)) return false;
+  if (account.grantedPages.includes(key)) return true;
+  if (key.startsWith("tickets.")) return account.role !== "ACCOUNTANT";
+  if (key === "zalo.oa") return account.role === "ADMIN" || account.role === "OFFICE";
+  return account.role === "ADMIN" || (account.role === "OFFICE" &&
+    key === "zalo." + account.campus?.toLowerCase());
+}
+
+function attachAuth(io, page) {
   io.use(async (socket, nextAuth) => {
     try {
       const raw = socket.request.headers.cookie || "";
@@ -95,18 +102,16 @@ function attachAuth(io, roleAllowlist) {
       }
       const db = globalThis.prisma ??= new PrismaClient();
       const account = await db.adminUser.findUnique({
-        where: { id: user.id }, select: { role: true, campus: true, hiddenPages: true },
+        where: { id: user.id }, select: { role: true, campus: true, hiddenPages: true, grantedPages: true },
       });
-      if (!account || !roleAllowlist.has(account.role)) {
+      if (!account || !PANEL_ROLES.has(account.role)) {
         nextAuth(new Error("FORBIDDEN"));
         return;
       }
       Object.assign(user, account);
-      const hidden = new Set(account.hiddenPages);
-      const desk = ["XVNT", "NTL"].some(branch =>
-        (user.role === "ADMIN" || account.campus === branch) && !hidden.has("zalo." + branch.toLowerCase()));
-      if ((roleAllowlist === ZALO_ROLES && hidden.has("zalo.oa")) ||
-          (roleAllowlist === ZALO_DESK_ROLES && !desk)) {
+      const desk = ["zalo.xvnt", "zalo.ntl"].some(key => socketCanSee(account, key));
+      if ((page === "zalo.oa" && !socketCanSee(account, page)) ||
+          (page === "zalo.desk" && !desk)) {
         nextAuth(new Error("FORBIDDEN"));
         return;
       }
@@ -123,19 +128,18 @@ function attachAuth(io, roleAllowlist) {
 function attachSidebarNotices(io) {
   const notices = io.of("/notices");
   globalThis.__wewinNotices = notices;
-  attachAuth(notices, new Set([...PANEL_ROLES].filter(role => role !== "ACCOUNTANT")));
+  attachAuth(notices);
   notices.on("connection", socket => {
-    const { id, role } = socket.data.user;
+    const { id } = socket.data.user;
     void socket.join(`user:${id}`);
-    const hidden = new Set(socket.data.user.hiddenPages);
-    if (["bugs", "features"].some(tab => !hidden.has("tickets." + tab))) void socket.join("tickets");
-    if (ZALO_ROLES.has(role) && !hidden.has("zalo.oa")) void socket.join("zalo");
+    if (["bugs", "features"].some(tab => socketCanSee(socket.data.user, "tickets." + tab))) void socket.join("tickets");
+    if (socketCanSee(socket.data.user, "zalo.oa")) void socket.join("zalo");
   });
 }
 
 function attachZaloRealtime(io) {
   globalThis.__wewinZaloIo = io;
-  attachAuth(io, ZALO_ROLES);
+  attachAuth(io, "zalo.oa");
 
   io.on("connection", (socket) => {
     void socket.join(ZALO_ROOM_PANEL);
@@ -156,7 +160,7 @@ function attachZaloRealtime(io) {
 
 function attachZaloDeskRealtime(io) {
   globalThis.__wewinZaloDeskIo = io;
-  attachAuth(io, ZALO_DESK_ROLES);
+  attachAuth(io, "zalo.desk");
 
   // Desk publishers deliver directly to sockets after checking current campus.
   // Client-selected account/conversation rooms never authorize data delivery.

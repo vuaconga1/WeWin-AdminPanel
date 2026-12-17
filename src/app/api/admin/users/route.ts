@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/api-auth";
+import { requireAdminApi, requirePanelApi } from "@/lib/api-auth";
 import {
   createAdminUserSchema,
   firstZodCode,
@@ -17,7 +17,7 @@ export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
-  const auth = await requireAdminApi("accounts");
+  const auth = await requirePanelApi({ page: "accounts" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

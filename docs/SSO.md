@@ -5,17 +5,17 @@
 Admin Panel uses a local login form against its own Postgres `AdminUser` table.
 Successful login sets `wewin_session` (HMAC-SHA256, same shape as IELTS).
 
-On protected requests the panel resolves the signed account ID against current role, campus and page permissions. The following role descriptions specify defaults. Product SSO bridges check the specific product before minting a token. IELTS and Cambridge Placement have separate permissions. Changes apply on the next server request. They do not revoke native sessions already issued by other products.
+On protected requests the panel resolves the signed account ID against current role, campus and page permissions. The following role descriptions specify defaults. ADMIN can grant any listed page/tab to any panel account, including product access for teaching roles. Product APIs and SSO bridges honor these current grants and check the specific product before minting a token. IELTS and Cambridge Placement have separate permissions. Changes apply on the next server request. They do not revoke native sessions already issued by other products. Account mutations and editing permissions remain ADMIN-only even when another role has accounts read access.
 
-`TEACHER` and `TA` can sign in, with access limited to the dashboard overview (`/`, no chats tab),
+`TEACHER` and `TA` can sign in, with default access limited to the dashboard overview (`/`, no chats tab),
 assigned classes (`/my-classes`), working schedule (`/working-schedule`) and IT Tickets
-(`/tickets`). Other panel pages redirect home; product data APIs and SSO bridges return
-403. Own password/avatar and ticket sidebar notices remain available.
+(`/tickets`). Without extra grants, other panel pages redirect home; product data APIs and SSO bridges return
+403. Own password/avatar and ticket sidebar notices remain available. Class assignment checks remain in force after a page grant.
 
 `MARKETING` can sign in as a non-admin panel operator and sees the Marketing GPT under
 `/wewin-agent`. `OFFICE` maps to the Sale GPT and `ACA` to the Academic GPT. ADMIN
-sees all team links; Telegram is limited to ACA/ADMIN. MARKETING cannot access
-Zalo, Sale Pipeline, Contracts or account administration. Existing product SSO
+sees all team links; Telegram defaults to ACA/ADMIN. MARKETING has no default access to
+Zalo, Sale Pipeline, Contracts or the accounts list. Explicit page grants can enable them. Existing product SSO
 guards remain in effect. This page launches each custom GPT in the member's own
 ChatGPT account; it does not share conversation history between panel users.
 
@@ -35,7 +35,7 @@ token and each product sets its **native** admin session.
 ```
 Admin /p/{product} → tab Trang chính
   → iframe src=/api/sso/embed?product=ielts&embed=1
-  → require ADMIN wewin_session
+  → verify wewin_session and current product page permission
   → mint token (HMAC WEWIN_HUB_API_KEY, TTL ~90s)
   → 302 {productOrigin}/api/hub/embed-sso-consume?token=…&product=…&embed=1
   → product sets its own admin cookie

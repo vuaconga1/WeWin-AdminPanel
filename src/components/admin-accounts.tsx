@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { invalidateCache } from "@/lib/client-cache";
 import {
   KeyRound,
   Pencil,
@@ -115,9 +116,10 @@ function messageFromBody(body: { code?: string; message?: string } | null) {
 type Props = {
   currentUserId: string;
   canViewLogs: boolean;
+  canManage: boolean;
 };
 
-export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
+export function AdminAccounts({ currentUserId, canViewLogs, canManage }: Props) {
   const [role, setRole] = useState<"ALL" | AdminRole>("ALL");
   const [q, setQ] = useState("");
   const [draftQ, setDraftQ] = useState("");
@@ -284,7 +286,8 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
           setFieldError(messageFromBody(body));
           return;
         }
-        showToast("Đã tạo tài khoản.");
+        invalidateCache("/api/workspace/board");
+        showToast("Đã tạo tài khoản và hồ sơ nhân sự.");
         setMode(null);
         setDraftQ("");
         setQ("");
@@ -340,6 +343,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
         setFieldError(messageFromBody(body));
         return;
       }
+      invalidateCache("/api/workspace/board");
       showToast("Đã cập nhật tài khoản.");
       setMode(null);
       void load();
@@ -374,6 +378,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
         showToast(messageFromBody(body), true);
         return;
       }
+      invalidateCache("/api/workspace/board");
       showToast("Đã xoá tài khoản.");
       if (data?.items.length === 1 && page > 1) setPage((p) => p - 1);
       else void load();
@@ -400,12 +405,12 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-wewin-gold">
-              Admin only
+              WeWIN Admin
             </p>
             <h1 className="mt-1 text-2xl font-bold text-wewin-navy">
               Quản lý tài khoản & role
             </h1>
-            <p className="mt-2 text-sm text-zinc-600">Bấm vào tên tài khoản để phân quyền theo trang và tab.</p>
+            <p className="mt-2 text-sm text-zinc-600">{canManage ? "Bấm vào tên tài khoản để phân quyền theo trang và tab." : "Danh sách tài khoản. Chỉ Admin được sửa tài khoản và phân quyền."}</p>
             {canViewLogs && <div className="mt-3 flex flex-wrap gap-2 text-sm">
               <Link
                 href="/admin"
@@ -417,6 +422,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
             </div>}
           </div>
           <button
+            hidden={!canManage}
             type="button"
             onClick={openCreate}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-wewin-navy px-4 py-2.5 text-sm font-semibold text-white hover:bg-wewin-navy-hover sm:w-auto"
@@ -514,7 +520,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
                   <th className="px-4 py-3 font-semibold">Role</th>
                   <th className="px-4 py-3 font-semibold">Cơ sở</th>
                   <th className="px-4 py-3 font-semibold">Tạo lúc</th>
-                  <th className="px-4 py-3 font-semibold text-right">Thao tác</th>
+                  {canManage && <th className="px-4 py-3 font-semibold text-right">Thao tác</th>}
                 </tr>
               </thead>
               <tbody>
@@ -527,13 +533,13 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
                     >
                       <td className="px-4 py-3">
                         <p className="font-medium text-zinc-900">
-                          <Link
+                          {canManage ? <Link
                             href={`/admin/accounts/${row.id}/permissions`}
                             title="Phân quyền trang"
                             className="font-semibold text-wewin-accent-blue underline-offset-4 hover:underline"
                           >
                             {row.fullName || row.username}
-                          </Link>
+                          </Link> : (row.fullName || row.username)}
                           {isSelf ? (
                             <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide text-wewin-gold">
                               Bạn
@@ -559,7 +565,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
                       <td className="whitespace-nowrap px-4 py-3 text-zinc-600">
                         {formatWhen(row.createdAt)}
                       </td>
-                      <td className="px-4 py-3">
+                      {canManage && <td className="px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-1.5">
                           <button
                             type="button"
@@ -589,7 +595,7 @@ export function AdminAccounts({ currentUserId, canViewLogs }: Props) {
                             Xoá
                           </button>
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}

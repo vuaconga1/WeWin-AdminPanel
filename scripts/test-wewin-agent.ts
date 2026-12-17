@@ -46,6 +46,11 @@ try {
   process.env.WEWIN_AGENT_ACA_CHATGPT_URL = "https://chatgpt.com/g/g-wewin-aca";
   process.env.WEWIN_AGENT_MARKETING_CHATGPT_URL = "https://chatgpt.com/g/g-wewin-marketing";
   process.env.WEWIN_AGENT_SALE_CHATGPT_URL = "https://chatgpt.com/g/g-wewin-sale";
+  const granted = getWeWinAgentConfig({ pages: ["agent.telegram", "agent.ACA", "agent.MARKETING"] });
+  assert.ok(granted.telegram);
+  assert.deepEqual(granted.teams.map(team => team.id), ["ACA", "MARKETING"]);
+  assert.equal(JSON.stringify(granted).includes("g-wewin-sale"), false);
+  assert.deepEqual(getWeWinAgentConfig({ pages: [] }), { telegram: null, teams: [] });
   for (const [role, teams] of Object.entries(expected)) {
     const config = getWeWinAgentConfig(role);
     assert.deepEqual(config.teams.map(team => team.id), teams);
