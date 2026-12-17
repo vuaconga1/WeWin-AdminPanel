@@ -77,6 +77,7 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
         ...base,
         attendanceStatus: f.values[unit + ":att:" + r.code],
         dailyRaw: f.values[unit + ":daily:" + r.code] || "",
+        clearDaily: f.edition && f.clearedDaily && f.clearedDaily[r.code],
       };
     return cwTestRecord_(state, book, c, test, r, base, f);
   });
@@ -142,10 +143,12 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
   }
   for (const r of recipients) step("STUDENT", r.studentId, () => cwStudent_(context, r));
   // A profile identity failure must not propagate that file link to Portal.
-  if (out.more || out.deliveries.some((d) => d.state === "FAILED")) return;
+  const blocked = () => out.more || out.deliveries.some((d) => d.state === "FAILED" || d.state === "UNKNOWN");
+  if (blocked()) return;
   step("PORTAL", "CLASS", () => cwPortal_(context));
+  if (blocked()) return;
   if (!isTest) step("ATTENDANCE", "CLASS", () => cwAttendance_(context));
-  if (out.more) return;
+  if (blocked()) return;
   if (plan.length) {
     // Check assignments and enrollment again after the slower Student Profile writes.
     const fresh = cwValidate_(cfg, job).c;
@@ -295,7 +298,7 @@ function cwPortal_(ctx) {
         .join(" + "),
       rawTitle: book.getSheetByName("DiemDanh").getRange("C1").getDisplayValue(),
     },
-    students: recipients.map(({ marks, ...r }) => r),
+    students: recipients.map(({ marks, clearDaily, ...r }) => r),
     idempotencyKey: "CLASSWEB|" + pub.id,
   };
   if (!test) {
@@ -341,7 +344,7 @@ function cwSet_(cell, value) {
   cwCheck_(!cell.getFormula() && cell.canEdit(), "Ô đích đang được bảo vệ hoặc có công thức.");
   if (cell.getDisplayValue() !== String(value)) cell.setValue(cwLiteral_(value));
 }
-function cwSlot_(sheet, header, first, day, n) {
+function cwSlot_(sheet, header, first, day, n, existingOnly) {
   const cols = sheet.getMaxColumns() - first + 1;
   cwCheck_(cols > 0, "Không có cột hợp lệ.");
   const headers = sheet.getRange(header, first, 1, cols).getValues()[0],
@@ -349,6 +352,7 @@ function cwSlot_(sheet, header, first, day, n) {
   const date = cwDate_(day);
   cwCheck_(date && days.filter((d) => d === date).length <= 1, "Trùng ngày ở Student Profile.");
   let idx = days.indexOf(date);
+  if (idx < 0 && existingOnly) return null;
   if (idx < 0) {
     idx = headers.indexOf("");
     cwCheck_(
@@ -359,6 +363,19 @@ function cwSlot_(sheet, header, first, day, n) {
     cwSet_(cell, new Date(date + "T00:00:00+07:00"));
   }
   return first + idx;
+}
+function cwStudentDaily_(daily, label, r) {
+  if (!r.dailyRaw && !r.clearDaily) return;
+  cwCheck_(cwKey_(daily.getRange("A2").getDisplayValue()) === cwKey_(r.studentId), "Sai mã Daily.");
+  const column = cwSlot_(daily, 1, 3, label, 1, !r.dailyRaw);
+  if (!column) return;
+  const cell = daily.getRange(2, column);
+  if (!r.dailyRaw) {
+    const current = cell.getDisplayValue();
+    if (!current) return;
+    cwCheck_(current === r.clearDaily, "Điểm Daily đã thay đổi, cần đối soát.");
+  }
+  cwSet_(cell, r.dailyRaw);
 }
 function cwStudent_(ctx, r) {
   const profile = SpreadsheetApp.openById(r.profileFileId);
@@ -431,16 +448,12 @@ function cwStudent_(ctx, r) {
   } else {
     const bb = cwSheet_(profile, "Baobai"),
       daily = cwSheet_(profile, "Daily data");
-    cwCheck_(
-      !r.dailyRaw || cwKey_(daily.getRange("A2").getDisplayValue()) === cwKey_(r.studentId),
-      "Sai mã Daily.",
-    );
-    // Bridge reserves column C on the student attendance tab.
-    const a = cwSlot_(att, 2, 4, ctx.label, 1),
+    cwStudentDaily_(daily, ctx.label, r);
+    // Some older profiles have a date in C; otherwise keep C reserved for the bridge.
+    const a = cwSlot_(att, 2, cwDate_(att.getRange("C2").getValue()) ? 3 : 4, ctx.label, 1),
       b = cwSlot_(bb, 1, 2, ctx.label, 6);
     cwSet_(att.getRange(3, a), r.attendanceStatus);
     ctx.lesson.forEach((v, i) => cwSet_(bb.getRange(i + 2, b), v));
-    if (r.dailyRaw) cwSet_(daily.getRange(2, cwSlot_(daily, 1, 3, ctx.label, 1)), r.dailyRaw);
   }
   SpreadsheetApp.flush();
 }

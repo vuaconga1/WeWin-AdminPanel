@@ -209,7 +209,20 @@ function cwActive_(cfg, id) {
     if (cfg.list("ACTIVE_FOLDER_IDS").includes(key)) active = true;
     next = parent.getParents();
   }
-  cwCheck_(active, "Không còn thuộc Active.");
+  cwCheck_(active && !next.hasNext(), "Không còn thuộc Active.");
+}
+function cwActiveDirectory_(cfg, list) {
+  const classes = [];
+  for (const { code, staff, profileId } of list.values()) {
+    try {
+      cwActive_(cfg, profileId);
+      classes.push({ code, staff, profileId });
+    } catch (_) {
+      // Omission from a complete sync revokes access, even if ACA still lists the class.
+      console.warn("Không xác minh được thư mục lớp " + code);
+    }
+  }
+  return classes;
 }
 function cwValidate_(cfg, job) {
   const c = cwDirectory_(cfg).get(job.code);
@@ -276,11 +289,7 @@ function classWebTick() {
       props.getProperty("CW_LAST_MODE") !== cfg.mode
     ) {
       const list = cwDirectory_(cfg);
-      const classes = [...list.values()].map(({ code, staff, profileId }) => ({
-        code,
-        staff,
-        profileId,
-      }));
+      const classes = cwActiveDirectory_(cfg, list);
       cwCall_(cfg, "sync", { at: start, classes, mode: cfg.mode });
       props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode });
     }
@@ -289,7 +298,9 @@ function classWebTick() {
       if (!job.job) break;
       const result = { job: job.job, lease: job.lease };
       try {
+        result.invalidAssignment = true;
         const { c, book } = cwValidate_(cfg, job);
+        delete result.invalidAssignment;
         if (job.kind === "VERIFY") cwVerify_(cfg, job, result);
         else {
           const state = cwRead_(cfg, c, book, job.roster);

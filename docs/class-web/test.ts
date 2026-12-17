@@ -105,6 +105,71 @@ const source = readdirSync(base)
   .filter((f) => f.endsWith(".gs"))
   .map((f) => readFileSync(new URL(f, base), "utf8"))
   .join("\n");
+test("assignment sync excludes archived and inaccessible files even with stale master", () => {
+  const cx = vm.createContext({
+    DriveApp: {
+      getFileById: (id: string) => {
+        if (id === "missing") throw Error("no access");
+        let available = true;
+        return {
+          isTrashed: () => false,
+          getParents: () => ({
+            hasNext: () => available,
+            next: () => {
+              available = false;
+              return {
+                getId: () => id,
+                isTrashed: () => false,
+                getParents: () => ({ hasNext: () => false }),
+              };
+            },
+          }),
+        };
+      },
+    },
+  });
+  vm.runInContext(source, cx);
+  const cfg = { list: (key: string) => [key.startsWith("ACTIVE") ? "live" : "archive"] };
+  const list = ["live", "archive", "missing"].map((profileId) => ({ profileId, code: "WW1", staff }));
+  const rows = cx.cwActiveDirectory_(cfg, list);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].profileId, "live");
+});
+test("Daily correction clears only an unchanged, unique existing day for the correct student", () => {
+  const cx = vm.createContext({});
+  vm.runInContext(source, cx);
+  const day = "16/12/2026";
+  let headers = ["", ""], value = "8", id = "HV1";
+  const daily = {
+    getMaxColumns: () => 4,
+    getRange: (row: number | string, column: number) => {
+      if (row === "A2") return { getDisplayValue: () => id };
+      if (row === 1) return { getValues: () => [headers] };
+      assert.equal(column, 4);
+      return {
+        canEdit: () => true,
+        getFormula: () => "",
+        getDisplayValue: () => value,
+        setValue: (v: string) => { value = v; },
+      };
+    },
+  };
+  const clear = () => cx.cwStudentDaily_(daily, day, { studentId: "HV1", dailyRaw: "", clearDaily: "8" });
+  clear();
+  assert.equal(value, "8");
+  headers = [day, day];
+  assert.throws(clear);
+  headers = ["", day];
+  id = "HV2";
+  assert.throws(clear);
+  id = "HV1";
+  value = "9";
+  assert.throws(clear);
+  value = "8";
+  clear();
+  assert.equal(value, "");
+  clear();
+});
 test("daily cells: exact day, moved column and changed student are checked before writing", () => {
   const cx = vm.createContext({});
   vm.runInContext(source, cx);
@@ -203,7 +268,7 @@ test("Connector dry simulation: mismatch, moved row, read-only slot, stale cycle
   assert.equal(cx.WW_buildFinalReadingWritingScore_("4,5/9", "", "SMALL"), "4,5/9");
 });
 
-test("publication ignores transferred IDs, preserves correct PH1/PH2 hashes and retries Portal only", () => {
+test("publication blocks both parents until Portal and attendance succeed; resumes once", () => {
   const cx = vm.createContext({
     Utilities: {
       DigestAlgorithm: { MD5: "md5" },
@@ -320,22 +385,37 @@ test("publication ignores transferred IDs, preserves correct PH1/PH2 hashes and 
   };
   const first = { deliveries: [] as typeof job.deliveries };
   cx.cwPublish_(cfg, c, {}, state, job, first, Date.now());
+  assert.deepEqual(log, ["student", "portal"]);
+  job.deliveries = first.deliveries;
+  log.length = 0;
+  cx.cwPortal_ = () => {
+    log.push("portal");
+  };
+  cx.cwAttendance_ = () => {
+    log.push("attendance");
+    throw Error("key mismatch");
+  };
+  const second = { deliveries: [] as typeof job.deliveries };
+  cx.cwPublish_(cfg, c, {}, state, job, second, Date.now());
+  assert.deepEqual(log, ["portal", "attendance"]);
+  job.deliveries = [...first.deliveries.filter((d) => d.state === "DONE"), ...second.deliveries];
+  log.length = 0;
+  cx.cwAttendance_ = () => {
+    log.push("attendance");
+  };
+  const third = { deliveries: [] as typeof job.deliveries };
+  cx.cwPublish_(cfg, c, {}, state, job, third, Date.now());
   assert.deepEqual(log, [
-    "student",
-    "portal",
     "attendance",
     "DAILY_QUEUE:'PH1:'HV1",
     "STARTERS A:'PH1:'HV1",
     "DAILY_QUEUE:'PH2:'HV1",
     "STARTERS A:'PH2:'HV1",
   ]);
-  job.deliveries = first.deliveries;
+  job.deliveries = [...job.deliveries.filter((d) => d.state === "DONE"), ...third.deliveries];
   log.length = 0;
-  cx.cwPortal_ = () => {
-    log.push("portal");
-  };
   cx.cwPublish_(cfg, c, {}, state, job, {}, Date.now());
-  assert.deepEqual(log, ["portal"]);
+  assert.deepEqual(log, []);
   c.students.get(id)!.active = false;
   assert.throws(() => cx.cwPublish_(cfg, c, {}, state, job, {}, Date.now()));
 });

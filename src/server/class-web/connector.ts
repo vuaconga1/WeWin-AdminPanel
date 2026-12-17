@@ -46,6 +46,7 @@ const report = z.object({
   error: z.string().max(300).optional(),
   deliveries: z.array(delivery).max(2500).optional(),
   more: z.boolean().optional(),
+  invalidAssignment: z.boolean().optional(),
 });
 export function authenticate(req: Request, op: string, raw: string) {
   const read = (k: string) => req.headers.get("x-class-" + k) || "";
@@ -301,6 +302,11 @@ async function finish(tx: Db, branch: string, data: unknown) {
   requireThat(pub || !v.deliveries?.length, "Unexpected deliveries");
   let issue = v.error || null;
   const updates: Prisma.ClassAssignmentUpdateInput = {};
+  if (v.invalidAssignment) {
+    requireThat(issue && !v.board && !v.deliveries, "Invalid assignment report");
+    updates.active = false;
+    updates.dataAt = null;
+  }
   if (v.board) {
     updates.snapshot = asJson(v.board);
     updates.dataAt = issue ? null : new Date();
@@ -373,6 +379,7 @@ async function finish(tx: Db, branch: string, data: unknown) {
   if (j.kind !== "VERIFY" || issue) updates.issue = issue;
   if (Object.keys(updates).length)
     await tx.classAssignment.update({ where: { id: c.id }, data: updates });
+  if (v.invalidAssignment) await quarantine(tx, [c.id]);
   if (j.kind !== "READ" || issue) await audit(tx, c.id, j.actor, j.kind, { job: j.id, state, issue });
   return { ok: true };
 }

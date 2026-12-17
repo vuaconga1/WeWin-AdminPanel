@@ -124,7 +124,7 @@ export async function detail(user: Actor, id: string) {
       take: 15,
     }),
   ]);
-  const board = snapshot ? visibleBoard(snapshot, roster) : null;
+  const board = c.dataAt && snapshot ? visibleBoard(snapshot, roster) : null;
   const drafts = Object.entries(pending).flatMap(([key, p]) =>
     board &&
     p.cycle === board.cycle &&
@@ -352,7 +352,20 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           (k.includes(":lesson:") || summary.included.includes(k.split(":").at(-1)!)),
       ),
     );
+    const previous = session.edition && unit.startsWith("D:")
+      ? await tx.classPublication.findUnique({
+          where: { classId_unit_edition: { classId: id, unit, edition: session.edition - 1 } },
+          select: { snapshot: true },
+        })
+      : null;
+    const prior = previous?.snapshot as { values: Record<string, string> } | undefined;
+    const clearedDaily: Record<string, string> = {};
+    for (const code of summary.included) {
+      const key = unit + ":daily:" + code;
+      if (prior?.values[key] && !selected[key]) clearedDaily[code] = prior.values[key];
+    }
     const frozen = {
+      clearedDaily,
       unit,
       cycle: board.cycle,
       edition: session.edition,

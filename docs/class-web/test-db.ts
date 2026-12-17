@@ -154,14 +154,17 @@ async function check() {
     deliveries: [
       { channel: "STUDENT", recipient: "HV01", state: "DONE", detail: "" },
       { channel: "PORTAL", recipient: "CLASS", state: "FAILED", detail: "temporary" },
-      queued,
     ],
   });
   await prisma.classSyncJob.update({ where: { id: pub.job }, data: { availableAt: new Date() } });
   const again = await call("claim", { mode: "SEND" });
   assert.equal(again.job, pub.job);
   await finish(again, {
-    deliveries: [{ channel: "PORTAL", recipient: "CLASS", state: "DONE", detail: "" }],
+    deliveries: [
+      { channel: "PORTAL", recipient: "CLASS", state: "DONE", detail: "" },
+      { channel: "ATTENDANCE", recipient: "CLASS", state: "DONE", detail: "" },
+      queued,
+    ],
   });
   await prisma.classSyncJob.update({ where: { id: pub.job }, data: { availableAt: new Date() } });
   const verify = await call("claim", { mode: "SEND" });
@@ -195,6 +198,13 @@ async function check() {
   await finish(broken, { error: "Unavailable" });
   const stale = await prisma.classAssignment.findUniqueOrThrow({ where: { id } });
   assert.ok(!stale.dataAt || stale.dataAt.getTime() === 0);
+  assert.equal((await detail(teacher, id)).board, null);
+  const archived = await call("claim", { mode: "SEND" });
+  assert.equal(archived.kind, "READ");
+  await finish(archived, { invalidAssignment: true, error: "Archived" });
+  await assert.rejects(detail(teacher, id));
+  await assert.rejects(status(ta, id, new URLSearchParams()));
+  await call("sync", { mode: "SEND", at: Date.now(), classes: [{ ...mock, staff }] });
   await assert.rejects(change(admin, id, "draft", edit("Vắng")));
   await prisma.classAssignment.update({ where: { id }, data: { dataAt: new Date(), issue: null } });
   console.log(
