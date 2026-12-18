@@ -177,7 +177,7 @@ test("one-step READ_ONLY validates both campuses before sync, installs only once
     cx.classWebStartReadOnly();
     cx.classWebStartReadOnly();
     assert.deepEqual(triggers,["classWebTick"]);
-    assert.deepEqual(calls,["sync","sync","sync"]);
+    assert.deepEqual(calls,["pilot","pilot","pilot"]);
   }
 });
 
@@ -205,9 +205,14 @@ test("bridge binds Portal to a unique student, verifies branch, uses existing Of
   cx.WW_postPortalSyncPayload_=()=>{posted++;return {ok:true,synced:1}};
   const student={studentId:"HV1",studentName:"Test Name",profileUrl:"https://docs.google.com/spreadsheets/d/profile",profileFileId:"profile"};
   cx.WW_getClassStudentsFromFeedback_=()=>[student];
+  const mocktest={classId:"class",classSpreadsheetId:"class",testKey:"key",testUid:"uid"};
+  const record={...student,mocktest,mocktests:[mocktest]};
   const payload={action:"sync_minitest_bundle",schemaVersion:1,idempotencyKey:"CLASSWEB|demo",
     class:{classId:"class",spreadsheetId:"class",spreadsheetUrl:book.getUrl(),classCode:"WW00001",branchCode:"NTL"},
-    students:[{...student,mocktest:{classId:"class"}}]};
+    students:[record]};
+  for (const bad of [{profileUrl:"https://example.invalid/d/profile"},
+    {mocktest:{...mocktest,classId:"different"}},{mocktests:[{...mocktest,classSpreadsheetId:"other"}]}])
+    assert.throws(()=>cx.WW_classWebPortal({...payload,students:[{...record,...bad}]}));
   assert.throws(()=>cx.WW_classWebPortal({...payload,students:[student,student]}));
   assert.throws(()=>cx.WW_classWebPortal({...payload,class:{...payload.class,branchCode:"XVNT"}}));
   assert.throws(()=>cx.WW_classWebPortal({...payload,students:[{...student,profileFileId:"other"}]}));
@@ -220,6 +225,26 @@ test("bridge binds Portal to a unique student, verifies branch, uses existing Of
   cx.Session.getEffectiveUser=()=>({getEmail:()=>"other@example.invalid"});
   assert.throws(()=>cx.WW_classWebPortal(payload));
   assert.equal(posted,1);
+});
+
+test("unrelated TA2 error cannot block a valid pilot or another class in ALL", () => {
+  const warnings:string[]=[];
+  const cx=vm.createContext({console:{warn:(message:string)=>warnings.push(message)}});
+  vm.runInContext(source,cx);
+  const rows=[["WW00002","Bad","","","","#REF!"],["WW00001","Good","","","","Trần An"]];
+  cx.SpreadsheetApp={openById:()=>({getSheetByName:(name:string)=>({
+    getLastRow:()=>14,getRange:()=>({
+      getDisplayValues:()=>name==="ClassList"?rows:[["Good","","WW00001"],["Bad","","WW00002"]],
+      getRichTextValues:()=>[[null],[null]],getFormulas:()=>[["url"],["url"]],
+    }),
+  })})};
+  cx.cwLink_=()=>"profile";
+  const cfg={get:()=>"",branch:"NTL",columns:cx.cwStaffColumns_({TA:[5,6]}),pilot:["WW00001"]};
+  assert.equal(cx.cwDirectory_(cfg).get("WW00001").staff[0].name,"Trần An");
+  assert.equal(warnings.length,0);
+  cfg.pilot=["ALL"];
+  assert.deepEqual([...cx.cwDirectory_(cfg).keys()],["WW00001"]);
+  assert.equal(warnings.length,1);
 });
 
 test("assignment sync excludes archived and inaccessible files even with stale master", () => {

@@ -111,6 +111,20 @@ function WW_classWebPortal(input) {
       rows[0].studentName.normalize("NFC").toUpperCase().replace(/\s+/g," ") ===
         r.studentName.normalize("NFC").toUpperCase().replace(/\s+/g," "),
       "Hồ sơ Portal khác danh sách đã xác nhận.");
+    const profile = "https://docs.google.com/spreadsheets/d/" + r.profileFileId;
+    WW_cwRequire_(/^[\w-]+$/.test(r.profileFileId) &&
+      [profile, profile + "/edit"].includes(r.profileUrl), "Sai đường dẫn Student Profile.");
+    r.profileUrl = profile + "/edit";
+    if (body.action === "sync_minitest_bundle") {
+      WW_cwRequire_(r.mocktest && Array.isArray(r.mocktests) && r.mocktests.length === 1 &&
+        [r.mocktest, ...r.mocktests].every((t) => t && t.classId === ss.getId() &&
+          t.classSpreadsheetId === ss.getId() && t.testUid && t.testUid === r.mocktest.testUid &&
+          t.testKey && t.testKey === r.mocktest.testKey && (!t.classCode || t.classCode === c.classCode)),
+        "Bài kiểm tra không thuộc lớp đã xác nhận.");
+      r.mocktests = [r.mocktest];
+    } else {
+      WW_cwRequire_(!("mocktest" in r || "mocktests" in r), "Gói Daily chứa bài kiểm tra.");
+    }
     seen.add(r.studentId);
   }
   if (body.action === "sync_daily_bundle") {

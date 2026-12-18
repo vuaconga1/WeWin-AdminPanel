@@ -71,8 +71,20 @@ export function authenticate(req: Request, op: string, raw: string) {
   requireThat(timingSafeEqual(expected, Buffer.from(signature, "hex")), "Unauthorized", 401);
   return { branch, nonce };
 }
-async function sync(tx: Db, branch: string, data: unknown, previous: Date | null) {
-  const v = z.object({ at: z.number().int(), mode: modes, classes: z.array(item).max(600) }).parse(data);
+async function sync(tx: Db, branch: string, data: unknown, previous: Date | null, pilot: boolean) {
+  const v = z.object({
+    at: z.number().int(), mode: modes, classes: z.array(item).max(600),
+    scope: z.array(item.shape.code).min(1).max(600).optional(),
+    bootstrap: z.boolean().optional(),
+  }).parse(data);
+  requireThat(pilot === !!v.scope && (!v.bootstrap || (pilot && v.mode === "READ_ONLY")), "Invalid scope");
+  const scope = v.scope?.map((code) => branch + "-" + code);
+  if (scope) {
+    requireThat(new Set(scope).size === scope.length &&
+      v.classes.every((row) => scope.includes(branch + "-" + row.code)) &&
+      (!v.bootstrap || (scope.length === v.classes.length && v.classes.every((row) => row.staff.length))),
+      "Incomplete pilot");
+  }
   requireThat(
     Math.abs(Date.now() - v.at) < 300000 && v.at > (previous?.getTime() || 0),
     "Old assignment data",
@@ -86,7 +98,7 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   // Never silently replay writes queued before a pause or connector outage.
   const interrupted = !previous || v.at - previous.getTime() > 900000;
   const prior = await tx.classAssignment.findMany({
-    where: { branch },
+    where: { branch, ...(scope ? { id: { in: scope } } : {}) },
     select: { id: true, profileId: true, mode: true, active: true, staff: true, grants: true },
   });
   const changed = new Set<string>();
@@ -96,17 +108,11 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
       master = masters.get(id);
     requireThat(!files.has(row.profileId), "Ambiguous assignment");
     files.add(row.profileId);
-    if (!master || row.profileId !== master.profileId) continue;
+    // Throw inside the transaction: no partial assignment, quarantine or nonce survives.
+    requireThat(master && row.profileId === master.profileId, "Class not verified by ACA: " + id);
     ids.add(id);
     const old = byId.get(id);
-    if (old && old.profileId !== row.profileId) {
-      await tx.classAssignment.update({
-        where: { id },
-        data: { active: false, issue: "Đã đổi file lớp, cần xác minh." },
-      });
-      ids.delete(id);
-      continue;
-    }
+    requireThat(!old || old.profileId === row.profileId, "Class file changed: " + id);
     const grants = asJson(resolve({ id, staff: row.staff }));
     if (old && (!isDeepStrictEqual(old.staff, row.staff) || !isDeepStrictEqual(old.grants, grants)))
       changed.add(id);
@@ -123,7 +129,7 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
     await tx.classAssignment.upsert({ where: { id }, create: { id, ...fields }, update: fields });
   }
   await tx.classAssignment.updateMany({
-    where: { branch, id: { notIn: [...ids] } },
+    where: { branch, id: { ...(scope ? { in: scope } : {}), notIn: [...ids] } },
     data: { active: false },
   });
   const paused = prior
@@ -390,7 +396,7 @@ async function finish(tx: Db, branch: string, data: unknown) {
 }
 
 export async function connector(branch: string, nonce: string, op: string, data: unknown) {
-  if (op === "sync" || op === "claim") {
+  if (op === "sync" || op === "pilot" || op === "claim") {
     const { mode } = z.object({ mode: modes }).parse(data);
     requireThat(classWebAllowsMode(mode), "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
   }
@@ -408,7 +414,7 @@ export async function connector(branch: string, nonce: string, op: string, data:
         create: { branch, nonces: fresh },
         update: { nonces: fresh },
       });
-      if (op === "sync") return sync(tx, branch, data, old?.directoryAt ?? null);
+      if (op === "sync" || op === "pilot") return sync(tx, branch, data, old?.directoryAt ?? null, op === "pilot");
       if (op === "claim") return claim(tx, branch, z.object({ mode: modes }).parse(data).mode);
       if (op === "result") return finish(tx, branch, data);
       throw new Error("Unknown operation");

@@ -210,6 +210,8 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ### Class Web chỉ đọc phía server
 
+POST /api/internal/class-web/pilot: ký action pilot, gửi scope là danh sách mã lớp. Với bootstrap:true phải đủ lớp có phân công và READ_ONLY. Sai ID nguồn hủy giao dịch. Lượt định kỳ chỉ thu hồi lớp vắng trong scope. Action sync dành cho ALL, thay toàn cơ sở. Cập nhật server trước Connector; không tự thử lại bằng sync nếu pilot lỗi.
+
 `CLASS_WEB_MAX_MODE=READ_ONLY` là giới hạn server, mặc định đóng khi thiếu/sai cấu hình. API Connector từ chối mode WRITE/SEND và kết quả tác vụ vượt giới hạn. API lớp chặn các mutation và DTO trả quyền hiệu lực tương ứng. Khóa Connector mới tách riêng với khóa Academic/SSO; danh mục và học viên production lấy từ snapshot Academic hiện có. Không nạp dữ liệu mẫu khi triển khai production. Không đổi luồng đồng bộ hay hệ thống gửi cũ.
 
 ## 9. Anti-patterns (cấm)

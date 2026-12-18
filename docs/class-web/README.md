@@ -7,7 +7,7 @@ Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợ
 **Khởi động nhanh cho hai dự án mới.** Mỗi dự án chỉ có một bộ mã Connector. Dán đè đúng năm tệp ClassWeb*.gs (hoặc dùng một bản gộp duy nhất thay cho cả năm, không để trùng hàm). Giữ nguyên các thuộc tính, thư viện và múi giờ. Không sửa hai dự án Học vụ.
 
 1. Đăng nhập đúng tài khoản chạy bên dưới. NTL: ClassList / WW00296; XVNT: CL / WW00215. Cả hai bắt đầu dòng 13, cột C/D/E/F theo thứ tự GV1/GV2/TA1/TA2. Dùng `{"GV1":3,"GV2":4,"TA":[5,6]}`.
-2. Sau khi xác nhận API và cấu hình production, chạy **classWebStartReadOnly** một lần ở từng project. Không phải chạy thêm Preview, Tick hoặc Install. Hàm chỉ chấp nhận READ_ONLY và mã cụ thể, kiểm tra file, phân công và học viên, gửi danh mục phân công lên server rồi cài trigger nếu khớp. Nhật ký không in tên học viên. Đồng bộ thay toàn bộ danh sách phân công của cơ sở; **không chạy pilot thu hẹp nếu đã mở toàn cơ sở**. Không chạy hai Connector cho cùng cơ sở.
+2. Cập nhật server hỗ trợ POST /api/internal/class-web/pilot trước, sau đó thay Connector và chạy **classWebStartReadOnly** một lần ở từng project. Không chạy thêm Preview, Tick hoặc Install. Hàm chỉ chấp nhận READ_ONLY và mã cụ thể, kiểm tra file, phân công và học viên, gửi phân công rồi cài trigger nếu khớp. Không dùng hai Connector cho một cơ sở. Pilot không thay lớp ngoài scope, nhưng lớp không còn được đồng bộ sẽ hết quyền sau 15 phút; không thu hẹp khi đang mở toàn cơ sở. Server cũ trả 404: không đổi sang sync để lách kiểm tra.
 3. Xác nhận log có active:1 và trigger:classWebTick. Mở lớp ở /my-classes để yêu cầu đọc bảng chi tiết. Đối chiếu sau lượt trigger tiếp theo. Nếu lỗi kiểm tra mã lớp, tên, liên kết J, thư mục và danh mục ACA. classWebStop chỉ dừng lịch trong project hiện tại, không xóa dữ liệu.
 
 ### Riêng cho giai đoạn phát hành sau duyệt
@@ -74,6 +74,6 @@ Nếu chỉ muốn kiểm tra tại chỗ thay vì khởi động, chạy **clas
 ## 4. Giao thức và kiểm thử
 
 - API đăng nhập /api/my-classes, /:id, /:id/history, /:id/status; PATCH draft, POST preview, publish, unlock và discard theo lớp. /api/admin/teaching-identities chỉ cho Admin. Mã lớp trên client không phải ID file. Các tab lịch sử chỉ đọc; không lấy thông tin liên hệ từ CONTACTS về lớp.
-- POST nội bộ sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
+- POST nội bộ pilot, sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
 - Migration class_web bổ sung bảng riêng. Cần theo dõi ClassSyncJob, ClassDelivery, ClassAuditLog và kiểm soát quyền truy cập dữ liệu. Giữ khóa, log và dữ liệu thử thực ngoài repo.
 - Kiểm thử: npm run typecheck, npm run lint, npm run test:session; node --import tsx --test docs/class-web/test.ts docs/class-web/test-readonly.ts docs/sale-pipeline/test-low-enrollment.ts docs/academic/test-academic.ts. Bài docs/class-web/test-db.ts chỉ sử dụng DB thử mới, rỗng, đã migrate, localhost cổng 56671, user classweb. Không chạy npm run build với URL production chỉ để kiểm tra vì có bước migrate deploy.

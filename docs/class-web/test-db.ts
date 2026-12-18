@@ -77,6 +77,20 @@ async function check() {
     });
   }
   assert.equal((await listClasses(teacher)).rows.length, 2);
+  const before = await prisma.classAssignment.findUniqueOrThrow({where:{id}});
+  const pilot = {at:Date.now()+1,mode:"READ_ONLY",scope:[mock.code],bootstrap:true};
+  const mismatch = [{...mock,staff,profileId:"Z".repeat(30)}];
+  await assert.rejects(call("pilot",{...pilot,classes:mismatch}));
+  await assert.rejects(call("sync",{at:pilot.at,mode:pilot.mode,classes:mismatch}));
+  await assert.rejects(call("pilot",{...pilot,classes:[]}));
+  assert.deepEqual(await prisma.classAssignment.findUniqueOrThrow({where:{id}}),before);
+  const sibling = "NTL-WW00002";
+  await prisma.classAssignment.create({data:{...before,id:sibling,code:"WW00002",profileId:"C".repeat(30),
+    staff,grants:{},snapshot:undefined}});
+  await call("pilot",{...pilot,classes:[{...mock,staff}]});
+  assert.ok((await prisma.classAssignment.findUniqueOrThrow({where:{id:sibling}})).active);
+  await call("sync",{at:Date.now()+2,mode:"SEND",classes:[{...mock,staff}]});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id:sibling}})).active,false);
   const extra = await prisma.adminUser.create({
     data: {
       id: "duplicate",

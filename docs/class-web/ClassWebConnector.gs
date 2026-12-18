@@ -174,10 +174,15 @@ function cwDirectory_(cfg) {
     .getDisplayValues()
     .forEach((row) => {
       const code = cwKey_(row[0]);
-      if (!/^WW\d+$/.test(code)) return;
-      cwCheck_(!lookup.has(code), "Trùng mã lớp trong danh sách phân công.");
-      const staff = cwStaff_(cfg.columns, row);
-      lookup.set(code, { staff, name: cwKey_(row[1]) });
+      if (!/^WW\d+$/.test(code) || (!cfg.pilot.includes("ALL") && !cfg.pilot.includes(code))) return;
+      try {
+        cwCheck_(!lookup.has(code), "Trùng mã lớp trong danh sách phân công.");
+        lookup.set(code, { staff: cwStaff_(cfg.columns, row), name: cwKey_(row[1]) });
+      } catch (e) {
+        if (!String(e.message).startsWith("CW: ")) throw e;
+        lookup.set(code, null);
+        console.warn(code + ": " + e.message);
+      }
     });
   const src = cwSheet_(master, "DANH SÁCH HỌC VIÊN - LỚP HỌC"),
     n = src.getLastRow() - 2;
@@ -329,7 +334,7 @@ function classWebStartReadOnly() {
       cwCheck_(board.members.length, "Chưa đối chiếu được học viên. Kiểm tra master, Feedback và DiemDanh.");
     }
     const classes = [...list.values()].map(({code, staff, profileId}) => ({code, staff, profileId}));
-    const response = cwCall_(cfg, "sync", { at, classes, mode: cfg.mode });
+    const response = cwCall_(cfg, "pilot", { at, classes, mode: cfg.mode, scope: cfg.pilot, bootstrap: true });
     cwCheck_(response.ok && response.active === classes.length,
       "API chưa khớp đủ lớp với danh mục ACA. Chưa cài lịch tự động.");
     PropertiesService.getScriptProperties().setProperties({CW_LAST_SYNC:String(at), CW_LAST_MODE:cfg.mode});
@@ -367,7 +372,9 @@ function classWebTick() {
     ) {
       const list = cwDirectory_(cfg);
       const classes = cwActiveDirectory_(cfg, list);
-      cwCall_(cfg, "sync", { at: start, classes, mode: cfg.mode });
+      const all = cfg.pilot.includes("ALL");
+      cwCall_(cfg, all ? "sync" : "pilot", { at:start, classes, mode:cfg.mode,
+        scope: all ? undefined : cfg.pilot });
       props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode });
     }
     for (let i = 0; i < 10 && Date.now() - start < 170000; i++) {
