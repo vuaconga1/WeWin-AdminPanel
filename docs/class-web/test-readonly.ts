@@ -14,7 +14,7 @@ test("server ceiling fails closed and rejects writes before querying the databas
       assert.equal(classWebAllowsMode("WRITE"), false);
       assert.equal(classWebAllowsMode("SEND"), false);
       assert.equal(effectiveClassWebMode("SEND"), "READ_ONLY");
-      for (const op of ["sync", "claim"]) {
+      for (const op of ["sync", "pilot", "claim"]) {
         for (const mode of ["WRITE", "SEND"]) {
           await assert.rejects(connector("NTL", "readonly-test", op, { mode }), { status: 403 });
         }

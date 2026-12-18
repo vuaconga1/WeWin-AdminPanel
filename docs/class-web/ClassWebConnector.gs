@@ -64,7 +64,9 @@ function cwConfig_() {
   cwCheck_(Number.isSafeInteger(Number(get("LIST_START") || 13)) && Number(get("LIST_START") || 13) > 0,
     "Dòng bắt đầu phân công không hợp lệ.");
   const pilot = list("PILOT_CLASSES");
-  cwCheck_(pilot.length && pilot.every((x) => /^WW\d+$/.test(x) || x === "ALL"), "Cần khai báo lớp thử.");
+  cwCheck_(pilot.length && new Set(pilot).size === pilot.length &&
+    (pilot.every((x) => /^WW\d+$/.test(x)) || (pilot.length === 1 && pilot[0] === "ALL")),
+    "Chọn ALL hoặc danh sách mã lớp riêng biệt.");
   const cfg = { branch, mode, get, list, pilot, columns };
   if (mode === "SEND") cfg.bridge = cwBridgeConfig_(cfg);
   return cfg;
@@ -337,7 +339,8 @@ function classWebStartReadOnly() {
     const response = cwCall_(cfg, "pilot", { at, classes, mode: cfg.mode, scope: cfg.pilot, bootstrap: true });
     cwCheck_(response.ok && response.active === classes.length,
       "API chưa khớp đủ lớp với danh mục ACA. Chưa cài lịch tự động.");
-    PropertiesService.getScriptProperties().setProperties({CW_LAST_SYNC:String(at), CW_LAST_MODE:cfg.mode});
+    PropertiesService.getScriptProperties().setProperties({CW_LAST_SYNC:String(at), CW_LAST_MODE:cfg.mode,
+      CW_LAST_SCOPE:cfg.pilot.join(",")});
     cwInstallTick_();
     console.log(JSON.stringify({branch:cfg.branch, mode:cfg.mode, active:response.active, trigger:"classWebTick"}));
   } finally {
@@ -366,21 +369,28 @@ function classWebTick() {
   try {
     const start = Date.now(),
       props = PropertiesService.getScriptProperties();
+    const all = cfg.pilot.includes("ALL");
+    const scope = all ? undefined : cfg.pilot;
+    const fingerprint = cfg.pilot.join(",");
     if (
       start - Number(props.getProperty("CW_LAST_SYNC") || 0) >= 270000 ||
+      props.getProperty("CW_LAST_SCOPE") !== fingerprint ||
       props.getProperty("CW_LAST_MODE") !== cfg.mode
     ) {
       const list = cwDirectory_(cfg);
       const classes = cwActiveDirectory_(cfg, list);
-      const all = cfg.pilot.includes("ALL");
-      cwCall_(cfg, all ? "sync" : "pilot", { at:start, classes, mode:cfg.mode,
-        scope: all ? undefined : cfg.pilot });
-      props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode });
+      const sync = cwCall_(cfg, all ? "sync" : "pilot", { at:start, classes, mode:cfg.mode, scope });
+      cwCheck_(sync.ok, "Chưa xác nhận đồng bộ phân công.");
+      if (sync.rejected && sync.rejected.length)
+        console.warn("Đối chiếu mã lớp / file với ACA: " + sync.rejected.join(", "));
+      props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode, CW_LAST_SCOPE:fingerprint });
     }
     for (let i = 0; i < 10 && Date.now() - start < 170000; i++) {
-      const job = cwCall_(cfg, "claim", { mode: cfg.mode });
+      const job = cwCall_(cfg, "claim", { mode: cfg.mode, scope });
       if (!job.job) break;
-      const result = { job: job.job, lease: job.lease };
+      // A stale server must never turn an out-of-scope job into invalidAssignment.
+      cwCheck_(all || scope.includes(job.code), "Tác vụ ngoài phạm vi; dừng trước khi đọc lớp.");
+      const result = { job: job.job, lease: job.lease, scope };
       try {
         result.invalidAssignment = true;
         const { c, book } = cwValidate_(cfg, job);

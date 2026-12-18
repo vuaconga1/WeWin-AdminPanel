@@ -35,6 +35,7 @@ const item = z.object({
   profileId: z.string().regex(/^[\w-]{25,100}$/),
   staff: staffSchema,
 });
+const requestedScope = z.array(item.shape.code).min(1).max(600).optional();
 const delivery = z.object({
   recipient: z.string().max(110),
   channel: z.enum(["STUDENT", "PORTAL", "ATTENDANCE", "ZALO", "EMAIL", "AUDIT"]),
@@ -42,6 +43,7 @@ const delivery = z.object({
   detail: z.string().max(240),
 });
 const report = z.object({
+  scope: requestedScope,
   job: z.string(),
   lease: z.string(),
   board: boardSchema.optional(),
@@ -74,7 +76,7 @@ export function authenticate(req: Request, op: string, raw: string) {
 async function sync(tx: Db, branch: string, data: unknown, previous: Date | null, pilot: boolean) {
   const v = z.object({
     at: z.number().int(), mode: modes, classes: z.array(item).max(600),
-    scope: z.array(item.shape.code).min(1).max(600).optional(),
+    scope: requestedScope,
     bootstrap: z.boolean().optional(),
   }).parse(data);
   requireThat(pilot === !!v.scope && (!v.bootstrap || (pilot && v.mode === "READ_ONLY")), "Invalid scope");
@@ -91,28 +93,36 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   );
   const masters = await directory(tx, branch),
     resolve = await resolveGrants(tx);
-  const ids = new Set<string>(),
-    files = new Set<string>();
-  requireThat(new Set(v.classes.map((c) => c.code)).size === v.classes.length, "Ambiguous assignment");
+  const ids = new Set<string>(), rejected = new Set<string>();
+  const codes = new Map<string, number>(), files = new Map<string, number>();
+  for (const row of v.classes) {
+    codes.set(row.code, (codes.get(row.code) ?? 0) + 1);
+    files.set(row.profileId, (files.get(row.profileId) ?? 0) + 1);
+  }
   const observedAt = new Date(v.at);
   // Never silently replay writes queued before a pause or connector outage.
   const interrupted = !previous || v.at - previous.getTime() > 900000;
   const prior = await tx.classAssignment.findMany({
-    where: { branch, ...(scope ? { id: { in: scope } } : {}) },
-    select: { id: true, profileId: true, mode: true, active: true, staff: true, grants: true },
+    where: { branch },
+    select: { id: true, profileId: true, mode: true, active: true, staff: true, grants: true, observedAt: true },
   });
   const changed = new Set<string>();
   const byId = new Map(prior.map((row) => [row.id, row]));
+  const owners = new Map(prior.map((row) => [row.profileId, row.id]));
   for (const row of v.classes) {
     const id = branch + "-" + row.code,
       master = masters.get(id);
-    requireThat(!files.has(row.profileId), "Ambiguous assignment");
-    files.add(row.profileId);
-    // Throw inside the transaction: no partial assignment, quarantine or nonce survives.
-    requireThat(master && row.profileId === master.profileId, "Class not verified by ACA: " + id);
-    ids.add(id);
     const old = byId.get(id);
-    requireThat(!old || old.profileId === row.profileId, "Class file changed: " + id);
+    const owner = owners.get(row.profileId);
+    if (codes.get(row.code) !== 1 || files.get(row.profileId) !== 1 ||
+        master?.profileId !== row.profileId || (old && old.profileId !== row.profileId) ||
+        (owner && owner !== id)) {
+      // Bootstrap is atomic. Regular runs isolate ambiguous files without remapping old history.
+      requireThat(!v.bootstrap, "Unverified class or file: " + id);
+      rejected.add(row.code);
+      continue;
+    }
+    ids.add(id);
     const grants = asJson(resolve({ id, staff: row.staff }));
     if (old && (!isDeepStrictEqual(old.staff, row.staff) || !isDeepStrictEqual(old.grants, grants)))
       changed.add(id);
@@ -128,27 +138,42 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
     };
     await tx.classAssignment.upsert({ where: { id }, create: { id, ...fields }, update: fields });
   }
+  // Never replace a whole directory with an entirely unverified non-empty batch.
+  requireThat(pilot || !v.classes.length || ids.size > 0, "No verified classes in directory");
   await tx.classAssignment.updateMany({
     where: { branch, id: { ...(scope ? { in: scope } : {}), notIn: [...ids] } },
     data: { active: false },
   });
   const paused = prior
-    .filter((r) => interrupted || r.mode !== v.mode || !ids.has(r.id) || !r.active || changed.has(r.id))
+    .filter((r) => !scope || scope.includes(r.id))
+    .filter((r) => interrupted || r.observedAt.getTime() !== previous?.getTime() ||
+      r.mode !== v.mode || !ids.has(r.id) || !r.active || changed.has(r.id))
     .map((r) => r.id);
   await quarantine(tx, paused);
   await tx.classWebRequest.update({ where: { branch }, data: { directoryAt: observedAt } });
-  return { ok: true, active: ids.size };
+  return { ok: true, active: ids.size, rejected: [...rejected] };
 }
 
-async function claim(tx: Db, branch: string, mode: string) {
+async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date | null) {
+  const {mode, scope} = z.object({mode: modes, scope: requestedScope}).parse(data);
   const now = new Date();
+  if (!directoryAt || now.getTime() - directoryAt.getTime() > 900000) return { job: null };
+  // Only rows accepted by the latest locked sync carry its strictly increasing timestamp.
+  // A missing or wider client scope can never expand this server-side set.
+  const rows = await tx.classAssignment.findMany({
+    where: { branch, active: true, observedAt: directoryAt, mode,
+      ...(scope ? {code:{in:scope}} : {}) },
+    select: {id:true},
+  });
+  if (!rows.length) return {job:null};
+  const inScope = {in: rows.map((row) => row.id)};
   const busy = await tx.classSyncJob.findFirst({
-    where: { branch, state: "RUNNING", availableAt: { gt: now } },
+    where: { branch, classId: inScope, state: "RUNNING", availableAt: { gt: now } },
     select: { id: true },
   });
   if (busy) return { job: null };
   const expired = await tx.classSyncJob.findMany({
-    where: { branch, state: "RUNNING", availableAt: { lte: now } },
+    where: { branch, classId: inScope, state: "RUNNING", availableAt: { lte: now } },
   });
   for (const j of expired) {
     const uncertain = j.kind === "PUBLISH" || j.kind === "WRITE";
@@ -164,7 +189,7 @@ async function claim(tx: Db, branch: string, mode: string) {
   }
   const kinds = mode === "SEND" ? ["PUBLISH", "WRITE", "VERIFY"] : mode === "WRITE" ? ["WRITE"] : [];
   let j = await tx.classSyncJob.findFirst({
-    where: { branch, state: "PENDING", availableAt: { lte: now }, kind: { in: kinds } },
+    where: { branch, classId: inScope, state: "PENDING", availableAt: { lte: now }, kind: { in: kinds } },
     orderBy: { createdAt: "asc" },
   });
   if (!j) {
@@ -172,7 +197,7 @@ async function claim(tx: Db, branch: string, mode: string) {
       where: {
         branch,
         active: true,
-        observedAt: { gte: new Date(Date.now() - 900000) },
+        id: inScope,
         openedAt: { gte: new Date(Date.now() - 240000) },
         OR: [{ dataAt: null }, { dataAt: { lt: new Date(Date.now() - 55000) } }],
       },
@@ -269,7 +294,7 @@ async function claim(tx: Db, branch: string, mode: string) {
     });
     return { job: null };
   }
-  const lease = randomUUID();
+  const lease = directoryAt.getTime() + ":" + randomUUID();
   await tx.classSyncJob.update({
     where: { id: j.id },
     data: {
@@ -298,15 +323,18 @@ async function claim(tx: Db, branch: string, mode: string) {
   };
 }
 
-async function finish(tx: Db, branch: string, data: unknown) {
+async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date | null) {
   const v = report.parse(data);
   const j = await tx.classSyncJob.findFirst({
     where: { id: v.job, branch, lease: v.lease, state: "RUNNING", availableAt: { gt: new Date() } },
   });
   requireThat(j, "Stale lease");
+  requireThat(directoryAt && j.lease?.startsWith(directoryAt.getTime() + ":"), "Stale directory lease");
   requireThat(classWebAllowsMode(j.kind === "READ" ? "READ_ONLY" : j.kind === "WRITE" ? "WRITE" : "SEND"),
     "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
   const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
+  requireThat(c.active && c.branch === branch && c.observedAt.getTime() === directoryAt.getTime() &&
+    (!v.scope || v.scope.includes(c.code)), "Assignment outside connector scope");
   const pub = (j.payload as { publicationId?: string }).publicationId;
   requireThat(!v.more || j.kind === "PUBLISH", "Unexpected continuation");
   requireThat(!v.board || j.kind !== "VERIFY", "Unexpected board");
@@ -415,8 +443,8 @@ export async function connector(branch: string, nonce: string, op: string, data:
         update: { nonces: fresh },
       });
       if (op === "sync" || op === "pilot") return sync(tx, branch, data, old?.directoryAt ?? null, op === "pilot");
-      if (op === "claim") return claim(tx, branch, z.object({ mode: modes }).parse(data).mode);
-      if (op === "result") return finish(tx, branch, data);
+      if (op === "claim") return claim(tx, branch, data, old?.directoryAt);
+      if (op === "result") return finish(tx, branch, data, old?.directoryAt);
       throw new Error("Unknown operation");
     },
     { timeout: 20000 },

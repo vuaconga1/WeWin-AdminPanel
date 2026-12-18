@@ -4,6 +4,10 @@ Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợ
 
 ## Production chỉ đọc
 
+**Bản sửa phạm vi pilot:** Cập nhật cả server và file 01. Không cần migration hay thay file 02 cho bản sửa này. Chờ tác vụ đang chạy kết thúc, triển khai server trước rồi thay Connector. Giữ một Connector mỗi cơ sở. Khi đổi phạm vi, Connector tự đồng bộ lại trước khi nhận việc; không tự sửa CW_LAST_SCOPE. Lớp ngoài pilot không được nhận tác vụ, kể cả khi người khác đang mở lớp. Nếu nhật ký báo “Tác vụ ngoài phạm vi”, dừng lịch và kiểm tra phiên bản server, không ép gửi kết quả invalidAssignment.
+
+Khởi động pilot không cho phép thiếu lớp. Khi đồng bộ định kỳ, cảnh báo “Đối chiếu mã lớp / file với ACA” liệt kê lớp không được xác minh. Đối chiếu liên kết J, ID file cũ/mới, mã lớp và danh mục ACA trước khi xử lý; không tự gắn lịch sử đang có vào file thay thế. Các lớp hợp lệ trong cùng lượt ALL vẫn được cập nhật.
+
 **Khởi động nhanh cho hai dự án mới.** Mỗi dự án chỉ có một bộ mã Connector. Dán đè đúng năm tệp ClassWeb*.gs (hoặc dùng một bản gộp duy nhất thay cho cả năm, không để trùng hàm). Giữ nguyên các thuộc tính, thư viện và múi giờ. Không sửa hai dự án Học vụ.
 
 1. Đăng nhập đúng tài khoản chạy bên dưới. NTL: ClassList / WW00296; XVNT: CL / WW00215. Cả hai bắt đầu dòng 13, cột C/D/E/F theo thứ tự GV1/GV2/TA1/TA2. Dùng `{"GV1":3,"GV2":4,"TA":[5,6]}`.

@@ -181,6 +181,36 @@ test("one-step READ_ONLY validates both campuses before sync, installs only once
   }
 });
 
+test("tick sends the same pilot scope through claim/result and refuses stray jobs", () => {
+  const props = new Map<string,string>();
+  const calls: string[] = [];
+  const cx = vm.createContext({
+    LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+    PropertiesService:{getScriptProperties:()=>({
+      getProperty:(k:string)=>props.get(k),
+      setProperties:(v:Record<string,string>)=>Object.entries(v).forEach(([k,x])=>props.set(k,x)),
+    })},
+  });
+  vm.runInContext(source,cx);
+  const pilot = ["WW00001"];
+  cx.cwConfig_=()=>({mode:"READ_ONLY",pilot});
+  cx.cwDirectory_=()=>new Map();
+  cx.cwValidate_=()=>({c:{},book:{}});
+  cx.cwRead_=()=>({board:{}});
+  const jobs = ["WW00001", "", "WW00002"];
+  cx.cwCall_=(_:unknown,op:string,body:{scope:string[];invalidAssignment?:boolean})=>{
+    assert.deepEqual([...body.scope],pilot);
+    assert.equal(body.invalidAssignment,undefined);
+    calls.push(op);
+    if (op !== "claim") return {ok:true};
+    const code = jobs.shift();
+    return code ? {job:"j",kind:"READ",lease:"lease",code,roster:[]} : {job:null};
+  };
+  cx.classWebTick();
+  assert.throws(()=>cx.classWebTick(),/ngoài phạm vi/);
+  assert.deepEqual(calls,["pilot","claim","result","claim","claim"]);
+});
+
 test("bridge binds Portal to a unique student, verifies branch, uses existing Office policy", () => {
   const sheet = {getName:()=>"Minitest.Mocktest",getSheetId:()=>42};
   const book = {getId:()=>"class",getUrl:()=>"https://example.invalid/class",getSheetByName:()=>sheet};
