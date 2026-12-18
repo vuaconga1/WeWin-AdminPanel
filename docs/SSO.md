@@ -5,6 +5,8 @@
 Admin Panel uses a local login form against its own Postgres `AdminUser` table.
 Successful login sets `wewin_session` (HMAC-SHA256, same shape as IELTS).
 
+The Admin Panel automatically signs out other panel roles after 10 minutes of browser inactivity. ADMIN is exempt from this timer. The normal session expiration still applies to every role.
+
 On protected requests the panel resolves the signed account ID against current role, campus and page permissions. The following role descriptions specify defaults. ADMIN can grant any listed page/tab to any panel account, including product access for teaching roles. Product APIs and SSO bridges honor these current grants and check the specific product before minting a token. IELTS and Cambridge Placement have separate permissions. Changes apply on the next server request. They do not revoke native sessions already issued by other products. Account mutations and editing permissions remain ADMIN-only even when another role has accounts read access.
 
 `TEACHER` and `TA` can sign in, with default access limited to the dashboard overview (`/`, no chats tab),
