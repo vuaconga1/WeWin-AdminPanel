@@ -139,10 +139,10 @@ export function AdminShell({
   const [passwordOpen, setPasswordOpen] = useState(false);
   const notices = useSidebarNotices(user.id, user.role, user.pages ?? []);
 
-  useInactivityLogout(true);
+  const isAdmin = isAdminRole(user.role);
+  useInactivityLogout(!isAdmin);
 
   const displayName = user.fullName || user.username;
-  const isAdmin = isAdminRole(user.role);
   const isAca = isAcaRole(user.role);
   const isMarketing = user.role === "MARKETING";
   const isAccountant = isAccountantRole(user.role);
