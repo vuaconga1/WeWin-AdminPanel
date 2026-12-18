@@ -101,10 +101,127 @@ test("HMAC binds branch, action, nonce and exact body", () => {
   assert.throws(() => authenticate(req, "claim", "{ }"));
 });
 const base = new URL(".", import.meta.url);
+// Optional local smoke run with the actual WeWINLIB text; no Drive / mail / network bindings.
+const legacy = process.env.CLASS_WEB_TEST_LIBRARY
+  ? readFileSync(process.env.CLASS_WEB_TEST_LIBRARY, "utf8")
+  : `
+    const WW_safeText_ = cwText_;
+    function AIFB_buildParentTestReport_(x) {return x.overview}
+    function AIFB_formatProfileReadingWriting_(r,w) {return r + w}
+    function WW_buildDailyZaloPreview_(x) {return x.studentName}
+    function WW_isSendEnabled_(x) {return x === 'TRUE'}
+    function WW_makeDailyHash_(x) {return cwHash_(x)}
+    function AIFB_buildPortalMinitestRecord_(ss, student, id, url, entry, reportText) {
+      return {reportText, mocktest:{average:AIFB_parseStrictMinitestScore_(entry.scores[0]).value}};
+    }
+  `;
+const bridge = readFileSync(new URL("library/WeWINClassWeb.gs", base), "utf8");
 const source = readdirSync(base)
   .filter((f) => f.endsWith(".gs"))
   .map((f) => readFileSync(new URL(f, base), "utf8"))
-  .join("\n");
+  .join("\n") + `
+  var Session = {getEffectiveUser:()=>({getEmail:()=>"wewineduca@gmail.com"})};
+  var WeWINLIB = (function(){
+    ${legacy}
+    ${bridge}
+    return {WW_classWebStatus, WW_classWebTestRecord, WW_classWebMessage, WW_classWebPortal,
+      WW_classWebPolicy:()=>({name:"STARTERS A",dailyZalo:true})};
+  })();`;
+
+test("both staff columns work, old TA remains valid, roles are deduplicated per person", () => {
+  const cx = vm.createContext({});
+  vm.runInContext(source, cx);
+  const cols = cx.cwStaffColumns_({GV1:3,GV2:4,TA:[5,6]});
+  const row = ["WW00001","Demo","Trần An","Bình","TRẦN AN","Trần  An; Lê Thư"];
+  const staff = JSON.parse(JSON.stringify(cx.cwStaff_(cols,row)));
+  assert.deepEqual(staff.map((s: {role: string})=>s.role), ["GV1","GV2","TA","TA"]);
+  assert.deepEqual(grantsFor(staff,"NTL-WW00001",[person,{id:"b",fullName:"Lê Thư"}],[]).b,["TA"]);
+  assert.equal(cx.cwStaff_(cx.cwStaffColumns_({TA:5}),row).length,1);
+  for (const bad of [{TA:[]},{GV1:[3]},{TA:[5,5]},{TA:[5,31]},{GV1:3,TA:[3,6]},{TA2:6}])
+    assert.throws(()=>cx.cwStaffColumns_(bad));
+});
+test("one-step READ_ONLY validates both campuses before sync, installs only once, never claims", () => {
+  for (const [branch,code] of [["NTL","WW00296"],["XVNT","WW00215"]]) {
+    const triggers: string[] = [];
+    const calls: string[] = [];
+    const cx = vm.createContext({
+      LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+      SpreadsheetApp:{openById:()=>({getName:()=>"Example__CLASS__"+code})},
+      PropertiesService:{getScriptProperties:()=>({setProperties(){}})},
+      ScriptApp:{
+        getProjectTriggers:()=>triggers.map((name)=>({getHandlerFunction:()=>name})),
+        newTrigger:(name:string)=>({timeBased:()=>({everyMinutes:(n:number)=>({create(){
+          assert.equal(n,1);
+          triggers.push(name);
+        }})})}),
+      },
+    });
+    vm.runInContext(source,cx);
+    const cfg = {branch,pilot:[code],mode:"SEND"};
+    cx.cwConfig_=()=>cfg;
+    cx.cwDirectory_=()=>new Map([[code,{code, staff, profileId:"fake", students:new Map()}]]);
+    cx.cwActive_=()=>{};
+    cx.cwRead_=()=>({board:{members:["HV1"],excluded:[]}});
+    let active=0;
+    cx.cwCall_=(_:unknown,op:string,body:{mode:string})=>{
+      assert.equal(body.mode,"READ_ONLY");
+      calls.push(op);
+      return {ok:true,active};
+    };
+    assert.throws(()=>cx.classWebStartReadOnly());
+    cfg.mode="READ_ONLY";
+    assert.equal(calls.length,0);
+    assert.throws(()=>cx.classWebStartReadOnly());
+    assert.equal(triggers.length,0);
+    active=1;
+    cx.classWebStartReadOnly();
+    cx.classWebStartReadOnly();
+    assert.deepEqual(triggers,["classWebTick"]);
+    assert.deepEqual(calls,["sync","sync","sync"]);
+  }
+});
+
+test("bridge binds Portal to a unique student, verifies branch, uses existing Office policy", () => {
+  const sheet = {getName:()=>"Minitest.Mocktest",getSheetId:()=>42};
+  const book = {getId:()=>"class",getUrl:()=>"https://example.invalid/class",getSheetByName:()=>sheet};
+  const cx = vm.createContext({
+    Session:{getEffectiveUser:()=>({getEmail:()=>"wewineduca@gmail.com"})},
+    SpreadsheetApp:{openById:()=>book},
+    PropertiesService:{getScriptProperties:()=>({getProperty:()=>"ON"})},
+  });
+  const code = process.env.CLASS_WEB_TEST_LIBRARY ? legacy : `
+    const WW_DAILY_BUNDLE_CFG={}, WW_FINAL_REVIEW_CFG={}, AIFB_CFG={MINITEST_SHEET:"Minitest.Mocktest"};
+    function WW_safeText_(v){return String(v).trim()}
+    function EPBL_getSpreadsheetIdFromUrl_(url){return url.split("/d/")[1]}
+    function AIFB_getMinitestSheetCacheKeyV2_(sheet){return String(sheet.getSheetId())}
+    function AIFB_buildOfficeMinitestMail_(ss,options){return {body:options.feedbackMetaByRow[0].studentName}}
+  `;
+  vm.runInContext(code+"\n"+bridge,cx);
+  cx.WW_getPortalMysqlSyncConfig_=()=>({enabled:true,url:"https://portal.invalid/api/index.php",secret:"x".repeat(40)});
+  cx.WW_getClassCode_=()=>"WW00001";
+  cx.WW_getClassDisplayName_=()=>"Test";
+  cx.WW_detectAttendanceBranch_=()=>"NTL";
+  let posted=0;
+  cx.WW_postPortalSyncPayload_=()=>{posted++;return {ok:true,synced:1}};
+  const student={studentId:"HV1",studentName:"Test Name",profileUrl:"https://docs.google.com/spreadsheets/d/profile",profileFileId:"profile"};
+  cx.WW_getClassStudentsFromFeedback_=()=>[student];
+  const payload={action:"sync_minitest_bundle",schemaVersion:1,idempotencyKey:"CLASSWEB|demo",
+    class:{classId:"class",spreadsheetId:"class",spreadsheetUrl:book.getUrl(),classCode:"WW00001",branchCode:"NTL"},
+    students:[{...student,mocktest:{classId:"class"}}]};
+  assert.throws(()=>cx.WW_classWebPortal({...payload,students:[student,student]}));
+  assert.throws(()=>cx.WW_classWebPortal({...payload,class:{...payload.class,branchCode:"XVNT"}}));
+  assert.throws(()=>cx.WW_classWebPortal({...payload,students:[{...student,profileFileId:"other"}]}));
+  assert.equal(posted,0);
+  assert.equal(cx.WW_classWebPortal(payload).synced,1);
+  assert.equal(posted,1);
+  const message=cx.WW_classWebOffice("class","WW00001","NTL",{key:"key",label:"Demo"},
+    [{...student,marks:["3/5","4/5","",""],mocktest:{classType:"SMALL"}}]);
+  assert.match(message.body,/Test Name/);
+  cx.Session.getEffectiveUser=()=>({getEmail:()=>"other@example.invalid"});
+  assert.throws(()=>cx.WW_classWebPortal(payload));
+  assert.equal(posted,1);
+});
+
 test("assignment sync excludes archived and inaccessible files even with stale master", () => {
   const cx = vm.createContext({
     DriveApp: {
@@ -265,7 +382,6 @@ test("Connector dry simulation: mismatch, moved row, read-only slot, stale cycle
   assert.equal(written, "'9/10");
   assert.equal(cx.cwQueueOne_({ known: "SENT", hash: "seen" }).state, "SENT");
   assert.equal(cx.cwQueueOne_({ skip: "No contact" }).state, "SKIPPED");
-  assert.equal(cx.WW_buildFinalReadingWritingScore_("4,5/9", "", "SMALL"), "4,5/9");
 });
 
 test("publication blocks both parents until Portal and attendance succeed; resumes once", () => {
@@ -292,7 +408,7 @@ test("publication blocks both parents until Portal and attendance succeed; resum
       [id, { id, name: "Demo", active: true, file: "test", start: "2026-01-01", note: "" }],
     ]),
   };
-  const cfg = { get: () => "", branch: "NTL" };
+  const cfg = { get: () => "", branch: "NTL", mode:"SEND", bridge:{version:1} };
   const pub = {
     id: "pub",
     createdAt: "2026-12-16T12:00:00Z",
@@ -429,12 +545,12 @@ test("Mini/Mock uses manual feedback, supports partial scores and flags small-cl
   };
   const run = () =>
     cx.cwTestRecord_(
-      { policy: {} },
+      { policy: {classType:"SMALL"} },
       { getSheetByName: () => null },
       { name: "STARTERS 1", profileId: "x" },
       { id: "t", skills: ["L", "R", "W", "S"], label: "Bài 1", index: 1, key: "k" },
       { code: "HV1", name: "Demo" },
-      { studentId: "HV1" },
+      { studentId: "HV1", studentName: "Demo" },
       f,
     );
   assert.equal(run().mocktest.average, 5);
