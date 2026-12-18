@@ -21,7 +21,7 @@ Bridge dùng lại chính sách tên lớp, xác minh cơ sở, mẫu báo cáo,
 - DTO lớp trả chế độ hiệu lực READ_ONLY và tắt các quyền sửa/phát hành khi server khóa, kể cả khi bản ghi cũ lưu chế độ khác.
 - Dùng nguyên danh mục/roster từ bảng `wewin_academic_snapshot` mà hai dự án Academic đang đồng bộ. Không seed danh mục mẫu hoặc đổi URL, khóa, trigger của Academic, Apps Script cũ, Zalo hay Parent Portal.
 - Tạo hai khóa production mới CLASS_WEB_SECRET_NTL/XVNT, khác nhau và khác staging/Academic/Sale. Giao qua tệp riêng quyền 600 trên VPS và tệp cục bộ giới hạn người dùng. Không đưa giá trị vào Git hoặc chat.
-- Hai Connector mới cấu hình CLASS_WEB_MODE=READ_ONLY và dùng master/thư mục thật. Tài khoản chạy theo mã Connector trên main hiện là `wewineduca@gmail.com`.
+- Hai Connector mới cấu hình CLASS_WEB_MODE=READ_ONLY và dùng master/thư mục thật. Tài khoản chạy theo bản Connector này là `it@wewin.edu.vn`.
 - Danh sách Lớp của tôi chỉ xuất hiện sau khi Connector gửi phân công hợp lệ. Web không tự suy đoán phân công GV/TA từ tên giáo viên trong Academic.
 - Backup database trước migrate deploy. Không cần thêm migration cho biến chế độ. Chỉ thay CLASS_WEB_MAX_MODE khi có phê duyệt rõ ràng cho giai đoạn khác.
 
@@ -35,7 +35,7 @@ Bridge dùng lại chính sách tên lớp, xác minh cơ sở, mẫu báo cáo,
 
 ## 2. IT: cài trên Apps Script **mới**, không dán vào dự án cũ
 
-Dùng tài khoản `wewineduca@gmail.com` được phép đọc master và các file đích. Connector kiểm tra đúng email này khi chạy. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
+Dùng tài khoản `it@wewin.edu.vn` được phép đọc master và các file đích. Connector kiểm tra đúng email này khi chạy. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
 
 Script Properties (mỗi dòng là một thuộc tính riêng, không có dấu ngoặc kép quanh giá trị):
 

@@ -120,7 +120,7 @@ const source = readdirSync(base)
   .filter((f) => f.endsWith(".gs"))
   .map((f) => readFileSync(new URL(f, base), "utf8"))
   .join("\n") + `
-  var Session = {getEffectiveUser:()=>({getEmail:()=>"wewineduca@gmail.com"})};
+  var Session = {getEffectiveUser:()=>({getEmail:()=>"it@wewin.edu.vn"})};
   var WeWINLIB = (function(){
     ${legacy}
     ${bridge}
@@ -185,7 +185,7 @@ test("bridge binds Portal to a unique student, verifies branch, uses existing Of
   const sheet = {getName:()=>"Minitest.Mocktest",getSheetId:()=>42};
   const book = {getId:()=>"class",getUrl:()=>"https://example.invalid/class",getSheetByName:()=>sheet};
   const cx = vm.createContext({
-    Session:{getEffectiveUser:()=>({getEmail:()=>"wewineduca@gmail.com"})},
+    Session:{getEffectiveUser:()=>({getEmail:()=>"it@wewin.edu.vn"})},
     SpreadsheetApp:{openById:()=>book},
     PropertiesService:{getScriptProperties:()=>({getProperty:()=>"ON"})},
   });

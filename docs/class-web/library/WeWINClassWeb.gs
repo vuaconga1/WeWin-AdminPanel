@@ -4,7 +4,7 @@ function WW_cwRequire_(ok, reason) {
   if (!ok) throw new Error("CW: " + reason);
 }
 function WW_cwAccount_() {
-  WW_cwRequire_(Session.getEffectiveUser().getEmail().toLowerCase() === "wewineduca@gmail.com",
+  WW_cwRequire_(Session.getEffectiveUser().getEmail().toLowerCase() === "it@wewin.edu.vn",
     "Sai tài khoản vận hành Class Web.");
 }
 function WW_classWebStatus() {
