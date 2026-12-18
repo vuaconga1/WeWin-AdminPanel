@@ -97,3 +97,13 @@ export function isoDateOnly(d: Date): string {
 export function parseIsoDate(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
 }
+
+export function taskDeadline(due: string, dueTime?: string | null): number {
+  return new Date(`${due}T${dueTime || "23:59:59.999"}+07:00`).getTime();
+}
+export function scheduledTaskStatus(task: { status: "todo" | "doing" | "blocked" | "done"; start: string; due: string; dueTime?: string | null; submittedAt?: string | Date | null }, now = Date.now()) {
+  if (task.status === "done") return "done" as const;
+  const reference = task.submittedAt ? new Date(task.submittedAt).getTime() : now;
+  if (reference > taskDeadline(task.due, task.dueTime)) return "blocked" as const;
+  return now < new Date(`${task.start}T00:00:00+07:00`).getTime() ? "todo" as const : "doing" as const;
+}

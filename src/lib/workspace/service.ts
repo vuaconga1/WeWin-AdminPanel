@@ -3,6 +3,7 @@ import { canWrite } from "@/lib/page-access";
 import { createId } from "@/lib/workspace/id";
 import {
   HR_TEAM_OPTIONS,
+  scheduledTaskStatus,
   isoDateOnly,
   normalizeEmail,
   normalizeHrTeams,
@@ -93,6 +94,10 @@ async function loadSnapshot() {
         name: true,
         // description loaded on demand — see getWorkspaceDescription
         status: true,
+        dueTime: true,
+        notificationTeams: true,
+        notificationEmails: true,
+        submittedAt: true,
         priority: true,
         startDate: true,
         dueDate: true,
@@ -182,7 +187,7 @@ function visibleRecords(user: SessionUser, snap: Awaited<ReturnType<typeof loadS
   const canManage = (record: TaskRow | ProjectRow) =>
     record.createdById === user.id || manages(admin, snap.teams, email, record.teamId);
   const visibleTasks = snap.tasks.filter(task =>
-    canManage(task) || task.assignees.some(a => normalizeEmail(a.email) === email));
+    canManage(task) || task.notificationEmails.includes(email) || task.assignees.some(a => normalizeEmail(a.email) === email));
   const projectIds = new Set(visibleTasks.map(task => task.projectId));
   const projects = snap.projects.filter(project =>
     canManage(project) || project.members.some(m => normalizeEmail(m.email) === email) || projectIds.has(project.id));
@@ -236,6 +241,10 @@ export type WorkspaceBoard = {
     canEdit: boolean;
     parentName: string;
     completedAt: string;
+    dueTime: string;
+    notificationTeams: string[];
+    submittedAt: string;
+    notified: boolean;
   }>;
   today: string;
   schedule: string;
@@ -339,7 +348,11 @@ function buildBoard(
       teamId: task.teamId,
       projectId: task.projectId || "",
       parentId: task.parentId || "",
-      status: task.status,
+      status: scheduledTaskStatus({ status: task.status, start: isoDateOnly(task.startDate), due: isoDateOnly(task.dueDate), dueTime: task.dueTime, submittedAt: task.submittedAt }),
+      dueTime: task.dueTime || "",
+      notificationTeams: task.notificationTeams,
+      submittedAt: task.submittedAt?.toISOString() || "",
+      notified: task.notificationEmails.includes(userEmail),
       priority: task.priority,
       assignees: task.assignees.map((a) => normalizeEmail(a.email)),
       start: isoDateOnly(task.startDate),
@@ -348,7 +361,7 @@ function buildBoard(
       canEdit: canManage(task),
       parentName: parentName(task.parentId),
       completedAt:
-        task.status === "done" && task.completions[0]
+        task.submittedAt ? task.submittedAt.toISOString() : task.status === "done" && task.completions[0]
           ? task.completions[0].completedAt.toISOString()
           : "",
     })),
@@ -411,6 +424,7 @@ export async function getWorkspaceDescription(
         id: true,
         description: true,
         createdById: true,
+        notificationEmails: true,
         teamId: true,
         assignees: { select: { email: true } },
       },
@@ -420,6 +434,7 @@ export async function getWorkspaceDescription(
     }
     const allowed =
       task.createdById === user.id || manages(admin, teams, userEmail, task.teamId) ||
+      task.notificationEmails.includes(userEmail) ||
       task.assignees.some((a) => normalizeEmail(a.email) === userEmail);
     if (!allowed) {
       throw new WorkspaceError("FORBIDDEN", "Không có quyền xem công việc này.");
@@ -505,7 +520,7 @@ async function resolveTaskTeamId(
   const existing = teams.find((t) => normalizeVi(t.name) === key);
   if (existing) return existing.id;
 
-  if (!teams.length && name === DEFAULT_TEAM) {
+  if (name === DEFAULT_TEAM) {
     // An empty workspace still needs a team FK. No creator becomes its manager.
     const fallback = await prisma.workspaceTeam.upsert({
       where: { id: "workspace-default" },
@@ -715,7 +730,7 @@ export async function saveWorkspaceRecord(
     }
     const resolvedTeamId = await resolveTaskTeamId(
       snap.teams,
-      rawRecord,
+      { ...rawRecord, teamId: rawRecord.teamId || previous?.teamId || snap.projects.find(p => p.id === rawRecord.projectId)?.teamId || snap.tasks.find(t => t.id === rawRecord.parentId)?.teamId, teamName: rawRecord.teamName || (!(rawRecord.teamId || previous?.teamId || rawRecord.projectId || rawRecord.parentId) ? DEFAULT_TEAM : "") },
       admin && canWrite(user, "workspace.teams", "create"),
       boardUserEmail,
       version,
@@ -768,16 +783,23 @@ export async function saveWorkspaceRecord(
       record.assignees,
       previous?.assignees.map((a) => a.email) || [],
     );
+    const notificationEmails = snap.people.filter(p => p.active && p.hrTeams.some(t => record.notificationTeams.includes(t as typeof HR_TEAM_OPTIONS[number]))).map(p => normalizeEmail(p.email));
     const taskId = previous?.id ?? createId();
     const oldEmails = new Set(previous?.assignees.map(a => normalizeEmail(a.email)));
     const added = assignees.filter(email => !oldEmails.has(email));
+    const recipients = [...new Set([...assignees, ...notificationEmails])];
+    const oldRecipients = new Set([...oldEmails, ...(previous?.notificationEmails || [])]);
+    const newRecipients = recipients.filter(email => !oldRecipients.has(email));
     const taskData = {
       name: record.name,
       description: record.description || "",
       teamId: record.teamId,
       projectId,
       parentId,
-      status: record.status,
+      status: previous?.status || "todo",
+      dueTime: record.dueTime || null,
+      notificationTeams: record.notificationTeams,
+      notificationEmails,
       priority: record.priority,
       startDate: parseIsoDate(record.start),
       dueDate: parseIsoDate(record.due),
@@ -803,10 +825,13 @@ export async function saveWorkspaceRecord(
         await tx.workspaceTaskAssignee.createMany({
           data: added.map(email => ({ taskId, email })),
         });
+      }
+      await tx.workspaceAssignmentMail.deleteMany({ where: { taskId, email: { notIn: recipients } } });
+      if (newRecipients.length) {
         const accounts = await tx.adminUser.findMany({
-          where: { email: { in: added } },
+          where: { email: { in: newRecipients } },
           select: { email: true },
-          take: added.length,
+          take: newRecipients.length,
         });
         if (accounts.length) {
           await tx.workspaceAssignmentMail.createMany({
@@ -817,23 +842,7 @@ export async function saveWorkspaceRecord(
           });
         }
       }
-      if (record.status === "done" && previous?.status !== "done") {
-        const team = snap.teams.find(t => t.id === record.teamId)!;
-        await tx.workspaceTaskCompletion.create({
-          data: {
-            taskId,
-            completedAt: new Date(),
-            leaderEmail: normalizeEmail(team.leaderEmail),
-            teamId: team.id,
-            teamName: team.name,
-            projectName: project?.name || "",
-            taskName: record.name,
-            assignees,
-            dueDate: parseIsoDate(record.due),
-            actorEmail: boardUserEmail,
-          },
-        });
-      }
+
     });
   }
 
@@ -863,36 +872,22 @@ export async function updateWorkspaceTaskStatus(
     );
   }
   await assertFresh(task.versionToken, updated, true);
-  if (task.status === status) return buildBoard(user, snap);
-
-  const version = createId();
-  const becomingDone = status === "done" && task.status !== "done";
-  const team = snap.teams.find((t) => t.id === task.teamId)!;
-  const project = task.projectId
-    ? snap.projects.find((p) => p.id === task.projectId)
-    : null;
-
-  await prisma.$transaction(async (tx) => {
-    await tx.workspaceTask.update({
-      where: { id: task.id },
-      data: { status, versionToken: version },
+  if (status !== "done") throw new WorkspaceError("INVALID_INPUT", "Trạng thái được tự động tính theo lịch.");
+  if (task.status === "done") return buildBoard(user, snap);
+  if (!task.submittedAt && !isAssignee) throw new WorkspaceError("FORBIDDEN", "Chỉ người được giao việc được báo hoàn thành.");
+  if (task.submittedAt && !admin) throw new WorkspaceError("FORBIDDEN", "Công việc đang chờ admin xác nhận.");
+  const team = snap.teams.find(t => t.id === task.teamId)!;
+  await prisma.$transaction(async tx => {
+    const result = await tx.workspaceTask.updateMany({
+      where: { id: task.id, versionToken: task.versionToken },
+      data: { versionToken: createId(), ...(task.submittedAt ? { status: "done" as const } : { submittedAt: new Date() }) },
     });
-    if (becomingDone) {
-      await tx.workspaceTaskCompletion.create({
-        data: {
-          taskId: task.id,
-          completedAt: new Date(),
-          leaderEmail: normalizeEmail(team.leaderEmail),
-          teamId: team.id,
-          teamName: team.name,
-          projectName: project?.name || "",
-          taskName: task.name,
-          assignees: task.assignees.map((a) => normalizeEmail(a.email)),
-          dueDate: task.dueDate,
-          actorEmail: userEmail,
-        },
-      });
-    }
+    if (!result.count) throw new WorkspaceError("STALE_VERSION", "Dữ liệu vừa thay đổi. Vui lòng tải lại.");
+    if (!task.submittedAt) await tx.workspaceTaskCompletion.create({ data: {
+      taskId: task.id, completedAt: new Date(), leaderEmail: team.leaderEmail,
+      teamId: team.id, teamName: team.name, projectName: snap.projects.find(p => p.id === task.projectId)?.name || "",
+      taskName: task.name, assignees: task.assignees.map(a => a.email), dueDate: task.dueDate, actorEmail: userEmail,
+    } });
   });
 
   return getWorkspaceBoard(user);
@@ -1031,10 +1026,13 @@ export type MyAssignedTask = {
   status: "todo" | "doing" | "blocked" | "done";
   priority: "normal" | "high" | "urgent";
   due: string;
+  dueTime: string;
+  submittedAt: string;
   updated: string;
   teamName: string;
   projectName: string;
   overdue: boolean;
+  canComplete: boolean;
 };
 
 export type MyTasksPayload = {
@@ -1060,7 +1058,7 @@ export async function listMyOpenAssignedTasks(
   const rows = await prisma.workspaceTask.findMany({
     where: {
       status: { not: "done" },
-      assignees: { some: { email } },
+      OR: [{ assignees: { some: { email } } }, { notificationEmails: { has: email } }],
     },
     orderBy: [{ dueDate: "asc" }, { name: "asc" }],
     take: 50,
@@ -1070,6 +1068,10 @@ export async function listMyOpenAssignedTasks(
       status: true,
       priority: true,
       dueDate: true,
+      startDate: true,
+      dueTime: true,
+      submittedAt: true,
+      assignees: { where: { email }, select: { email: true } },
       versionToken: true,
       team: { select: { name: true } },
       project: { select: { name: true } },
@@ -1080,14 +1082,17 @@ export async function listMyOpenAssignedTasks(
     const due = isoDateOnly(row.dueDate);
     return {
       id: row.id,
+      canComplete: row.assignees.length > 0,
       name: row.name,
-      status: row.status,
+      status: scheduledTaskStatus({ status: row.status, start: isoDateOnly(row.startDate), due, dueTime: row.dueTime, submittedAt: row.submittedAt }),
       priority: row.priority,
       due,
+      dueTime: row.dueTime || "",
+      submittedAt: row.submittedAt?.toISOString() || "",
       updated: row.versionToken,
       teamName: row.team.name,
       projectName: row.project?.name || "",
-      overdue: due < today,
+      overdue: scheduledTaskStatus({ status: row.status, start: isoDateOnly(row.startDate), due, dueTime: row.dueTime, submittedAt: row.submittedAt }) === "blocked",
     };
   });
 
@@ -1149,68 +1154,6 @@ export async function completeMyAssignedTask(
   taskId: string,
   updated: string,
 ): Promise<MyTasksPayload> {
-  const email = normalizeEmail(user.email || "");
-  if (!email) {
-    throw new WorkspaceError(
-      "EMAIL_REQUIRED",
-      "Tài khoản cần có email.",
-    );
-  }
-
-  const task = await prisma.workspaceTask.findUnique({
-    where: { id: taskId },
-    select: {
-      id: true,
-      name: true,
-      status: true,
-      versionToken: true,
-      teamId: true,
-      projectId: true,
-      dueDate: true,
-      team: { select: { leaderEmail: true, name: true } },
-      project: { select: { name: true } },
-      assignees: { select: { email: true } },
-    },
-  });
-  if (!task) {
-    throw new WorkspaceError("NOT_FOUND", "Không tìm thấy công việc.");
-  }
-
-  const isAssignee = task.assignees.some(
-    (a) => normalizeEmail(a.email) === email,
-  );
-  if (!isAssignee) {
-    throw new WorkspaceError(
-      "FORBIDDEN",
-      "Bạn không có quyền hoàn thành công việc này.",
-    );
-  }
-
-  await assertFresh(task.versionToken, updated, true);
-
-  if (task.status !== "done") {
-    const version = createId();
-    await prisma.$transaction(async (tx) => {
-      await tx.workspaceTask.update({
-        where: { id: task.id },
-        data: { status: "done", versionToken: version },
-      });
-      await tx.workspaceTaskCompletion.create({
-        data: {
-          taskId: task.id,
-          completedAt: new Date(),
-          leaderEmail: normalizeEmail(task.team.leaderEmail),
-          teamId: task.teamId,
-          teamName: task.team.name,
-          projectName: task.project?.name || "",
-          taskName: task.name,
-          assignees: task.assignees.map((a) => normalizeEmail(a.email)),
-          dueDate: task.dueDate,
-          actorEmail: email,
-        },
-      });
-    });
-  }
-
+  await updateWorkspaceTaskStatus(user, taskId, "done", updated);
   return listMyOpenAssignedTasks(user);
 }

@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { flushAssignmentMail } from "@/lib/workspace/assignment-mail";
 import { z } from "zod";
 import { requirePanelApi } from "@/lib/api-auth";
 import {
@@ -48,6 +49,7 @@ export async function POST(request: Request, { params }: Props) {
       id,
       parsed.data.updated,
     );
+    after(flushAssignmentMail);
     return NextResponse.json(payload, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof WorkspaceError) {

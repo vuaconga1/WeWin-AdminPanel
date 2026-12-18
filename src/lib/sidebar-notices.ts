@@ -88,7 +88,7 @@ export async function getSidebarNotices(
   const email = canSee(user, "workspace.my-tasks") ? normalizeEmail(user.email || "") : "";
   const openTasks = {
     status: { not: "done" as const },
-    assignees: { some: { email } },
+    OR: [{ assignees: { some: { email } } }, { notificationEmails: { has: email } }],
   };
 
   const [taskNames, featureGroups, unseenBugs, zaloOa, zaloDesk] =

@@ -77,15 +77,17 @@ export const saveTaskSchema = z
     teamName: z.string().trim().max(100).optional().or(z.literal("")),
     projectId: z.string().trim().max(64).optional().or(z.literal("")),
     parentId: z.string().trim().max(64).optional().or(z.literal("")),
-    status: z.enum(["todo", "doing", "blocked", "done"]),
+    status: z.enum(["todo", "doing", "blocked", "done"]).optional(),
+    notificationTeams: hrTeamsSchema,
+    dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().or(z.literal("")),
     priority: z.enum(["normal", "high", "urgent"]),
     assignees: z.array(emailSchema).min(1).max(100),
     start: isoDateSchema,
     due: isoDateSchema,
   })
-  .refine((v) => !!(v.teamId || v.teamName), {
-    message: "Vui lòng chọn phòng ban / team.",
-    path: ["teamName"],
+  .refine((v) => v.assignees.length > 0 || v.notificationTeams.length > 0, {
+    message: "Vui lòng chọn nhân sự hoặc phòng ban nhận việc.",
+    path: ["assignees"],
   })
   .refine((v) => v.start <= v.due, { message: "DUE_BEFORE_START", path: ["due"] });
 

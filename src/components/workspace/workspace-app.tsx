@@ -12,6 +12,8 @@ import {
   formatHrTeams,
   normalizeHrPosition,
   normalizeVi,
+  scheduledTaskStatus,
+  taskDeadline,
   type HrTeamOption,
 } from "@/lib/workspace/constants";
 import "./workspace.css";
@@ -93,6 +95,10 @@ type Task = {
   canEdit: boolean;
   parentName: string;
   completedAt: string;
+  dueTime: string;
+  notificationTeams: string[];
+  submittedAt: string;
+  notified: boolean;
 };
 
 type Board = {
@@ -117,8 +123,8 @@ const PAGES: Record<PageKey, string> = {
 
 const STATUSES: Record<Status, string> = {
   todo: "Chưa bắt đầu",
-  doing: "Đang làm",
-  blocked: "Đang vướng",
+  doing: "Đang thực hiện",
+  blocked: "Trễ deadline",
   done: "Hoàn thành",
 };
 
@@ -301,6 +307,15 @@ export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: s
   }, []);
 
   useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setBoard(current => current ? { ...current,
+        tasks: current.tasks.map(task => ({ ...task, status: scheduledTaskStatus(task) })),
+      } : current);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     const refresh = () => { if (!document.hidden) void load(true); };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -346,7 +361,7 @@ export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: s
 
   const overdue = useCallback(
     (item: { status: Status; due: string }) =>
-      !!board && item.status !== "done" && item.due < board.today,
+      item.status === "blocked",
     [board],
   );
 
@@ -384,7 +399,7 @@ export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: s
     if (!board) return [];
     const email = board.user.email;
     return board.tasks
-      .filter((task) => task.assignees.includes(email))
+      .filter((task) => task.assignees.includes(email) || task.notified)
       .sort((a, b) => {
         const aDone = a.status === "done" ? 1 : 0;
         const bDone = b.status === "done" ? 1 : 0;
@@ -446,6 +461,9 @@ export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: s
   }
 
   async function updateStatus(task: Task, status: Status) {
+    if (!window.confirm(task.submittedAt
+      ? "Xác nhận duyệt hoàn thành cho toàn bộ người được giao? Mốc tính đúng hạn là lúc nhân sự báo hoàn thành."
+      : "Chỉ cần MỘT người báo hoàn thành là áp dụng cho TẤT CẢ người được giao. Những người còn lại không cần bấm. Công việc sẽ chờ admin xác nhận. Bạn chắc chắn muốn báo hoàn thành?")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/workspace/tasks/${task.id}/status`, {
@@ -460,7 +478,7 @@ export function WorkspaceApp({ allowed, writes }: { allowed: string[]; writes: s
       syncProfileForm(next);
       refreshSidebarNotices();
       showToast(
-        status === "done" ? "Đã xác nhận hoàn thành công việc." : "Đã cập nhật trạng thái.",
+        task.submittedAt ? "Đã duyệt hoàn thành." : "Đã báo hoàn thành, chờ admin xác nhận.",
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Cập nhật thất bại", true);
@@ -1009,8 +1027,8 @@ function overlapsMonth(start: string, due: string, month: string) {
 
 function onTimeDone(task: Task) {
   if (task.status !== "done") return false;
-  const finished = (task.completedAt || task.updated || "").slice(0, 10);
-  return !task.due || !finished || finished <= task.due;
+  const finished = task.submittedAt || task.completedAt;
+  return !!finished && new Date(finished).getTime() <= taskDeadline(task.due, task.dueTime);
 }
 
 function Dashboard({
@@ -1064,7 +1082,7 @@ function Dashboard({
   });
 
   const done = filtered.filter((t) => t.status === "done").length;
-  const waiting = filtered.filter((t) => t.status === "blocked").length;
+  const waiting = filtered.filter((t) => t.status !== "done" && !!t.submittedAt).length;
   const late = filtered.filter(overdue).length;
   const projectsInScope = board.projects.filter(
     (p) =>
@@ -1178,7 +1196,7 @@ function Dashboard({
         <div className="metric tone-orange">
           <span>Chờ duyệt</span>
           <b>{waiting}</b>
-          <small>Cần trưởng team kiểm tra</small>
+          <small>Cần admin xác nhận</small>
         </div>
         <div className="metric risk">
           <span>Quá hạn</span>
@@ -1357,6 +1375,15 @@ function TeamPerformancePanel({
   );
 }
 
+function TaskCompletionAction({ task, board, onStatus }: { task: Task; board: Board; onStatus?: (task: Task, status: Status) => void }) {
+  if (task.status === "done") return null;
+  if (task.submittedAt && !board.user.admin) return <small>Đã báo hoàn thành · Chờ admin xác nhận</small>;
+  if (!task.submittedAt && !task.assignees.includes(board.user.email)) return null;
+  return <button type="button" className="secondary" disabled={!onStatus} onClick={() => onStatus?.(task, "done")}>
+    {task.submittedAt ? "Admin xác nhận hoàn thành" : "Báo hoàn thành"}
+  </button>;
+}
+
 function KanbanBoard({
   tasks,
   board,
@@ -1371,7 +1398,7 @@ function KanbanBoard({
   const columns: Array<{ id: Status; label: string; tone: string }> = [
     { id: "todo", label: "Chưa bắt đầu", tone: "kanban-todo" },
     { id: "doing", label: "Đang thực hiện", tone: "kanban-doing" },
-    { id: "blocked", label: "Chờ duyệt", tone: "kanban-blocked" },
+    { id: "blocked", label: "Trễ deadline", tone: "kanban-blocked" },
     { id: "done", label: "Hoàn thành", tone: "kanban-done" },
   ];
 
@@ -1388,9 +1415,6 @@ function KanbanBoard({
             <div className="kanban-list">
               {list.length ? (
                 list.map((task) => {
-                  const month = task.due
-                    ? `Tháng ${task.due.slice(5, 7)}`
-                    : "Chưa có hạn";
                   return (
                     <article key={task.id} className="kanban-card">
                       <button
@@ -1400,22 +1424,10 @@ function KanbanBoard({
                       >
                         {task.name}
                       </button>
-                      <p>{byId(board.teams, task.teamId)?.name || "—"}</p>
-                      <small>📅 {month}</small>
-                      {onStatus && task.canEdit ? (
-                        <select
-                          aria-label={`Trạng thái ${task.name}`}
-                          value={task.status}
-                          onChange={(e) =>
-                            onStatus?.(task, e.target.value as Status)
-                          }
-                        >
-                          {(Object.keys(STATUSES) as Status[]).map((s) => (
-                            <option key={s} value={s}>
-                              {STATUSES[s]}
-                            </option>
-                          ))}
-                        </select>
+                      <small>Bắt đầu: {dateText(task.start)}</small>
+                      <small>Kết thúc: {dateText(task.due)} {task.dueTime || "23:59"}</small>
+                      {onStatus ? (
+                        <TaskCompletionAction task={task} board={board} onStatus={onStatus} />
                       ) : null}
                     </article>
                   );
@@ -1830,20 +1842,7 @@ function TasksPage({
                     </td>
                     <td>
                       <div className="row-actions">
-                        <select
-                          value={task.status}
-                          disabled={busy || !onStatus}
-                          aria-label={`Đổi trạng thái ${task.name}`}
-                          onChange={(e) =>
-                            onStatus?.(task, e.target.value as Status)
-                          }
-                        >
-                          {(Object.keys(STATUSES) as Status[]).map((s) => (
-                            <option key={s} value={s}>
-                              {STATUSES[s]}
-                            </option>
-                          ))}
-                        </select>
+                        <TaskCompletionAction task={task} board={board} onStatus={onStatus} />
                         {onStatus && task.canEdit ? (
                           <button
                             type="button"
@@ -1966,30 +1965,8 @@ function MyTasksPage({
                     </td>
                     <td>
                       <div className="row-actions">
-                        <select
-                          value={task.status}
-                          disabled={busy || !onStatus}
-                          aria-label={`Đổi trạng thái ${task.name}`}
-                          onChange={(e) =>
-                            onStatus?.(task, e.target.value as Status)
-                          }
-                        >
-                          {(Object.keys(STATUSES) as Status[])
-                            .filter((s) => s !== "done")
-                            .map((s) => (
-                              <option key={s} value={s}>
-                                {STATUSES[s]}
-                              </option>
-                            ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={busy || !onStatus}
-                          onClick={() => onStatus?.(task, "done")}
-                        >
-                          Hoàn thành
-                        </button>
+                        <TaskCompletionAction task={task} board={board} onStatus={onStatus} />
+
                       </div>
                     </td>
                   </tr>
@@ -2655,7 +2632,8 @@ function RecordEditor({
       (board.projects.some(p => p.id === filters.project && p.teamId === effectiveTeamId) ? filters.project : ""),
   );
   const [parentId, setParentId] = useState(item.parentId || "");
-  const [status, setStatus] = useState<Status>(item.status || "todo");
+  const [notificationTeams, setNotificationTeams] = useState<string[]>(item.notificationTeams || []);
+  const [dueTime, setDueTime] = useState(item.dueTime || "");
   const [priority, setPriority] = useState<Priority>(item.priority || "normal");
   const [start, setStart] = useState(item.start || board.today);
   const [due, setDue] = useState(item.due || board.today);
@@ -2665,11 +2643,11 @@ function RecordEditor({
   const [error, setError] = useState<string | null>(null);
 
   const projectsForTeam = board.projects.filter(
-    (p) => p.teamId === effectiveTeamId,
+    (p) => kind === "tasks" || p.teamId === effectiveTeamId,
   );
   const parents = board.tasks.filter(
     (t) =>
-      t.teamId === effectiveTeamId &&
+      (kind === "tasks" || t.teamId === effectiveTeamId) &&
       t.projectId === projectId &&
       !t.parentId &&
       t.id !== item.id,
@@ -2682,7 +2660,7 @@ function RecordEditor({
       list.push({ ...person, id: "", position: "", hrTeams: [], active: true });
     }
     const teamKey = normalizeVi(teamName);
-    const rank = (person: Person) => person.email === board.user.email ? 0 :
+    const rank = (person: Person) => person.email === board.user.email ? 0 : kind === "tasks" ? 1 :
       person.hrTeams.some(team => normalizeVi(team) === teamKey) ? 1 : 2;
     list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "vi"));
     people.forEach((email) => {
@@ -2698,7 +2676,7 @@ function RecordEditor({
       }
     });
     return list;
-  }, [board.people, board.creation, board.user.email, people, teamName]);
+  }, [board.people, board.creation, board.user.email, people, teamName, kind]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -2730,11 +2708,12 @@ function RecordEditor({
           updated: item.updated || "",
           name,
           description,
-          teamName,
-          teamId: effectiveTeamId,
+          teamName: "",
+          teamId: byId(board.projects, projectId)?.teamId || byId(board.tasks, parentId)?.teamId || item.teamId || "",
           projectId,
           parentId,
-          status,
+          notificationTeams,
+          dueTime,
           priority,
           assignees: people,
           start,
@@ -2800,8 +2779,15 @@ function RecordEditor({
           </label>
         ) : (
           <>
-            <label className="field">
-              {kind === "tasks" ? "Phòng ban / Team *" : "Team"}
+            {kind === "tasks" ? <fieldset className="people-picker">
+              <legend>Phòng ban / Team nhận việc và thông báo</legend>
+              <div className="people-options">{HR_TEAM_OPTIONS.map(team => <label key={team} className="person-option">
+                <input type="checkbox" checked={notificationTeams.includes(team)} onChange={e => setNotificationTeams(prev => e.target.checked ? [...prev, team] : prev.filter(t => t !== team))} />
+                <span>{team}</span>
+              </label>)}</div>
+              <small>Nhân sự đang hoạt động của phòng ban được chọn sẽ nhận thông báo. Chọn người thực hiện ở mục Nhân sự phụ trách bên dưới.</small>
+            </fieldset> : (            <label className="field">
+              Team
               <select
                 required
                 value={teamName}
@@ -2817,7 +2803,8 @@ function RecordEditor({
                   </option>
                 ))}
               </select>
-            </label>
+            </label>)}
+
 
             {kind === "tasks" ? (
               <>
@@ -2854,19 +2841,6 @@ function RecordEditor({
                     </select>
                   </label>
                 </div>
-                <label className="field">
-                  Trạng thái
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as Status)}
-                  >
-                    {(Object.keys(STATUSES) as Status[]).map((s) => (
-                      <option key={s} value={s}>
-                        {STATUSES[s]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <fieldset className="priority-radios">
                   <legend>Mức độ ưu tiên</legend>
                   {(Object.keys(PRIORITIES) as Priority[]).map((p) => (
@@ -2948,6 +2922,10 @@ function RecordEditor({
                 />
               </label>
             </div>
+            {kind === "tasks" ? <label className="field">Giờ kết thúc (giờ Việt Nam, không bắt buộc)
+              <input type="time" value={dueTime} onChange={e => setDueTime(e.target.value)} />
+              <small>Để trống nghĩa là đến cuối ngày kết thúc (23:59:59).</small>
+            </label> : null}
             <label className="field editor-description">
               {kind === "tasks"
                 ? "Mô tả và kết quả cần bàn giao"

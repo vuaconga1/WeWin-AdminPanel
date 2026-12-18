@@ -17,6 +17,9 @@ type NoticeTask = {
   status: "todo" | "doing" | "blocked" | "done";
   priority: "normal" | "high" | "urgent";
   due: string;
+  dueTime: string;
+  submittedAt: string;
+  canComplete: boolean;
   updated: string;
   teamName: string;
   projectName: string;
@@ -34,8 +37,8 @@ type Payload = {
 
 const STATUS_LABEL: Record<NoticeTask["status"], string> = {
   todo: "Chưa bắt đầu",
-  doing: "Đang làm",
-  blocked: "Đang vướng",
+  doing: "Đang thực hiện",
+  blocked: "Trễ deadline",
   done: "Hoàn thành",
 };
 
@@ -123,6 +126,7 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
 
   async function completeTask(task: NoticeTask) {
     if (busyId) return;
+    if (!window.confirm("Chỉ cần MỘT người báo hoàn thành là áp dụng cho TẤT CẢ người được giao. Những người còn lại không cần bấm. Công việc sẽ chờ admin xác nhận. Bạn chắc chắn muốn báo hoàn thành?")) return;
     setBusyId(task.id);
     try {
       const res = await fetch(`/api/workspace/my-tasks/${task.id}/complete`, {
@@ -183,19 +187,20 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
                     task.overdue ? "text-rose-700" : "text-zinc-600"
                   }`}
                 >
-                  Hạn {dateText(task.due)}
+                  Hạn {dateText(task.due)} {task.dueTime || "23:59"}
+                  {task.submittedAt ? " · Chờ admin xác nhận" : ""}
                   {task.overdue ? " · Quá hạn" : ""}
                 </p>
               </div>
               <button
                 type="button"
-                disabled={!!busyId}
-                hidden={!canComplete}
+                disabled={!!busyId || !!task.submittedAt}
+                hidden={!canComplete || !task.canComplete}
                 onClick={() => void completeTask(task)}
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                {busyId === task.id ? "…" : "Hoàn thành"}
+                {busyId === task.id ? "…" : task.submittedAt ? "Đã báo hoàn thành" : "Báo hoàn thành"}
               </button>
             </div>
           </li>

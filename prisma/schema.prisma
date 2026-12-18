@@ -400,6 +400,11 @@ model WorkspaceTask {
   project      WorkspaceProject?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
   parentId     String?
   parent       WorkspaceTask?            @relation("WorkspaceSubtasks", fields: [parentId], references: [id], onDelete: SetNull)
+  dueTime      String?
+  notificationTeams String[] @default([])
+  notificationEmails String[] @default([])
+  notificationMails WorkspaceAssignmentMail[]
+  submittedAt DateTime?
   children     WorkspaceTask[]           @relation("WorkspaceSubtasks")
   name         String
   description  String                    @default("") @db.Text
@@ -417,6 +422,7 @@ model WorkspaceTask {
   @@index([status, dueDate])
   @@index([projectId])
   @@index([parentId])
+  @@index([notificationEmails], type: Gin)
   @@index([dueDate])
 }
 
@@ -425,18 +431,17 @@ model WorkspaceTaskAssignee {
   email  String
   task   WorkspaceTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
-  notification WorkspaceAssignmentMail?
 
   @@id([taskId, email])
   @@index([email])
 }
 
-/// Pending mail only. Removing an assignment cancels its pending delivery.
+/// Pending assignment/department notification mail, delivered outside write transactions.
 model WorkspaceAssignmentMail {
   id         String                @id @default(cuid())
   taskId     String
   email      String
-  assignment WorkspaceTaskAssignee @relation(fields: [taskId, email], references: [taskId, email], onDelete: Cascade)
+  task       WorkspaceTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
   actor      String
   taskName   String
   due        String
@@ -461,9 +466,12 @@ model WorkspaceTaskCompletion {
   dueDate     DateTime      @db.Date
   actorEmail  String
   emailSentAt DateTime?
+  mailAttempts Int @default(0)
+  mailSendAt DateTime @default(now())
 
   @@index([taskId, completedAt])
   @@index([emailSentAt])
+  @@index([emailSentAt, mailSendAt])
   @@index([teamId, completedAt])
 }
 

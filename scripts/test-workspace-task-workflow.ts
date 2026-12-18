@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { scheduledTaskStatus, taskDeadline } from "../src/lib/workspace/constants";
+import { saveTaskSchema } from "../src/lib/workspace/schemas";
+
+const task = { status: "todo" as const, start: "2026-12-18", due: "2026-12-18", dueTime: "17:00" };
+const at = (time: string) => new Date(time + "+07:00").getTime();
+assert.equal(scheduledTaskStatus(task, at("2026-12-17T23:59:59")), "todo");
+assert.equal(scheduledTaskStatus(task, at("2026-12-18T00:00:00")), "doing");
+assert.equal(scheduledTaskStatus(task, at("2026-12-18T17:00:00")), "doing");
+assert.equal(scheduledTaskStatus(task, at("2026-12-18T17:00:01")), "blocked");
+assert.equal(scheduledTaskStatus({ ...task, dueTime: "" }, at("2026-12-18T23:59:59")), "doing");
+assert.equal(scheduledTaskStatus({ ...task, dueTime: "" }, at("2026-12-19T00:00:00")), "blocked");
+assert.equal(taskDeadline(task.due, ""), at("2026-12-18T23:59:59.999"));
+assert.equal(scheduledTaskStatus({ ...task, submittedAt: "2026-12-18T16:59:00+07:00" }, at("2026-12-20T12:00:00")), "doing");
+assert.equal(scheduledTaskStatus({ ...task, submittedAt: "2026-12-18T17:01:00+07:00" }, at("2026-12-20T12:00:00")), "blocked");
+assert.equal(scheduledTaskStatus({ ...task, status: "done", submittedAt: "2026-12-18T16:59:00+07:00" }, at("2026-12-20T12:00:00")), "done");
+const input = { name: "Task", priority: "normal", assignees: [], notificationTeams: ["IT"], start: task.start, due: task.due };
+assert.equal(saveTaskSchema.safeParse({ ...input, assignees: ["staff@wewin.edu.vn"] }).success, true);
+assert.equal(saveTaskSchema.safeParse({ ...input, notificationTeams: [] }).success, false);
+assert.equal(saveTaskSchema.safeParse({ ...input, dueTime: "24:00" }).success, false);
+assert.equal(saveTaskSchema.safeParse({ ...input, due: "2026-12-17" }).success, false);
+console.log("Workspace task workflow: 14 checks passed.");

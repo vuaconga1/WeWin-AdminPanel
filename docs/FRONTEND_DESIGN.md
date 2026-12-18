@@ -1,5 +1,7 @@
 # WeWIN Admin Panel — Frontend Design Guide
 
+Workspace Công việc: form dùng checkbox nhiều phòng ban nhận việc, không có trường chọn trạng thái. Thẻ Kanban hiển thị ngày bắt đầu, ngày/giờ kết thúc và nút báo hoàn thành; các cột là Chưa bắt đầu, Đang thực hiện, Trễ deadline, Hoàn thành. Công việc đã báo hoàn thành hiện nhãn chờ admin xác nhận và chỉ admin có nút duyệt; mọi thao tác hoàn thành có bước xác nhận rõ phạm vi toàn bộ người được giao.
+
 Tài liệu này mô tả phong cách giao diện hiện tại của **WeWIN Admin Panel** để designer / frontend giữ layout, màu sắc và cảm giác thương hiệu đồng nhất khi làm màn mới hoặc sản phẩm anh em trong hệ WeWIN.
 
 Nguồn chân lý trong code: `src/app/globals.css`, `src/components/admin-shell.tsx`, `src/components/hub-home.tsx`, `src/components/login-form.tsx`.

@@ -237,3 +237,11 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 
 Kiểm thử phân quyền Desk/WeWIN Agent và thu hồi realtime khi đổi cơ sở: `node --conditions=react-server --import tsx scripts/test-zalo-desk-access.ts`.
+
+### Workspace: lịch công việc và xác nhận hoàn thành
+
+- Form công việc chọn nhiều phòng ban HR để thông báo cho nhân sự đang hoạt động của các phòng ban đó. Danh sách người thực hiện vẫn chọn riêng ở Nhân sự phụ trách; người chỉ nhận thông báo được xem công việc nhưng không được báo hoàn thành. Không dùng checkbox phòng ban để lọc dự án, công việc cha hoặc danh sách nhân sự. Email gửi tới hợp của người phụ trách và người nhận thông báo, loại trùng, ghi hàng đợi trong cùng transaction. `notificationEmails` chốt danh sách nhận tại lần lưu công việc, có GIN index cho thông báo cá nhân.
+- `dueTime` tùy chọn theo giờ Việt Nam; để trống là 23:59:59.999 của `dueDate`. Kanban tự tính `todo` trước ngày bắt đầu, `doing` từ ngày bắt đầu đến deadline, `blocked` sau deadline, `done` khi admin đã xác nhận. API từ chối đổi trạng thái thủ công.
+- Một người được giao báo hoàn thành sẽ ghi `submittedAt` cho cả công việc và tạo yêu cầu email admin. Chỉ admin Workspace có quyền cập nhật mới được xác nhận lần tiếp theo để chuyển sang `done`. Trong thời gian chờ duyệt, lấy `submittedAt` để xét trễ hạn; giờ admin duyệt không ảnh hưởng kết quả đúng hạn. UI cảnh báo rõ phạm vi toàn bộ người được giao trước khi báo hoàn thành.
+- Email yêu cầu duyệt dùng bản ghi `WorkspaceTaskCompletion` làm hàng đợi bền vững, có lease, idempotency key theo sự kiện/người nhận, backoff và tối đa 5 lần thử. Gửi ngoài transaction bởi worker 15 giây hiện có. Job lỗi giữ lại với `mailSendAt` năm 9999 để kiểm tra; reset `mailAttempts`/`mailSendAt` khi cần thử lại. Không gửi lại email cho các sự kiện hoàn thành cũ khi migrate.
+- Migration: `20261218130000_workspace_task_workflow`. Chạy `prisma migrate deploy` và `prisma generate` trước khi dùng phiên bản mới. Kiểm thử lịch/validation: `npx tsx scripts/test-workspace-task-workflow.ts`. Kiểm thử quyền nhận thông báo/báo hoàn thành/duyệt và ghi đồng thời (mock DB, không gửi email): `node --conditions=react-server --import tsx scripts/test-workspace-completion.ts`.
