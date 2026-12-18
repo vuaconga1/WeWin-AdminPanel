@@ -37,8 +37,8 @@ function cwHash_(x) {
 }
 function cwConfig_() {
   cwCheck_(
-    Session.getEffectiveUser().getEmail().toLowerCase() === "wewineduca@gmail.com",
-    "Chỉ tài khoản wewineduca@gmail.com chạy Connector.",
+    Session.getEffectiveUser().getEmail().toLowerCase() === "it@wewin.edu.vn",
+    "Chỉ tài khoản it@wewin.edu.vn chạy Connector.",
   );
   const p = PropertiesService.getScriptProperties(),
     get = (k) => cwText_(p.getProperty("CLASS_WEB_" + k)),
@@ -60,17 +60,66 @@ function cwConfig_() {
     get("MASTER_ID") && list("ACTIVE_FOLDER_IDS").length && list("ARCHIVE_FOLDER_IDS").length,
     "Chưa khai báo master và thư mục.",
   );
-  const columns = JSON.parse(get("STAFF_COLUMNS") || "{}");
-  cwCheck_(
-    Object.keys(columns).length &&
-      Object.entries(columns).every(
-        ([role, n]) => ["GV1", "GV2", "TA"].includes(role) && Number.isInteger(n) && n >= 3 && n <= 30,
-      ),
-    "Cần xác nhận cột GV/TA.",
-  );
+  const columns = cwStaffColumns_(JSON.parse(get("STAFF_COLUMNS") || "{}"));
+  cwCheck_(Number.isSafeInteger(Number(get("LIST_START") || 13)) && Number(get("LIST_START") || 13) > 0,
+    "Dòng bắt đầu phân công không hợp lệ.");
   const pilot = list("PILOT_CLASSES");
-  cwCheck_(pilot.length && pilot.every((x) => /^WW\d+$/.test(x) || x === "ALL"), "Cần khai báo lớp thử.");
-  return { branch, mode, get, list, pilot, columns };
+  cwCheck_(pilot.length && new Set(pilot).size === pilot.length &&
+    (pilot.every((x) => /^WW\d+$/.test(x)) || (pilot.length === 1 && pilot[0] === "ALL")),
+    "Chọn ALL hoặc danh sách mã lớp riêng biệt.");
+  const cfg = { branch, mode, get, list, pilot, columns };
+  if (mode === "SEND") cfg.bridge = cwBridgeConfig_(cfg);
+  return cfg;
+}
+function cwBridgeConfig_(cfg) {
+  cwCheck_(typeof WeWINLIB !== "undefined" &&
+    ["WW_classWebStatus", "WW_classWebPolicy", "WW_classWebTestRecord", "WW_classWebMessage",
+      "WW_classWebPortal", "WW_classWebOffice"].every((key) => typeof WeWINLIB[key] === "function"),
+    "Chưa có WeWINClassWeb trong phiên bản WeWINLIB đang liên kết.");
+  const status = WeWINLIB.WW_classWebStatus();
+  cwCheck_(status.version === 1 && status.portalReady && status.finalTemplate &&
+    /^[\w-]{25,100}$/.test(status.attendanceId), "Kiểm tra Portal và Attendance trong WeWINLIB.");
+  cwCheck_(!cfg.get("ATTENDANCE_ID") || cfg.get("ATTENDANCE_ID") === status.attendanceId,
+    "Đích Attendance khác WeWINLIB.");
+  cwCheck_(!cfg.get("PORTAL_URL") && !cfg.get("PORTAL_SECRET"), "Bỏ cấu hình Portal riêng trước khi dùng WeWINLIB.");
+  cwCheck_(!cfg.get("OFFICE_TO"), "Không ghi đè địa chỉ Office của WeWINLIB.");
+  cwCheck_(/^[\w-]{25,100}$/.test(cfg.get("ZALO_ID")), "Thiếu ID bảng Zalo trung tâm.");
+  return status;
+}
+function classWebCheckLibrary() {
+  const cfg = cwConfig_();
+  cwCheck_(cfg.mode === "READ_ONLY", "Chỉ kiểm tra ở READ_ONLY.");
+  const status = cwBridgeConfig_(cfg);
+  console.log(JSON.stringify({branch:cfg.branch, bridge:status.version, portalReady:status.portalReady}));
+}
+function cwStaffColumns_(input) {
+  const msg = "Cần xác nhận cột GV/TA.";
+  cwCheck_(input && typeof input === "object" && !Array.isArray(input), msg);
+  const seen = new Set(), columns = [];
+  for (const [role, value] of Object.entries(input)) {
+    cwCheck_(["GV1", "GV2", "TA"].includes(role), msg);
+    const numbers = role === "TA" && Array.isArray(value) ? value : [value];
+    cwCheck_(numbers.length && numbers.length <= 2, msg);
+    for (const n of numbers) {
+      cwCheck_(Number.isInteger(n) && n >= 3 && n <= 30 && !seen.has(n), msg);
+      seen.add(n);
+      columns.push({ role, n });
+    }
+  }
+  cwCheck_(columns.length, msg);
+  return columns;
+}
+function cwStaff_(columns, row) {
+  const unique = new Map();
+  for (const { role, n } of columns) {
+    for (const name of cwText_(row[n - 1]).split(/[\n;+]/).map(cwText_).filter(Boolean)) {
+      cwCheck_(!/^#(N\/A|REF!|VALUE!|ERROR!|DIV\/0!|NAME\?|NUM!|NULL!)$/i.test(name),
+        "Cột phân công có lỗi công thức.");
+      const key = role + ":" + cwKey_(name);
+      if (!unique.has(key)) unique.set(key, { name, role });
+    }
+  }
+  return [...unique.values()];
 }
 function cwCall_(cfg, op, body) {
   const time = String(Math.floor(Date.now() / 1000)),
@@ -123,20 +172,19 @@ function cwDirectory_(cfg) {
   const start = Number(cfg.get("LIST_START") || 13);
   const lookup = new Map();
   classes
-    .getRange(start, 1, classes.getLastRow() - start + 1, Math.max(...Object.values(cfg.columns)))
+    .getRange(start, 1, classes.getLastRow() - start + 1, Math.max(...cfg.columns.map((x) => x.n)))
     .getDisplayValues()
     .forEach((row) => {
       const code = cwKey_(row[0]);
-      if (!/^WW\d+$/.test(code)) return;
-      cwCheck_(!lookup.has(code), "Trùng mã lớp trong danh sách phân công.");
-      const staff = Object.entries(cfg.columns).flatMap(([role, n]) =>
-        cwText_(row[n - 1])
-          .split(/[\n;+]/)
-          .map(cwText_)
-          .filter(Boolean)
-          .map((name) => ({ name, role })),
-      );
-      lookup.set(code, { staff, name: cwKey_(row[1]) });
+      if (!/^WW\d+$/.test(code) || (!cfg.pilot.includes("ALL") && !cfg.pilot.includes(code))) return;
+      try {
+        cwCheck_(!lookup.has(code), "Trùng mã lớp trong danh sách phân công.");
+        lookup.set(code, { staff: cwStaff_(cfg.columns, row), name: cwKey_(row[1]) });
+      } catch (e) {
+        if (!String(e.message).startsWith("CW: ")) throw e;
+        lookup.set(code, null);
+        console.warn(code + ": " + e.message);
+      }
     });
   const src = cwSheet_(master, "DANH SÁCH HỌC VIÊN - LỚP HỌC"),
     n = src.getLastRow() - 2;
@@ -265,10 +313,47 @@ function classWebPreview() {
     }),
   );
 }
+// One explicit, manual bootstrap per branch. No claim, Sheet mutation or delivery here.
+function classWebStartReadOnly() {
+  const cfg = cwConfig_();
+  cwCheck_(cfg.mode === "READ_ONLY" && !cfg.pilot.includes("ALL"),
+    "Khởi động cần READ_ONLY và mã lớp cụ thể.");
+  const lock = LockService.getScriptLock();
+  cwCheck_(lock.tryLock(5000), "Connector đang chạy, vui lòng thử lại.");
+  try {
+    const at = Date.now(), list = cwDirectory_(cfg);
+    cwCheck_(list.size === cfg.pilot.length && cfg.pilot.every((code) => list.has(code)),
+      "Thiếu lớp. Kiểm tra mã lớp, tên, tab phân công và link J.");
+    for (const c of list.values()) {
+      cwCheck_(c.staff.length, "Thiếu phân công: " + c.code);
+      cwActive_(cfg, c.profileId);
+      const book = SpreadsheetApp.openById(c.profileId);
+      cwCheck_(book.getName().toUpperCase().endsWith("__CLASS__" + c.code), "Sai file " + c.code);
+      const roster = [...c.students.values()].filter((s) => s.active).map((s) => ({code:s.id, name:s.name}));
+      const { board } = cwRead_(cfg, c, book, roster);
+      console.log(JSON.stringify({ branch: cfg.branch, code: c.code, mode: cfg.mode,
+        roles: c.staff.map((s) => s.role), verified: board.members.length, excluded: board.excluded.length }));
+      cwCheck_(board.members.length, "Chưa đối chiếu được học viên. Kiểm tra master, Feedback và DiemDanh.");
+    }
+    const classes = [...list.values()].map(({code, staff, profileId}) => ({code, staff, profileId}));
+    const response = cwCall_(cfg, "pilot", { at, classes, mode: cfg.mode, scope: cfg.pilot, bootstrap: true });
+    cwCheck_(response.ok && response.active === classes.length,
+      "API chưa khớp đủ lớp với danh mục ACA. Chưa cài lịch tự động.");
+    PropertiesService.getScriptProperties().setProperties({CW_LAST_SYNC:String(at), CW_LAST_MODE:cfg.mode,
+      CW_LAST_SCOPE:cfg.pilot.join(",")});
+    cwInstallTick_();
+    console.log(JSON.stringify({branch:cfg.branch, mode:cfg.mode, active:response.active, trigger:"classWebTick"}));
+  } finally {
+    lock.releaseLock();
+  }
+}
 function classWebInstall() {
   const cfg = cwConfig_();
   cwCheck_(cfg.mode === "READ_ONLY", "Cài đặt ở READ_ONLY trước.");
   classWebPreview();
+  cwInstallTick_();
+}
+function cwInstallTick_() {
   if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "classWebTick"))
     ScriptApp.newTrigger("classWebTick").timeBased().everyMinutes(1).create();
 }
@@ -284,19 +369,28 @@ function classWebTick() {
   try {
     const start = Date.now(),
       props = PropertiesService.getScriptProperties();
+    const all = cfg.pilot.includes("ALL");
+    const scope = all ? undefined : cfg.pilot;
+    const fingerprint = cfg.pilot.join(",");
     if (
       start - Number(props.getProperty("CW_LAST_SYNC") || 0) >= 270000 ||
+      props.getProperty("CW_LAST_SCOPE") !== fingerprint ||
       props.getProperty("CW_LAST_MODE") !== cfg.mode
     ) {
       const list = cwDirectory_(cfg);
       const classes = cwActiveDirectory_(cfg, list);
-      cwCall_(cfg, "sync", { at: start, classes, mode: cfg.mode });
-      props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode });
+      const sync = cwCall_(cfg, all ? "sync" : "pilot", { at:start, classes, mode:cfg.mode, scope });
+      cwCheck_(sync.ok, "Chưa xác nhận đồng bộ phân công.");
+      if (sync.rejected && sync.rejected.length)
+        console.warn("Đối chiếu mã lớp / file với ACA: " + sync.rejected.join(", "));
+      props.setProperties({ CW_LAST_SYNC: String(start), CW_LAST_MODE: cfg.mode, CW_LAST_SCOPE:fingerprint });
     }
     for (let i = 0; i < 10 && Date.now() - start < 170000; i++) {
-      const job = cwCall_(cfg, "claim", { mode: cfg.mode });
+      const job = cwCall_(cfg, "claim", { mode: cfg.mode, scope });
       if (!job.job) break;
-      const result = { job: job.job, lease: job.lease };
+      // A stale server must never turn an out-of-scope job into invalidAssignment.
+      cwCheck_(all || scope.includes(job.code), "Tác vụ ngoài phạm vi; dừng trước khi đọc lớp.");
+      const result = { job: job.job, lease: job.lease, scope };
       try {
         result.invalidAssignment = true;
         const { c, book } = cwValidate_(cfg, job);

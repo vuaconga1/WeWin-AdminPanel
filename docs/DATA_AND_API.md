@@ -210,6 +210,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ### Class Web chỉ đọc phía server
 
+POST /api/internal/class-web/pilot: ký action pilot, gửi scope là danh sách mã lớp. Với bootstrap:true phải đủ lớp có phân công và READ_ONLY. Sai ID nguồn hủy giao dịch khởi động. Lượt định kỳ chỉ thu hồi lớp vắng hoặc không xác minh được trong scope. Action sync dành cho ALL, thay toàn cơ sở. Khi một lớp đổi file, server trả mã trong rejected, giữ ID cũ để đối soát và vẫn làm mới các lớp hợp lệ. Không nhận lô ALL không rỗng mà không xác minh được lớp nào.
+
+Pilot gửi scope trong claim và result. Server chỉ chọn lớp active có observedAt trùng directoryAt của lần đồng bộ thành công mới nhất dưới khóa cơ sở, đúng chế độ và trong phạm vi yêu cầu. Mã lease là chuỗi không trong suốt gắn với lần đồng bộ này: gửi lại nguyên vẹn. Phản hồi của lượt trước bị từ chối 409, không được tự phát lại thao tác ghi/gửi. Chờ hết tác vụ đang chạy trước khi chuyển cấu hình hoặc cập nhật server. Cập nhật server trước Connector; không thử lại bằng sync nếu pilot lỗi.
+
 `CLASS_WEB_MAX_MODE=READ_ONLY` là giới hạn server, mặc định đóng khi thiếu/sai cấu hình. API Connector từ chối mode WRITE/SEND và kết quả tác vụ vượt giới hạn. API lớp chặn các mutation và DTO trả quyền hiệu lực tương ứng. Khóa Connector mới tách riêng với khóa Academic/SSO; danh mục và học viên production lấy từ snapshot Academic hiện có. Không nạp dữ liệu mẫu khi triển khai production. Không đổi luồng đồng bộ hay hệ thống gửi cũ.
 
 ## 9. Anti-patterns (cấm)

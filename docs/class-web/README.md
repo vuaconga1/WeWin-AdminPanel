@@ -4,12 +4,28 @@ Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợ
 
 ## Production chỉ đọc
 
+**Bản sửa phạm vi pilot:** Cập nhật cả server và file 01. Không cần migration hay thay file 02 cho bản sửa này. Chờ tác vụ đang chạy kết thúc, triển khai server trước rồi thay Connector. Giữ một Connector mỗi cơ sở. Khi đổi phạm vi, Connector tự đồng bộ lại trước khi nhận việc; không tự sửa CW_LAST_SCOPE. Lớp ngoài pilot không được nhận tác vụ, kể cả khi người khác đang mở lớp. Nếu nhật ký báo “Tác vụ ngoài phạm vi”, dừng lịch và kiểm tra phiên bản server, không ép gửi kết quả invalidAssignment.
+
+Khởi động pilot không cho phép thiếu lớp. Khi đồng bộ định kỳ, cảnh báo “Đối chiếu mã lớp / file với ACA” liệt kê lớp không được xác minh. Đối chiếu liên kết J, ID file cũ/mới, mã lớp và danh mục ACA trước khi xử lý; không tự gắn lịch sử đang có vào file thay thế. Các lớp hợp lệ trong cùng lượt ALL vẫn được cập nhật.
+
+**Khởi động nhanh cho hai dự án mới.** Mỗi dự án chỉ có một bộ mã Connector. Dán đè đúng năm tệp ClassWeb*.gs (hoặc dùng một bản gộp duy nhất thay cho cả năm, không để trùng hàm). Giữ nguyên các thuộc tính, thư viện và múi giờ. Không sửa hai dự án Học vụ.
+
+1. Đăng nhập đúng tài khoản chạy bên dưới. NTL: ClassList / WW00296; XVNT: CL / WW00215. Cả hai bắt đầu dòng 13, cột C/D/E/F theo thứ tự GV1/GV2/TA1/TA2. Dùng `{"GV1":3,"GV2":4,"TA":[5,6]}`.
+2. Cập nhật server hỗ trợ POST /api/internal/class-web/pilot trước, sau đó thay Connector và chạy **classWebStartReadOnly** một lần ở từng project. Không chạy thêm Preview, Tick hoặc Install. Hàm chỉ chấp nhận READ_ONLY và mã cụ thể, kiểm tra file, phân công và học viên, gửi phân công rồi cài trigger nếu khớp. Không dùng hai Connector cho một cơ sở. Pilot không thay lớp ngoài scope, nhưng lớp không còn được đồng bộ sẽ hết quyền sau 15 phút; không thu hẹp khi đang mở toàn cơ sở. Server cũ trả 404: không đổi sang sync để lách kiểm tra.
+3. Xác nhận log có active:1 và trigger:classWebTick. Mở lớp ở /my-classes để yêu cầu đọc bảng chi tiết. Đối chiếu sau lượt trigger tiếp theo. Nếu lỗi kiểm tra mã lớp, tên, liên kết J, thư mục và danh mục ACA. classWebStop chỉ dừng lịch trong project hiện tại, không xóa dữ liệu.
+
+### Riêng cho giai đoạn phát hành sau duyệt
+
+Không cần thay WeWINLIB để chạy chỉ đọc. Khi chuẩn bị SEND, lưu bản dự phòng thư viện. Thêm **một tệp mới** library/WeWINClassWeb.gs vào WeWINLIB, không thay mã gốc và không dán vào Connector. Đối chiếu phiên bản mà cả hai Connector thực sự sử dụng. Thư viện dùng chung có thể ảnh hưởng nhiều lớp; không cập nhật trước khi review. Cấu hình ID Zalo rồi chạy classWebCheckLibrary khi vẫn READ_ONLY. Hàm kiểm tra hợp đồng hàm và thuộc tính, không kiểm tra gửi thật. Nếu không thấy Portal hoặc registry chưa khớp thì dừng; không tự bật gửi hoặc tái dùng khóa staging.
+
+Bridge dùng lại chính sách tên lớp, xác minh cơ sở, mẫu báo cáo, xử lý điểm, mẫu và hash Zalo, cấu hình Attendance, ký/gửi Portal và mẫu email Office. Không gọi hàm quét và gửi lại toàn lớp. Connector vẫn ghi riêng từng hồ sơ đã xác minh, Attendance, nhật ký và hàng chờ cũ; chỉ hệ thống Zalo cũ gửi tin. ClassSyncJob quản lý retry Portal cho web, không chạy hàng chờ retry của Sheet. Không gửi thêm email nhật ký của menu cũ. Không bảo đảm chống gửi trùng giữa hai nơi thao tác.
+
 - API: `https://admin.wewin.edu.vn/api/internal/class-web`.
 - Server đặt `CLASS_WEB_MAX_MODE=READ_ONLY`. Thiếu hoặc sai giá trị cũng mặc định chỉ đọc. Sync/claim WRITE và SEND bị từ chối 403 trước transaction; các thao tác draft, preview, publish, unlock, discard cũng bị từ chối. Result của tác vụ WRITE/PUBLISH/VERIFY không được ghi nhận khi vượt giới hạn server.
 - DTO lớp trả chế độ hiệu lực READ_ONLY và tắt các quyền sửa/phát hành khi server khóa, kể cả khi bản ghi cũ lưu chế độ khác.
 - Dùng nguyên danh mục/roster từ bảng `wewin_academic_snapshot` mà hai dự án Academic đang đồng bộ. Không seed danh mục mẫu hoặc đổi URL, khóa, trigger của Academic, Apps Script cũ, Zalo hay Parent Portal.
 - Tạo hai khóa production mới CLASS_WEB_SECRET_NTL/XVNT, khác nhau và khác staging/Academic/Sale. Giao qua tệp riêng quyền 600 trên VPS và tệp cục bộ giới hạn người dùng. Không đưa giá trị vào Git hoặc chat.
-- Hai Connector mới cấu hình CLASS_WEB_MODE=READ_ONLY và dùng master/thư mục thật. Tài khoản chạy theo mã Connector trên main hiện là `wewineduca@gmail.com`.
+- Hai Connector mới cấu hình CLASS_WEB_MODE=READ_ONLY và dùng master/thư mục thật. Tài khoản chạy theo bản Connector này là `it@wewin.edu.vn`.
 - Danh sách Lớp của tôi chỉ xuất hiện sau khi Connector gửi phân công hợp lệ. Web không tự suy đoán phân công GV/TA từ tên giáo viên trong Academic.
 - Backup database trước migrate deploy. Không cần thêm migration cho biến chế độ. Chỉ thay CLASS_WEB_MAX_MODE khi có phê duyệt rõ ràng cho giai đoạn khác.
 
@@ -23,7 +39,7 @@ Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợ
 
 ## 2. IT: cài trên Apps Script **mới**, không dán vào dự án cũ
 
-Dùng tài khoản `wewineduca@gmail.com` được phép đọc master và các file đích. Connector kiểm tra đúng email này khi chạy. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
+Dùng tài khoản `it@wewin.edu.vn` được phép đọc master và các file đích. Connector kiểm tra đúng email này khi chạy. Tạo hai project riêng, mỗi project dùng V8, múi giờ Asia/Ho_Chi_Minh. Sao chép đủ năm file ClassWeb*.gs ở thư mục này vào **mỗi** project. Không cần web app /exec. Không thêm menu, trigger hay thư viện vào Class Profile hiện có.
 
 Script Properties (mỗi dòng là một thuộc tính riêng, không có dấu ngoặc kép quanh giá trị):
 
@@ -39,15 +55,15 @@ Script Properties (mỗi dòng là một thuộc tính riêng, không có dấu 
 | CLASS_WEB_PILOT_CLASSES | Một mã WW của lớp thử; danh sách phân tách bằng dấu phẩy. Chỉ dùng ALL sau nghiệm thu |
 | CLASS_WEB_LIST_SHEET | Xác nhận bảng phân công hiện hành: mặc định ClassList ở NTL, CL ở XVNT. Không dùng ClassList lịch sử của XVNT |
 | CLASS_WEB_LIST_START | Dòng đầu phân công, mặc định 13 |
-| CLASS_WEB_STAFF_COLUMNS | JSON cột theo số, đếm A=1. Ví dụ {"GV1":3,"GV2":4,"TA":5} **chỉ khi đã xác minh** C=GV1, D=GV2, E=TA. Nếu D là TA thì dùng {"GV1":3,"TA":4}. Không dự đoán cột TA |
+| CLASS_WEB_STAFF_COLUMNS | {"GV1":3,"GV2":4,"TA":[5,6]} cho C/D/E/F. TA:5 kiểu cũ vẫn hợp lệ nếu chỉ có cột E. Không khai báo trùng cột. |
 | CLASS_WEB_POLICY | Tùy chọn JSON theo mã lớp, ví dụ {"WW00001":{"dailyRequired":true,"zalo":false,"classType":"LARGE"}}. Đối chiếu ngoại lệ lớp trước khi mở |
 | CLASS_WEB_BRANCH_CODE | Mã ở registry ghi danh, mặc định WeWIN01 hoặc XVNT. Khác với nhãn NTL/XVNT của báo cáo |
 | CLASS_WEB_ZALO_ID | Chỉ cho SEND: ID bảng trung tâm có CONTACTS, registry, hàng chờ, bảng đối chiếu lớp, log và biên nhận |
-| CLASS_WEB_ATTENDANCE_ID | Chỉ cho SEND: ID bảng Attendance có ATTENDANCE_LOG và tab Tutor nếu áp dụng |
-| CLASS_WEB_PORTAL_URL / CLASS_WEB_PORTAL_SECRET | Hai thuộc tính riêng cho API đồng bộ Parent Portal của đúng môi trường, URL HTTPS kết thúc bằng /api/index.php |
-| CLASS_WEB_OFFICE_MAIL / CLASS_WEB_OFFICE_TO | Hai thuộc tính riêng. Mặc định không gửi; chỉ bật ON khi xác nhận danh sách email Office nội bộ của WeWIN, cách nhau bằng dấu phẩy |
+| CLASS_WEB_OFFICE_MAIL | Tùy chọn ON sau duyệt. Chỉ gửi nếu WEWIN_MINIMOCK_OFFICE_MAIL của WeWINLIB cũng bật cho lớp. Dùng địa chỉ trong mẫu thư viện. |
 
-Chạy **classWebPreview** trước. Hàm chỉ đọc theo cấu hình và in số lớp / lớp có phân công. Xác minh cột A mã lớp, B tên lớp, cột GV/TA, link J ở master và đúng folder. Chạy **classWebInstall** ở READ_ONLY để tạo một trigger classWebTick mỗi phút trong project mới. Mở lớp trên web, chờ Connector đọc dữ liệu. Đối chiếu ít nhất một lớp NTL và một lớp XVNT, gồm vai trò thực tế, lịch, mã học viên, các ô điểm và tiêu chí nhận xét. Đổi chế độ bằng Script Properties khi được duyệt; không thay trigger cũ.
+Không thêm CLASS_WEB_PORTAL_URL, CLASS_WEB_PORTAL_SECRET, CLASS_WEB_OFFICE_TO hoặc CLASS_WEB_ATTENDANCE_ID. Dùng cấu hình của WeWINLIB; kiểm tra kỹ môi trường của thư viện và bảng Zalo trước khi bật SEND. Không thử SEND với thư viện trỏ tới Portal thật.
+
+Nếu chỉ muốn kiểm tra tại chỗ thay vì khởi động, chạy **classWebPreview**. Đối chiếu ít nhất một lớp NTL và một lớp XVNT, gồm vai trò thực tế, lịch, mã học viên, các ô điểm và tiêu chí nhận xét. Đổi chế độ bằng Script Properties và giới hạn server khi được duyệt; không thay trigger cũ.
 
 ## 3. Kiểm tra trước khi mở gửi
 
@@ -62,6 +78,6 @@ Chạy **classWebPreview** trước. Hàm chỉ đọc theo cấu hình và in s
 ## 4. Giao thức và kiểm thử
 
 - API đăng nhập /api/my-classes, /:id, /:id/history, /:id/status; PATCH draft, POST preview, publish, unlock và discard theo lớp. /api/admin/teaching-identities chỉ cho Admin. Mã lớp trên client không phải ID file. Các tab lịch sử chỉ đọc; không lấy thông tin liên hệ từ CONTACTS về lớp.
-- POST nội bộ sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
+- POST nội bộ pilot, sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
 - Migration class_web bổ sung bảng riêng. Cần theo dõi ClassSyncJob, ClassDelivery, ClassAuditLog và kiểm soát quyền truy cập dữ liệu. Giữ khóa, log và dữ liệu thử thực ngoài repo.
 - Kiểm thử: npm run typecheck, npm run lint, npm run test:session; node --import tsx --test docs/class-web/test.ts docs/class-web/test-readonly.ts docs/sale-pipeline/test-low-enrollment.ts docs/academic/test-academic.ts. Bài docs/class-web/test-db.ts chỉ sử dụng DB thử mới, rỗng, đã migrate, localhost cổng 56671, user classweb. Không chạy npm run build với URL production chỉ để kiểm tra vì có bước migrate deploy.

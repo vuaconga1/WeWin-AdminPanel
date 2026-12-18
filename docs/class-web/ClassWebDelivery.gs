@@ -162,24 +162,9 @@ function cwQueuePlan_(ctx) {
       if (test) {
         const [listening, reading, writing, speaking] = r.marks.map((x) => x || "Chưa có điểm"),
           classType = r.mocktest.classType;
-        const readingWriting = WW_buildFinalReadingWritingScore_(reading, writing, classType);
-        cwCheck_(
-          [listening, speaking, readingWriting].every((x) => x.length <= 30),
-          "Điểm vượt độ dài mẫu tin.",
-        );
-        hash = cwHash_({
-          templateId: "610048",
-          className,
-          studentId,
-          studentName,
-          phone,
-          recipient,
-          listening,
-          speaking,
-          readingWriting,
-          testKey: test.key,
-          classType,
-        });
+        hash = WeWINLIB.WW_classWebMessage({className, studentId, studentName, raw,
+          enabled:get("Bật gửi Zalo"), recipient, listening, reading, writing, speaking,
+          testKey:test.key, classType}).hash;
         row = [
           "READY_TO_SEND",
           className,
@@ -211,25 +196,11 @@ function cwQueuePlan_(ctx) {
           homework = lesson[3].trim(),
           generalComment = lesson[5].trim(),
           dayLabel = label;
-        const preview = WW_buildDailyZaloPreview_({
-          studentName,
-          dayLabel,
-          className,
-          baoBai: { lessonFocus, homework, generalComment },
-        });
-        hash = cwHash_({
-          dayLabel,
-          className,
-          studentId,
-          studentName,
-          parentName,
-          phone,
-          recipient,
-          lessonFocus,
-          homework,
-          generalComment,
-          preview,
-        });
+        const message = WeWINLIB.WW_classWebMessage({dayLabel, className, studentId,
+          studentName, parentName, raw, enabled:get("Bật gửi Zalo"), recipient,
+          lessonFocus, homework, generalComment});
+        const preview = message.preview;
+        hash = message.hash;
         row = [
           label,
           className,
@@ -258,6 +229,7 @@ function cwQueuePlan_(ctx) {
           c.profileId,
         ];
       }
+      cwCheck_(/^[a-f0-9]{32}$/.test(hash), "WeWINLIB chưa trả mã đối chiếu.");
       plan.push({ recipient: target, queue, mirror, row, hash, known: known.get(hash) });
     }
     return plan;
@@ -274,49 +246,14 @@ function cwQueueOne_(item) {
 }
 function cwOffice_(ctx) {
   if (ctx.cfg.get("OFFICE_MAIL") !== "ON") return { state: "SKIPPED", detail: "Theo cấu hình Office." };
-  const to = ctx.cfg.get("OFFICE_TO");
-  cwCheck_(
-    to && to.split(",").every((v) => /^[\w.+-]+@wewin\.edu\.vn$/i.test(v.trim())),
-    "Chưa xác minh người nhận Office.",
-  );
-  const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const subject = "[Mini/Mocktest] " + ctx.c.name + " · " + ctx.test.label;
-  const rows = ctx.recipients
-    .map(
-      (r) =>
-        "<tr><td>" +
-        esc(r.studentId) +
-        "</td><td>" +
-        esc(r.studentName) +
-        "</td>" +
-        r.marks
-          .map((v) => {
-            const n = AIFB_parseStrictMinitestScore_(v);
-            return (
-              "<td" +
-              (n && n.numerator / n.denominator < 0.5
-                ? ' style="color:#9f1239;background:#ffe4e6;font-weight:bold"'
-                : "") +
-              ">" +
-              esc(v || "—") +
-              "</td>"
-            );
-          })
-          .join("") +
-        "</tr>",
-    )
-    .join("");
-  MailApp.sendEmail({
-    to,
-    subject,
-    body: subject,
-    htmlBody:
-      "<h2>" +
-      esc(subject) +
-      '</h2><table border="1" cellpadding="7"><tr><th>Mã HV</th><th>Họ tên</th><th>L</th><th>R</th><th>W</th><th>S</th></tr>' +
-      rows +
-      "</table>",
-  });
+  const message = WeWINLIB.WW_classWebOffice(ctx.c.profileId, ctx.c.code, ctx.branch,
+    {key:ctx.test.key, label:ctx.test.label},
+    ctx.recipients.map(({studentId,studentName,marks,mocktest}) =>
+      ({studentId,studentName,marks,mocktest:{classType:mocktest.classType}})));
+  if (!message) return { state:"SKIPPED", detail:"WeWINLIB chưa bật mail Office." };
+  cwCheck_(message.to && message.to.split(",").every((v) => /^[\w.+-]+@wewin\.edu\.vn$/i.test(v.trim())),
+    "Chưa xác minh người nhận Office.");
+  MailApp.sendEmail({to:message.to, subject:message.subject, body:message.body, htmlBody:message.htmlBody});
   return { state: "SENT" };
 }
 function cwAudit_(ctx, results) {

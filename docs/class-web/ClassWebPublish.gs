@@ -26,6 +26,15 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
     f.cycle === b.cycle && (!isTest || test) && f.summary.zalo === (isTest || b.zalo),
     "Lớp hoặc kỳ đã thay đổi. Xem lại trước khi gửi.",
   );
+  cwCheck_(cfg.mode === "SEND" && cfg.bridge, "Chưa xác minh WeWINLIB.");
+  const policy = WeWINLIB.WW_classWebPolicy(c.profileId, c.code, cfg.branch, isTest);
+  cwCheck_(cwKey_(policy.name) === cwKey_(c.name) &&
+    (isTest || !b.zalo || policy.dailyZalo), "Tên lớp hoặc chính sách Zalo khác WeWINLIB.");
+  if (isTest) {
+    cwCheck_(!state.policy.classType || state.policy.classType === policy.classType,
+      "Mẫu bài kiểm tra không khớp WeWINLIB.");
+    state = {...state, policy: {...state.policy, classType: policy.classType}};
+  }
   const day = isTest ? "" : unit.slice(2),
     label = day.split("-").reverse().join("/");
   const now = new Date(pub.createdAt);
@@ -94,7 +103,7 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
     recipients,
     label,
     lesson,
-    test,
+    test: isTest ? test : null,
     pub,
     branch: cfg.branch,
     queueBranch,
@@ -185,47 +194,22 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
     for (const item of current) {
       const student = item.recipient.split(":")[0];
       step("ZALO", item.recipient, () => cwQueueOne_(item), true, group === student);
-      if (out.more) return;
+      if (blocked()) return;
       group = student;
     }
   } else if (!f.summary.zalo)
     step("ZALO", "CLASS", () => ({ state: "SKIPPED", detail: "Không thuộc nhóm Zalo." }));
   if (isTest) {
     step("EMAIL", "OFFICE", () => cwOffice_(context), true);
-    step("AUDIT", "CLASS", () => cwAudit_(context, done.concat(out.deliveries)), true);
+    if (!out.more) step("AUDIT", "CLASS", () => cwAudit_(context, done.concat(out.deliveries)), true);
   } else if (/TUTOR/i.test(c.name))
     step("AUDIT", "CLASS", () => cwTutor_(context, done.concat(out.deliveries)));
 }
 function cwTestRecord_(state, book, c, test, r, base, f) {
-  const cfg = book.getSheetByName("_Minitest_Config");
-  const configured =
-    cfg &&
-    cfg
-      .getDataRange()
-      .getDisplayValues()
-      .find((row) => cwKey_(row[0]) === "CLASS_TYPE");
-  const type =
-    state.policy.classType ||
-    (configured && cwKey_(configured[1])) ||
-    (/TUTOR/i.test(c.name)
-      ? "LARGE"
-      : /KIDS|STARTERS|MOVERS|FLYERS/i.test(c.name)
-        ? "SMALL"
-        : /KET|GRAMMAR|IELTS/i.test(c.name)
-          ? "LARGE"
-          : "");
+  const type = state.policy.classType;
   cwCheck_(["SMALL", "LARGE"].includes(type), "Không nhận diện được mẫu lớp.");
   const scores = test.skills.map((_, j) => cwText_(f.values[f.unit + ":" + j + ":" + r.code]));
   if (scores.length === 3) scores.splice(2, 0, "");
-  cwCheck_(
-    scores.some(Boolean) && scores.every((s) => !s || AIFB_parseStrictMinitestScore_(s)),
-    "Điểm không hợp lệ.",
-  );
-  // WeWINLIB hashes the normalized score, including decimal commas as dots.
-  scores.forEach((s, i) => {
-    if (s) scores[i] = AIFB_parseStrictMinitestScore_(s).display;
-  });
-  cwCheck_(type !== "SMALL" || !scores[1] || !scores[2], "Lớp nhỏ có cả R và W.");
   const entry = {
     classType: type,
     className: c.name,
@@ -240,47 +224,11 @@ function cwTestRecord_(state, book, c, test, r, base, f) {
     ..."CDEFGHI".split("").map((k) => f.values["F:" + k + ":" + r.code] || ""),
   ];
   cwCheck_(rowData[7].trim() && rowData[8].trim(), "Thiếu H và I.");
-  const reportText = AIFB_buildParentTestReport_({
-    rowData,
-    studentName: r.name,
-    improvement: rowData[7],
-    overview: rowData[8],
-    selectedEntry: entry,
-  });
-  const names = ["Listening", "Reading", "Writing", "Speaking"];
-  if (type === "SMALL") names[1] = names[2] = "Reading & Writing";
-  const skillScores = scores.flatMap((score, i) => (score ? [{ label: names[i], score }] : []));
-  const average =
-    Math.round(
-      (skillScores.reduce((sum, x) => sum + AIFB_parseStrictMinitestScore_(x.score).value, 0) * 100) /
-        skillScores.length,
-    ) / 100;
-  const mocktest = {
-    testUid: test.id,
-    testKey: test.key,
-    testName: c.name + " — " + test.label,
-    testLabel: test.label,
-    classId: c.profileId,
-    classSpreadsheetId: c.profileId,
-    className: c.name,
-    classType: type,
-    displayOrder: test.index,
-    average,
-    scores: skillScores.map((x) => x.score),
-    skillScores,
-    feedbackText: reportText,
-    source: "MINITEST_LIVE",
-  };
-  return { ...base, reportText, mocktest, mocktests: [mocktest], marks: scores };
+  return WeWINLIB.WW_classWebTestRecord(c.profileId, base,
+    { ...entry, testUid: test.id, testKey: test.key, index: test.index }, rowData);
 }
 function cwPortal_(ctx) {
-  const { cfg, c, book, recipients, test, label, lesson, pub, branch } = ctx;
-  const url = cfg.get("PORTAL_URL"),
-    key = cfg.get("PORTAL_SECRET");
-  cwCheck_(
-    /^https:\/\/[\w.-]+\/api\/index\.php$/.test(url) && key.length >= 32,
-    "Thiếu cấu hình Portal.",
-  );
+  const { c, book, recipients, test, label, lesson, pub, branch } = ctx;
   const payload = {
     action: test ? "sync_minitest_bundle" : "sync_daily_bundle",
     schemaVersion: 1,
@@ -298,7 +246,7 @@ function cwPortal_(ctx) {
         .join(" + "),
       rawTitle: book.getSheetByName("DiemDanh").getRange("C1").getDisplayValue(),
     },
-    students: recipients.map(({ marks, clearDaily, ...r }) => r),
+    students: recipients.map(({ marks, clearDaily, readingWriting, ...r }) => r),
     idempotencyKey: "CLASSWEB|" + pub.id,
   };
   if (!test) {
@@ -317,21 +265,7 @@ function cwPortal_(ctx) {
       teacherNote: lesson[5],
     };
   }
-  const raw = JSON.stringify(payload),
-    timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = cwHex_(
-    Utilities.computeHmacSha256Signature(timestamp + "\n" + raw, key, Utilities.Charset.UTF_8),
-  );
-  const res = UrlFetchApp.fetch(url, {
-    method: "post",
-    contentType: "application/json",
-    headers: { "X-WEW-Sync-Timestamp": timestamp, "X-WEW-Sync-Signature": signature },
-    payload: raw,
-    muteHttpExceptions: true,
-    followRedirects: false,
-  });
-  cwCheck_(res.getResponseCode() === 200, "Portal không nhận yêu cầu.");
-  const result = JSON.parse(res.getContentText());
+  const result = WeWINLIB.WW_classWebPortal(payload);
   cwCheck_(
     result.ok && (result.duplicate || Number(result.synced) === recipients.length),
     "Portal chưa xác nhận đủ học viên.",
@@ -442,7 +376,7 @@ function cwStudent_(ctx, r) {
     ]);
     cwSet_(report.getRange(7, slot), t.testName);
     const [l, rd, w, s] = r.marks;
-    const rw = t.classType === "SMALL" ? rd || w : AIFB_formatProfileReadingWriting_(rd, w);
+    const rw = r.readingWriting;
     [l, rw, s].forEach((score, i) => cwSet_(report.getRange(9, slot + i), score));
     cwSet_(report.getRange(12, slot), r.reportText);
   } else {
@@ -489,7 +423,7 @@ function cwUpsert_(sheet, row) {
   } else cwAppend_(sheet, row);
 }
 function cwAttendance_(ctx) {
-  const ss = SpreadsheetApp.openById(ctx.cfg.get("ATTENDANCE_ID"));
+  const ss = SpreadsheetApp.openById(ctx.cfg.bridge.attendanceId);
   const prefix = ctx.label.split("/").reverse().join("") + "|" + ctx.c.code + "|";
   const log = cwSheet_(ss, "ATTENDANCE_LOG"),
     backup = ss.getSheetByName("backup");
@@ -566,7 +500,7 @@ function cwAppend_(sheet, row) {
   sheet.appendRow(row.map(cwLiteral_));
 }
 function cwTutor_(ctx, results) {
-  const sh = cwSheet_(SpreadsheetApp.openById(ctx.cfg.get("ATTENDANCE_ID")), "TUTOR_SUBMISSION_LOG");
+  const sh = cwSheet_(SpreadsheetApp.openById(ctx.cfg.bridge.attendanceId), "TUTOR_SUBMISSION_LOG");
   cwHeaders_(sh, [
     "Ngày học",
     "Chi nhánh",
