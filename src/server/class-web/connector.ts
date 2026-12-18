@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { classWebAllowsMode } from "@/lib/class-web-mode";
 import {
   boardSchema,
   staffSchema,
@@ -297,6 +298,8 @@ async function finish(tx: Db, branch: string, data: unknown) {
     where: { id: v.job, branch, lease: v.lease, state: "RUNNING", availableAt: { gt: new Date() } },
   });
   requireThat(j, "Stale lease");
+  requireThat(classWebAllowsMode(j.kind === "READ" ? "READ_ONLY" : j.kind === "WRITE" ? "WRITE" : "SEND"),
+    "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
   const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
   const pub = (j.payload as { publicationId?: string }).publicationId;
   requireThat(!v.more || j.kind === "PUBLISH", "Unexpected continuation");
@@ -387,6 +390,10 @@ async function finish(tx: Db, branch: string, data: unknown) {
 }
 
 export async function connector(branch: string, nonce: string, op: string, data: unknown) {
+  if (op === "sync" || op === "claim") {
+    const { mode } = z.object({ mode: modes }).parse(data);
+    requireThat(classWebAllowsMode(mode), "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
+  }
   return prisma.$transaction(
     async (tx) => {
       await lock(tx, branch);

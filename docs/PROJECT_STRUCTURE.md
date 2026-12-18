@@ -165,3 +165,5 @@ Chi tiết env theo feature: `.env.example`, [`SSO.md`](./SSO.md), docs trong `d
 - WeWIN Agent: `src/app/wewin-agent/page.tsx`, policy `src/lib/wewin-agent-access.ts`, config server `src/lib/wewin-agent-config.ts`; GPT theo role ACA/MARKETING/OFFICE (Sale), ADMIN xem tất cả. Telegram chỉ ACA/ADMIN. URL cấu hình bằng `WEWIN_AGENT_*`.
 
 Workspace cho mọi vai trò tạo dự án và công việc theo quyền CRUD trong `src/lib/page-access.ts`. Dịch vụ `src/lib/workspace/service.ts` lưu `createdById`, kiểm tra phạm vi sửa và tham chiếu dự án/công việc cha.
+
+Class Web giới hạn chế độ phía server qua `src/lib/class-web-mode.ts`, biến `CLASS_WEB_MAX_MODE` mặc định READ_ONLY. Guard được dùng ở dịch vụ lớp và Connector, độc lập với CRUD tài khoản.

@@ -208,6 +208,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - Migrations: `20261216090000_zalo_desk_campus_access` thêm index Desk; `20261216100000_add_marketing_role` bổ sung enum MARKETING. Chạy `prisma migrate deploy` trước khi tạo/chuyển tài khoản Marketing.
 - Kiểm thử: `node --conditions=react-server --import tsx scripts/test-wewin-agent.ts`.
 
+### Class Web chỉ đọc phía server
+
+`CLASS_WEB_MAX_MODE=READ_ONLY` là giới hạn server, mặc định đóng khi thiếu/sai cấu hình. API Connector từ chối mode WRITE/SEND và kết quả tác vụ vượt giới hạn. API lớp chặn các mutation và DTO trả quyền hiệu lực tương ứng. Khóa Connector mới tách riêng với khóa Academic/SSO; danh mục và học viên production lấy từ snapshot Academic hiện có. Không nạp dữ liệu mẫu khi triển khai production. Không đổi luồng đồng bộ hay hệ thống gửi cũ.
+
 ## 9. Anti-patterns (cấm)
 
 - `findMany` list không `select` / không `take` trên bảng lớn.

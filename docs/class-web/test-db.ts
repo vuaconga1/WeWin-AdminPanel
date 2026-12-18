@@ -12,6 +12,8 @@ async function check() {
   assert.equal(url.port, "56671");
   assert.equal(url.username, "classweb");
   assert.equal(await prisma.adminUser.count(), 0, "Requires a fresh empty QA database");
+  // SEND is enabled only in this disposable DB test, never inherited by production.
+  process.env.CLASS_WEB_MAX_MODE = "SEND";
   const [teacher, ta, other, admin] = await Promise.all(
     (["TEACHER", "TA", "TEACHER", "ADMIN"] as const).map((role, i) =>
       prisma.adminUser.create({

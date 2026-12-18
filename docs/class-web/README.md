@@ -1,6 +1,17 @@
 # Lớp của tôi: hướng dẫn bàn giao và chạy thử
 
-Nhánh review: **feat/teacher-class-profile**. Không deploy hoặc bật gửi thật chỉ vì build thành công. Sale đã có trong lịch sử nhánh; không cần cherry-pick Sale lần hai.
+Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợt production đầu chỉ đọc dữ liệu thật. Không bật ghi hoặc gửi vì build thành công.
+
+## Production chỉ đọc
+
+- API: `https://admin.wewin.edu.vn/api/internal/class-web`.
+- Server đặt `CLASS_WEB_MAX_MODE=READ_ONLY`. Thiếu hoặc sai giá trị cũng mặc định chỉ đọc. Sync/claim WRITE và SEND bị từ chối 403 trước transaction; các thao tác draft, preview, publish, unlock, discard cũng bị từ chối. Result của tác vụ WRITE/PUBLISH/VERIFY không được ghi nhận khi vượt giới hạn server.
+- DTO lớp trả chế độ hiệu lực READ_ONLY và tắt các quyền sửa/phát hành khi server khóa, kể cả khi bản ghi cũ lưu chế độ khác.
+- Dùng nguyên danh mục/roster từ bảng `wewin_academic_snapshot` mà hai dự án Academic đang đồng bộ. Không seed danh mục mẫu hoặc đổi URL, khóa, trigger của Academic, Apps Script cũ, Zalo hay Parent Portal.
+- Tạo hai khóa production mới CLASS_WEB_SECRET_NTL/XVNT, khác nhau và khác staging/Academic/Sale. Giao qua tệp riêng quyền 600 trên VPS và tệp cục bộ giới hạn người dùng. Không đưa giá trị vào Git hoặc chat.
+- Hai Connector mới cấu hình CLASS_WEB_MODE=READ_ONLY và dùng master/thư mục thật. Tài khoản chạy theo mã Connector trên main hiện là `wewineduca@gmail.com`.
+- Danh sách Lớp của tôi chỉ xuất hiện sau khi Connector gửi phân công hợp lệ. Web không tự suy đoán phân công GV/TA từ tên giáo viên trong Academic.
+- Backup database trước migrate deploy. Không cần thêm migration cho biến chế độ. Chỉ thay CLASS_WEB_MAX_MODE khi có phê duyệt rõ ràng cho giai đoạn khác.
 
 ## 1. Cộng sự quản lý web
 
@@ -53,4 +64,4 @@ Chạy **classWebPreview** trước. Hàm chỉ đọc theo cấu hình và in s
 - API đăng nhập /api/my-classes, /:id, /:id/history, /:id/status; PATCH draft, POST preview, publish, unlock và discard theo lớp. /api/admin/teaching-identities chỉ cho Admin. Mã lớp trên client không phải ID file. Các tab lịch sử chỉ đọc; không lấy thông tin liên hệ từ CONTACTS về lớp.
 - POST nội bộ sync, claim, result dùng X-Class-Branch, X-Class-Time (Unix giây), X-Class-Nonce và X-Class-Signature (HMAC-SHA256 hex của branch, action, time, nonce, raw body phân tách bằng ký tự xuống dòng). Không dùng lại nonce. Không ghi raw body vào log.
 - Migration class_web bổ sung bảng riêng. Cần theo dõi ClassSyncJob, ClassDelivery, ClassAuditLog và kiểm soát quyền truy cập dữ liệu. Giữ khóa, log và dữ liệu thử thực ngoài repo.
-- Kiểm thử: npm run typecheck, npm run lint, npm run test:session; node --import tsx --test docs/class-web/test.ts docs/sale-pipeline/test-low-enrollment.ts docs/academic/test-academic.ts. Bài docs/class-web/test-db.ts chỉ sử dụng DB thử mới, rỗng, đã migrate, localhost cổng 56671, user classweb. Không chạy npm run build với URL production chỉ để kiểm tra vì có bước migrate deploy.
+- Kiểm thử: npm run typecheck, npm run lint, npm run test:session; node --import tsx --test docs/class-web/test.ts docs/class-web/test-readonly.ts docs/sale-pipeline/test-low-enrollment.ts docs/academic/test-academic.ts. Bài docs/class-web/test-db.ts chỉ sử dụng DB thử mới, rỗng, đã migrate, localhost cổng 56671, user classweb. Không chạy npm run build với URL production chỉ để kiểm tra vì có bước migrate deploy.

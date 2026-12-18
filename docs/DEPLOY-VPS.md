@@ -97,3 +97,7 @@ Smoke: open `/zalo` while logged in — chip **Trực tiếp**; webhook inbound 
 Thông báo tiêu đề tab và âm thanh dùng namespace `/notices` trên cùng đường dẫn `/api/zalo/realtime`. Sau khi cập nhật `server.mjs`, khởi động lại tiến trình Node để nạp namespace. Kiểm tra bằng hai tài khoản khác nhau, tạo một IT Ticket và quan sát tab của người nhận sau khi đã tương tác với trang.
 
 **Local dev:** Zalo webhook URL is `NEXT_PUBLIC_ADMIN_ORIGIN` (usually production). Inbound OA messages will not hit `localhost` Socket.IO — use backup poll, or tunnel webhook to local, or test realtime on the VPS after deploy. Diagnostic: `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `panelRoomClients`, `entrypointHint`. Desk: `GET /api/zalo-desk/realtime-health` (same process requirement).
+
+## Class Web production chỉ đọc
+
+Giữ `CLASS_WEB_MAX_MODE=READ_ONLY` trong .env, dùng hai CLASS_WEB_SECRET_NTL/XVNT mới độc lập. Backup DB trước migrate deploy và kiểm tra chữ ký đúng cơ sở, chặn WRITE/SEND sau restart. Dùng danh mục Academic production có sẵn, không seed staging hoặc thay biến môi trường/URL của Academic, Zalo và Parent Portal. Xem [Class Web](class-web/README.md).

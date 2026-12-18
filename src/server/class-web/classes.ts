@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { classWebAllowsMode, effectiveClassWebMode } from "@/lib/class-web-mode";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
@@ -149,14 +150,14 @@ export async function detail(user: Actor, id: string) {
     roles: c.grants[user.id] || [],
     roster,
     manager: manages(user.role),
-    canPublish: canChangeClass(current, "create"),
-    canEdit: canChangeClass(current, "update"),
-    canDiscard: canChangeClass(current, "delete"),
+    canPublish: classWebAllowsMode("SEND") && canChangeClass(current, "create"),
+    canEdit: classWebAllowsMode("WRITE") && canChangeClass(current, "update"),
+    canDiscard: classWebAllowsMode("WRITE") && canChangeClass(current, "delete"),
     board,
     drafts,
     sessions,
     jobs,
-    mode: c.mode,
+    mode: effectiveClassWebMode(c.mode),
     issue:
       drafts.length < Object.keys(pending).length
         ? "Nháp cũ khác kỳ hoặc học viên đã chuyển. Nhờ Academic đối soát."
@@ -228,6 +229,8 @@ const request = z
   })
   .strict();
 export async function change(user: Actor, id: string, action: string, data: unknown) {
+  requireThat(classWebAllowsMode(action === "preview" || action === "publish" ? "SEND" : "WRITE"),
+    "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
   const input = request.parse(data),
     { unit } = input;
   requireThat(/^(NTL|XVNT)-WW\d+$/.test(id), "Không tìm thấy lớp.", 404);
