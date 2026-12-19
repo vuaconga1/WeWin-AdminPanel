@@ -31,6 +31,9 @@ import {
 } from "./access";
 
 const modes = z.enum(["READ_ONLY", "WRITE", "SEND"]);
+// V2 sets invalidAssignment before opening Drive. Its generic exception can
+// mean a transient outage; explicit validation failures require a new READ.
+const v2OpenError = "Không xử lý được lớp. IT kiểm tra kết nối, mẫu và quyền.";
 const item = z.object({
   code: z.string().regex(/^WW\d+$/),
   profileId: z.string().regex(/^[\w-]{25,100}$/),
@@ -122,6 +125,8 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
       profileId: true,
       mode: true,
       active: true,
+      readIssue: true,
+      readFailures: true,
       staff: true,
       grants: true,
       observedAt: true,
@@ -130,6 +135,7 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   const changed = new Set<string>();
   const byId = new Map(prior.map((row) => [row.id, row]));
   const owners = new Map(prior.map((row) => [row.profileId, row.id]));
+  let rechecks = 0;
   for (const row of v.classes) {
     const id = branch + "-" + row.code,
       master = masters.get(id);
@@ -151,13 +157,19 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
     const grants = asJson(resolve({ id, staff: row.staff }));
     if (old && (!isDeepStrictEqual(old.staff, row.staff) || !isDeepStrictEqual(old.grants, grants)))
       changed.add(id);
+    // Signed bootstrap has already opened and read the file. Ordinary sync
+    // verifies the folder but cannot certify a previously rejected workbook.
+    const invalid = old?.readIssue === "INVALID" || old?.readIssue === "RECHECK";
+    const recheck = invalid && !v.bootstrap;
+    if (recheck) rechecks++;
     const fields = {
       branch,
       code: row.code,
       profileId: row.profileId,
       staff: row.staff,
       grants,
-      active: true,
+      active: !recheck,
+      ...(invalid ? { readIssue: recheck ? "RECHECK" : "SOURCE" } : {}),
       observedAt,
       mode: v.mode,
     };
@@ -184,12 +196,29 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   await quarantine(tx, paused);
   // Sync advances the branch generation. A read from a previous generation
   // can no longer finish. Do not release a write or delivery on this path.
+  // A lost result can be superseded by sync before its seven-minute lease
+  // expires. Charge both cases, but never change an out-of-pilot assignment.
+  const interruptedReads = await tx.classSyncJob.findMany({
+    where: { branch, kind: "READ", state: "RUNNING", classId: { in: [...ids] } },
+    select: { classId: true },
+  });
+  for (const { classId } of interruptedReads) {
+    const row = byId.get(classId)!;
+    await tx.classAssignment.update({
+      where: { id: classId },
+      data: failedRead(
+        row.readFailures,
+        Date.now(),
+        v.bootstrap ? "SOURCE" : (row.readIssue ?? "SOURCE"),
+      ),
+    });
+  }
   await tx.classSyncJob.updateMany({
     where: { branch, kind: "READ", state: "RUNNING" },
     data: { state: "DONE", lease: null },
   });
   await tx.classWebRequest.update({ where: { branch }, data: { directoryAt: observedAt } });
-  return { ok: true, active: ids.size, rejected: [...rejected] };
+  return { ok: true, active: ids.size - rechecks, rejected: [...rejected] };
 }
 
 async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date | null) {
@@ -201,7 +230,7 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   const rows = await tx.classAssignment.findMany({
     where: {
       branch,
-      active: true,
+      OR: [{ active: true }, { readIssue: "RECHECK" }],
       observedAt: directoryAt,
       mode,
       ...(scope ? { code: { in: scope } } : {}),
@@ -209,6 +238,8 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
     select: {
       id: true,
       profileId: true,
+      active: true,
+      readIssue: true,
       openedAt: true,
       dataAt: true,
       retryReadAt: true,
@@ -228,7 +259,7 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   for (const j of expired) {
     if (j.kind === "READ") {
       const row = rows.find((r) => r.id === j.classId)!;
-      const failure = failedRead(row.readFailures);
+      const failure = failedRead(row.readFailures, Date.now(), row.readIssue ?? "SOURCE");
       await tx.classAssignment.update({ where: { id: row.id }, data: failure });
       row.retryReadAt = failure.retryReadAt;
     }
@@ -247,7 +278,7 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   let j = await tx.classSyncJob.findFirst({
     where: {
       branch,
-      classId: inScope,
+      classId: { in: rows.filter((r) => r.active).map((r) => r.id) },
       state: "PENDING",
       availableAt: { lte: now },
       kind: { in: kinds },
@@ -271,6 +302,12 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
     const eligible = rows.filter((row) => masters.get(row.id)?.profileId === row.profileId);
     const c = pickRead(eligible, (id) => masters.get(id)?.schedule, now, preload);
     if (!c) return { job: null };
+    // An old open must not turn a failed speculative preload into demand.
+    if (c.background)
+      await tx.classAssignment.updateMany({
+        where: { id: c.id, openedAt: { lt: new Date(now.getTime() - 240000) } },
+        data: { openedAt: null },
+      });
     j = await tx.classSyncJob.create({
       data: {
         classId: c.id,
@@ -297,7 +334,7 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   const grants = actorIds.length ? (await resolveGrants(tx))(c) : {};
   const managers = new Set<string>();
   let valid =
-    c.active &&
+    (c.active || (j.kind === "READ" && c.readIssue === "RECHECK")) &&
     master?.profileId === c.profileId &&
     Date.now() - c.observedAt.getTime() <= 900000 &&
     (j.kind === "READ" || c.mode === mode);
@@ -412,7 +449,7 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   );
   const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
   requireThat(
-    c.active &&
+    (c.active || (j.kind === "READ" && c.readIssue === "RECHECK")) &&
       c.branch === branch &&
       c.observedAt.getTime() === directoryAt.getTime() &&
       (!v.scope || v.scope.includes(c.code)),
@@ -427,12 +464,17 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   if (v.invalidAssignment) {
     requireThat(issue && !v.board && !v.deliveries, "Invalid assignment report");
     updates.active = false;
-    updates.lastReadAt = null;
-    updates.openedAt = null;
-    updates.dataAt = null;
+    const transient = j.kind === "READ" && issue === v2OpenError && c.readIssue !== "RECHECK";
+    Object.assign(updates, failedRead(c.readFailures, Date.now(), transient ? "SOURCE" : "INVALID"));
+    if (!transient) updates.lastReadAt = null;
   }
   if (v.board) {
     if (!issue) {
+      if (!c.active) {
+        const master = (await directory(tx, branch)).get(c.id);
+        requireThat(master?.profileId === c.profileId, "Class no longer verified");
+        updates.active = true;
+      }
       updates.snapshot = asJson(v.board);
       updates.lastReadAt = updates.dataAt = new Date();
       updates.readIssue = updates.retryReadAt = null;
@@ -450,7 +492,7 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   } else if (!pub) {
     issue = issue || "Không đọc được dữ liệu lớp.";
     updates.dataAt = null;
-    if (j.kind !== "READ") updates.openedAt = null;
+    if (j.kind !== "READ" && !v.invalidAssignment) updates.openedAt = null;
   }
   if (pub) {
     const prior = await tx.classDelivery.findMany({
@@ -507,7 +549,8 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
     },
   });
   if (j.kind === "READ") {
-    if (issue && !v.invalidAssignment) Object.assign(updates, failedRead(c.readFailures));
+    if (issue && !v.invalidAssignment)
+      Object.assign(updates, failedRead(c.readFailures, Date.now(), c.readIssue ?? "SOURCE"));
   } else if (j.kind !== "VERIFY" || issue) updates.issue = issue;
   if (Object.keys(updates).length)
     await tx.classAssignment.update({ where: { id: c.id }, data: updates });

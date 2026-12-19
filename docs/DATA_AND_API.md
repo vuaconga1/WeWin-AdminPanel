@@ -210,7 +210,7 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ### Class Web chỉ đọc phía server
 
-Migration bổ sung 20261218180000_class_read_cache: lastReadAt lưu mốc bản đọc tốt, readIssue/readFailures/retryReadAt tách lỗi đọc khỏi phát hành. Khi lỗi nguồn, chỉ READ_ONLY có thể hiển thị bản cũ sau khi kiểm tra lại quyền, mã lớp, file và roster. Không dùng bản cũ để ghi. Khi xác minh thất bại, ẩn lớp, xóa mốc đã xác minh và ngừng cấp quyền.
+Migration bổ sung 20261218180000_class_read_cache: lastReadAt lưu mốc bản đọc tốt, readIssue/readFailures/retryReadAt tách lỗi đọc khỏi phát hành. Khi lỗi nguồn, chỉ READ_ONLY có thể hiển thị bản cũ sau khi kiểm tra lại quyền, mã lớp, file và roster. Không dùng bản cũ để ghi. invalidAssignment ẩn lớp ngay; riêng lỗi mở file chung của V2 giữ mốc đọc tốt nhưng chỉ cho dùng sau khi đối chiếu lại danh mục và phân công. Lỗi xác minh rõ ràng xóa mốc, giữ lớp ngoài danh sách trong lúc RECHECK cho tới khi đọc lại thành công hoặc khởi động đã xác minh (không phục hồi bản cũ). Tác vụ READ mất phản hồi cũng chịu lịch thử lại 5/15/60 phút, độc lập với thời hạn ưu tiên lớp đang mở.
 
 GET /api/my-classes bổ sung rank, start, end, lastDay, needsCheck, readState, validUntil; chi tiết trả days, accessUntil, retryAt và số đã xác nhận. Trạng thái đọc suy ra từ lần đọc, lỗi và tác vụ đang chạy. GET /api/my-classes/:id/history?section=calendar trả các ngày có dữ liệu lưu, thêm day=YYYY-MM-DD để lấy điểm danh/Daily/báo bài và roster kỳ cũ. section=feedback dùng period là ID bản phát hành kiểm tra của đúng lớp; chỉ trả nhận xét H/I của bản đó. Không dùng Feedback hiện tại cho quá khứ. Mọi yêu cầu phải qua access, không cache chung.
 

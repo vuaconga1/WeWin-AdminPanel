@@ -16,6 +16,7 @@ import {
 import { dayVN, lessonFields, type Board, type Roster } from "@/lib/class-web";
 import {
   asDate,
+  combineDay,
   defaultDay,
   emptyDay,
   foldText,
@@ -536,13 +537,15 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
   const day = chosen || defaultDay(data.schedule, dates, today);
   const previous = dates.filter((d) => d < day).at(-1),
     next = dates.find((d) => d > day);
-  const historic = old.includes(day) && !live[day];
+  const historic = old.includes(day);
   const past = usePart<Calendar>(
     historic && tab <= 3 ? historyUrl + "?section=calendar&day=" + day : "",
     reload,
   );
   const included = roster.filter((r) => board?.members.includes(r.code));
-  const session = historic ? past.value?.session : live[day] || emptyDay(included);
+  const session = historic
+    ? combineDay(live[day], past.value?.session)
+    : live[day] || emptyDay(included);
   const hours = slots(data.schedule, day);
   const open = (i: number) => {
     if (session && board && archived.value) setDay(day);
@@ -556,7 +559,8 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
   const todayHasClass = slots(data.schedule, today).length > 0;
   const closest = day !== today && !todayHasClass && day === dates.at(-1);
   const loadingArchive = tab <= 3 && !chosen && !todayHasClass && !data.days.length && !archived.value;
-  const waiting = historic ? past.notice : loadingArchive ? archived.notice : null;
+  const waiting = historic && !live[day] ? past.notice : loadingArchive ? archived.notice : null;
+  const checkingSaved = historic && live[day] && tab <= 3 && !past.value;
   const missing = (!historic && !live[day]) || (historic && !attending);
   useEffect(() => {
     if (!chosen && board && archived.value) setDay(day);
@@ -654,7 +658,9 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
                 </strong>
               ))}
             {closest && <small>Buổi gần nhất có dữ liệu</small>}
-            {historic && <small>Danh sách tại thời điểm lưu</small>}
+            {historic && (
+              <small>{live[day] ? "Buổi học có dữ liệu lưu" : "Danh sách tại thời điểm lưu"}</small>
+            )}
           </div>
           <div className={v.actions}>
             <button
@@ -718,6 +724,7 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
         {archived.value?.partial && tab !== 4 && tab !== 5 && (
           <p className={v.notice}>Một số kỳ lưu chưa đọc được. Hãy liên hệ Học vụ nếu thiếu buổi học.</p>
         )}
+        {checkingSaved && past.notice}
         {tab === 6 ? (
           <>
             {archived.notice}
@@ -759,7 +766,11 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
                         : scored + "/" + count + " đã có điểm",
                     "Xem điểm",
                   ],
-                  ["Báo bài", lesson ? "Đã có nội dung" : "Chưa có nội dung", "Xem báo bài"],
+                  [
+                    "Báo bài",
+                    lesson ? "Đã có nội dung" : checkingSaved ? "Chưa đủ dữ liệu" : "Chưa có nội dung",
+                    "Xem báo bài",
+                  ],
                 ].map(([title, value, action], i) => (
                   <button key={i} onClick={() => open(i + 1)}>
                     <span>{title}</span>

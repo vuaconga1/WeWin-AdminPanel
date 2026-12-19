@@ -17,6 +17,11 @@ test("backoff grows to one hour; opening a class cannot bypass it", () => {
       undefined,
     );
     assert.equal(pickRead([row], () => "", failure.retryReadAt, true)?.id, "A");
+    assert.equal(pickRead([row], () => "", failure.retryReadAt, false)?.background, false);
+    assert.equal(
+      pickRead([{ ...row, openedAt: null }], () => "", failure.retryReadAt, false),
+      undefined,
+    );
   }
 });
 

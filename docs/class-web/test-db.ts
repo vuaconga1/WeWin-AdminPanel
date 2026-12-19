@@ -158,6 +158,12 @@ async function check() {
   const ntl = async () => (await listClasses(ta)).rows.find((c) => c.id === id)!;
   assert.equal((await ntl()).pendingAttendance, 1);
   assert.equal((await ntl()).hasLesson, true);
+  for (const valid of [false, true]) {
+    const values = { [unit + ":lesson:0"]: "#REF!", [unit + ":lesson:1"]: valid ? "Test" : "" };
+    await prisma.classAssignment.update({ where: { id }, data: { snapshot: { ...board, values } } });
+    assert.equal((await ntl()).hasLesson, valid);
+  }
+  await prisma.classAssignment.update({ where: { id }, data: { snapshot: board } });
   const edit = (value: string) => ({
     cycle: "test",
     unit,
@@ -250,7 +256,16 @@ async function check() {
   await assert.rejects(status(ta, id, new URLSearchParams()));
   await call("sync", { mode: "SEND", at: Date.now(), classes: [{ ...mock, staff }] });
   await assert.rejects(change(admin, id, "draft", edit("Vắng")));
-  await prisma.classAssignment.update({ where: { id }, data: { dataAt: new Date(), issue: null } });
+  await assert.rejects(detail(teacher, id));
+  await prisma.classAssignment.update({
+    where: { id },
+    data: { retryReadAt: new Date(0), openedAt: new Date(0) },
+  });
+  const verified = await call("claim", { mode: "SEND" });
+  assert.equal(verified.kind, "READ");
+  await assert.rejects(detail(teacher, id));
+  await finish(verified, { board });
+  assert.equal((await detail(teacher, id)).board?.cycle, board.cycle);
   // Exercise the real signed routes with two classes on one campus, no external HTTP.
   process.env.CLASS_WEB_MAX_MODE = "READ_ONLY";
   const key = randomUUID();
@@ -363,6 +378,8 @@ async function check() {
   );
   // Same class, new generation: stale job may neither block nor overwrite its successor.
   await route("pilot", { ...pilot, at: ++stamp, classes: [first] });
+  assert.equal((await route("claim", ro)).job, null);
+  await prisma.classAssignment.update({ where: { id }, data: { retryReadAt: new Date(0) } });
   const replacement = await route("claim", ro);
   assert.equal(replacement.code, first.code);
   assert.notEqual(replacement.job, warm.job);
@@ -402,6 +419,67 @@ async function check() {
   assert.equal(restored.readProblem, false);
   assert.equal((await prisma.classAssignment.findUniqueOrThrow({ where: { id } })).readFailures, 0);
   console.log("PASS: scoped preload, rolling budget, release, cache, backoff and recovery");
+  delete process.env.CLASS_WEB_PRELOAD_NTL;
+  const openError = "Không xử lý được lớp. IT kiểm tra kết nối, mẫu và quyền.";
+  await prisma.classAssignment.update({ where: { id }, data: { dataAt: new Date(0) } });
+  const opening = await route("claim", ro);
+  await route("result", {
+    job: opening.job,
+    lease: opening.lease,
+    error: openError,
+    invalidAssignment: true,
+  });
+  await assert.rejects(detail(teacher, id), { status: 403 });
+  const unavailable = await prisma.classAssignment.findUniqueOrThrow({ where: { id } });
+  assert.deepEqual(unavailable.lastReadAt, restored.updatedAt);
+  assert.equal(unavailable.dataAt, null);
+  assert.equal(unavailable.readFailures, 1);
+  await route("sync", { ...ro, at: ++stamp, classes: [{ ...first, staff: staff.slice(0, 1) }, second] });
+  await assert.rejects(detail(ta, id), { status: 403 });
+  const fallback = await detail(teacher, id);
+  assert.equal(fallback.readState, "stale");
+  assert.equal(fallback.board?.cycle, board.cycle);
+  assert.equal((await route("claim", ro)).job, null);
+  const due = async () => {
+    await prisma.classAssignment.update({
+      where: { id },
+      data: { retryReadAt: new Date(0), openedAt: new Date(0) },
+    });
+    const read = await route("claim", ro);
+    assert.equal(read.code, first.code);
+    return read;
+  };
+  const lost = await due();
+  await prisma.classSyncJob.update({ where: { id: lost.job }, data: { availableAt: new Date(0) } });
+  await route("sync", { ...ro, at: ++stamp, classes: [first, second] });
+  assert.equal((await route("claim", ro)).job, null);
+  const delayed = await prisma.classAssignment.findUniqueOrThrow({ where: { id } });
+  assert.equal(delayed.readFailures, 2);
+  assert.ok(delayed.retryReadAt && delayed.retryReadAt.getTime() > Date.now() + 14 * 60000);
+  await route("result", { job: lost.job, lease: lost.lease, board }, 409);
+  for (const error of ["Archived", openError]) {
+    const bad = await due();
+    await route("result", { job: bad.job, lease: bad.lease, error, invalidAssignment: true });
+    await route("sync", { ...ro, at: ++stamp, classes: [first, second] });
+    await assert.rejects(detail(teacher, id), { status: 403 });
+  }
+  const finalRead = await due();
+  await route("result", { job: finalRead.job, lease: finalRead.lease, board });
+  assert.equal((await detail(teacher, id)).readState, "ready");
+  await prisma.classAssignment.update({ where: { id }, data: { dataAt: new Date(0) } });
+  const beforeBootstrap = await route("claim", ro);
+  await route("result", {
+    job: beforeBootstrap.job,
+    lease: beforeBootstrap.lease,
+    error: "Archived",
+    invalidAssignment: true,
+  });
+  const bootstrap = await route("pilot", { ...pilot, at: ++stamp, classes: [first] });
+  assert.equal(bootstrap.active, 1);
+  assert.equal((await detail(ta, id)).board, null, "bootstrap cannot resurrect a rejected board");
+  const afterBootstrap = await due();
+  await route("result", { job: afterBootstrap.job, lease: afterBootstrap.lease, board });
+  console.log("PASS: V2 transient open, lost result, inactive hard failures and demand retry");
   const archivedDay = new URLSearchParams({ day: "2025-04-03" });
   const record = {
     branch: "NTL",

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { readLabel } from "./reads";
-import { archiveDays, dateKey, liveDays, meeting, minuteVN } from "@/lib/class-sessions";
+import { archiveDays, dateKey, liveDays, meaningful, meeting, minuteVN } from "@/lib/class-sessions";
 import { classWebAllowsMode, effectiveClassWebMode } from "@/lib/class-web-mode";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -96,7 +96,7 @@ export async function listClasses(user: Actor) {
           locked: boolean | null;
           members: string[];
           attended: string[];
-          hasLesson: boolean;
+          lesson: string[];
           excluded: number;
           recent: string[];
         }[]
@@ -109,8 +109,8 @@ export async function listClasses(user: Actor) {
          (split_part(k,':',3)='att' AND a.snapshot->'attendance' ? v))) AS recent,
      ARRAY(SELECT code FROM jsonb_array_elements_text(a.snapshot->'members') AS m(code)
        WHERE a.snapshot->'attendance' ? (a.snapshot->'values'->>(${unit + ":att:"} || code))) AS attended,
-     EXISTS(SELECT FROM generate_series(0, ${lessonFields.length - 1}::int) AS i
-       WHERE btrim(a.snapshot->'values'->>(${unit + ":lesson:"} || i::text)) <> '') AS "hasLesson"
+     ARRAY(SELECT coalesce(a.snapshot->'values'->>(${unit + ":lesson:"} || i::text), '')
+       FROM generate_series(0, ${lessonFields.length - 1}::int) AS i) AS lesson
    FROM "ClassAssignment" a LEFT JOIN "ClassSession" s ON s."classId"=a.id AND s.unit=${unit}
    WHERE a.id IN (${Prisma.join(ids)}) AND a.snapshot IS NOT NULL AND COALESCE(a."dataAt",a."lastReadAt") IS NOT NULL`
     : [];
@@ -147,7 +147,7 @@ export async function listClasses(user: Actor) {
         locked: session?.locked ?? false,
         started: session?.locked != null,
         pendingAttendance: members?.filter((code) => !attended.has(code)).length ?? null,
-        hasLesson: session?.hasLesson ?? null,
+        hasLesson: session?.lesson.some(meaningful) ?? null,
       };
     }),
   };

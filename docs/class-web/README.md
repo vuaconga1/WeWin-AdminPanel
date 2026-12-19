@@ -11,6 +11,12 @@
 
 Kiểm thử bổ sung: `node --import tsx --test docs/class-web/test-reads.ts docs/class-web/test-view.ts`. Hướng dẫn dưới đây cho lần cài mới và các giai đoạn khác, không chạy lại khi đang dùng ALL.
 
+### Kiểm tra bản sửa sau review 50ca97a
+
+- Khi cùng ngày có Daily hiện tại và điểm danh/báo bài trong kỳ lưu, mở **Buổi học** và so với **Lịch sử**. Ghép theo ngày và mã học viên, ưu tiên ô hiện tại hợp lệ, không đưa cả danh sách hôm nay vào buổi cũ. Ô trống, dấu gạch và lỗi công thức như #REF! không được tính là báo bài.
+- Tắt cả hai công tắc tải trước khi kiểm tra retry theo yêu cầu. Tác vụ đọc do mở lớp vẫn được thử lại sau 5, 15 rồi 60 phút kể cả khi đã qua cửa sổ mở lớp 4 phút. Nếu mất phản hồi, ghi nhận lỗi khi phát hiện hết hạn hoặc khi lượt đồng bộ kế tiếp hủy tác vụ cũ. Không ép chạy lại ngay.
+- V2 có thể trả invalidAssignment cho cả lỗi mở file tạm thời. Luôn chặn lớp ngay; chỉ sau khi xác minh lại đúng mã, file, cơ sở và quyền qua đồng bộ mới được xem bản lưu cũ ở READ_ONLY. Nếu xác minh thực sự thất bại thì không dùng lại bản cũ. Không sửa Apps Script V2, không thêm migration ngoài 20261218180000_class_read_cache.
+
 ## Production chỉ đọc
 
 **Bản sửa phạm vi pilot:** Cập nhật cả server và file 01. Không cần migration hay thay file 02 cho bản sửa này. Chờ tác vụ đang chạy kết thúc, triển khai server trước rồi thay Connector. Giữ một Connector mỗi cơ sở. Khi đổi phạm vi, Connector tự đồng bộ lại trước khi nhận việc; không tự sửa CW_LAST_SCOPE. Lớp ngoài pilot không được nhận tác vụ, kể cả khi người khác đang mở lớp. Nếu nhật ký báo “Tác vụ ngoài phạm vi”, dừng lịch và kiểm tra phiên bản server, không ép gửi kết quả invalidAssignment.

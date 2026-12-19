@@ -24,7 +24,8 @@ export function pickRead(
     if (age < 55000) return [];
     const timetable = schedule(c.id);
     if (timetable === undefined) return [];
-    const foreground = !!c.openedAt && ms - c.openedAt.getTime() <= 240000;
+    // A requested retry outlives the four-minute foreground window.
+    const foreground = !!c.openedAt && (ms - c.openedAt.getTime() <= 240000 || !!c.retryReadAt);
     let rank = foreground ? (c.dataAt ? 1 : 0) : 6;
     if (!foreground && preload) {
       const slot = meeting(timetable, today, time);
@@ -37,10 +38,10 @@ export function pickRead(
   });
   return choices.sort((a, b) => a.rank - b.rank || b.age - a.age || a.id.localeCompare(b.id))[0];
 }
-export function failedRead(count: number, now = Date.now()) {
+export function failedRead(count: number, now = Date.now(), readIssue = "SOURCE") {
   return {
     readFailures: count + 1,
-    readIssue: "SOURCE",
+    readIssue,
     dataAt: null,
     retryReadAt: new Date(now + [5, 15, 60][Math.min(count, 2)] * 60000),
   };

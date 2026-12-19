@@ -2,6 +2,9 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
   archiveDays,
+  combineDay,
+  emptyDay,
+  meaningful,
   dateKey,
   defaultDay,
   liveDays,
@@ -9,6 +12,50 @@ import {
   foldText,
 } from "../../src/lib/class-sessions";
 import type { Board } from "../../src/lib/class-web";
+
+test("Daily alone cannot hide an archived roster, attendance or lesson on the same date", () => {
+  const frozen = emptyDay([
+    { code: "B", name: "An" },
+    { code: "A", name: "An" },
+  ]);
+  frozen.marks.B = "Vắng";
+  frozen.marks.A = "Đúng giờ";
+  frozen.daily.A = "3/5";
+  frozen.lesson = ["Unit 1", "Từ vựng cũ", "", "Bài 1"];
+  const current = emptyDay([
+    { code: "A", name: "An" },
+    { code: "C", name: "Mới" },
+  ]);
+  current.daily.A = "0/5";
+  const merged = combineDay(current, frozen)!;
+  assert.deepEqual(merged.roster, frozen.roster);
+  assert.equal(merged.daily.A, "0/5");
+  assert.equal(merged.marks.B, "Vắng");
+  assert.equal(merged.marks.A, "Đúng giờ");
+  assert.equal(merged.lesson[0], "Unit 1");
+  current.lesson[1] = "Từ vựng mới";
+  current.lesson[3] = "#REF!";
+  current.marks.A = "Đi trễ";
+  current.daily.C = "4,5/5";
+  const amended = combineDay(current, frozen)!;
+  assert.equal(amended.marks.A, "Đi trễ");
+  assert.deepEqual(amended.lesson, ["Unit 1", "Từ vựng mới", "", "Bài 1"]);
+  assert.deepEqual(
+    amended.roster.map((r) => r.code),
+    ["B", "A", "C"],
+  );
+  assert.equal(frozen.marks.A, "Đúng giờ");
+  assert.equal(frozen.daily.A, "3/5");
+  assert.equal(frozen.lesson[1], "Từ vựng cũ");
+  assert.equal(combineDay(undefined, frozen), frozen);
+  assert.equal(combineDay(current, null), current);
+});
+
+test("lesson placeholders and formula errors are not lesson content", () => {
+  const fields = [" #REF! ", "—", "-", "#N/A", "\t", "#DIV/0!"];
+  assert.equal(fields.some(meaningful), false);
+  assert.equal([...fields, "Ôn tập"].some(meaningful), true);
+});
 
 test("Vietnamese schedule, future sessions, bad cells and real zero scores", () => {
   const friday = "2026-12-18";

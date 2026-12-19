@@ -62,6 +62,31 @@ export type DayData = {
 export function emptyDay(roster: Roster = []): DayData {
   return { roster, marks: Object.create(null), daily: Object.create(null), lesson: [] };
 }
+
+// A rollover may have archived only part of a session. Keep the frozen roster,
+// adding only students with actual data for that day, never today's entire class.
+export function combineDay(live?: DayData, saved?: DayData | null): DayData | undefined {
+  if (!saved) return live;
+  if (!live) return saved;
+  const roster = new Map(saved.roster.map((student) => [student.code, student]));
+  for (const student of live.roster) {
+    const code = student.code;
+    if (!roster.has(code) && (!saved.roster.length || live.marks[code] || live.daily[code]))
+      roster.set(code, student);
+  }
+  // The dated maps only contain validated, non-empty values. Lesson columns
+  // are sparse; replacing an entire array would drop fields from the backup.
+  const lesson = saved.lesson.slice();
+  live.lesson.forEach((value, i) => {
+    if (meaningful(value)) lesson[i] = value;
+  });
+  return {
+    roster: [...roster.values()],
+    marks: { ...saved.marks, ...live.marks },
+    daily: { ...saved.daily, ...live.daily },
+    lesson,
+  };
+}
 export function liveDays(board: Board, roster: Roster, today = dayVN()) {
   const days: Record<string, DayData> = {};
   const members = new Set(board.members);
@@ -97,7 +122,11 @@ export function archiveDays(records: { section: string; payload: unknown }[], to
       if (section === "lessons") {
         for (const [label, ...fields] of table.rows) {
           const day = dateKey(label);
-          if (day && day <= today && fields.some(meaningful)) (days[day] ??= emptyDay()).lesson = fields;
+          if (!day || day > today || !fields.some(meaningful)) continue;
+          const item = (days[day] ??= emptyDay());
+          fields.forEach((value, i) => {
+            if (meaningful(value)) item.lesson[i] = value;
+          });
         }
         continue;
       }
