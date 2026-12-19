@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type { API } from "zca-js";
 import { parseBackupMedia } from "../src/lib/zalo-desk/backup-media";
 import { enrichParsedLink } from "../src/lib/zalo-desk/link-preview";
-import { parseDeskMessageContent } from "../src/lib/zalo-desk/media-parse";
+import { parseDeskInbound, parseDeskMessageContent } from "../src/lib/zalo-desk/media-parse";
+import { deskIconFromZalo, deskLinkSnippet, isGenericLinkThumb, parseDeskMessageMeta } from "../src/lib/zalo-desk/message-meta";
 import { formatDeskMessageBody, splitDeskFileBody } from "../src/lib/zalo-desk/message-body";
 import { findStoreAttachment, groupAttachments, normalizeStoreItem, storePatch } from "../src/lib/zalo-desk/media-store";
 import { zaloBrowserPhotoUrl } from "../src/lib/zalo-desk/photo-url";
@@ -35,7 +36,7 @@ assert.deepEqual(parseBackupMedia(22, "", [], { fileName: "Bài tập.pdf", url:
   { body: "Bài tập.pdf", mediaType: "file", mediaUrl: file });
 assert.deepEqual(parseDeskMessageContent({ msgType: "chat.link", content: {
   title: "Tài liệu", href: link, thumb, msg: "Đọc giúp mình",
-} }), { body: "Đọc giúp mình\n" + link + "\nTài liệu", mediaUrl: link, mediaType: "link", thumbUrl: thumb });
+} }), { body: "Đọc giúp mình\n" + link + "\nTài liệu", mediaUrl: link, mediaType: "link", thumbUrl: thumb, meta: { link: { title: "Tài liệu" } } });
 assert.equal(parseDeskMessageContent({
   msgType: "chat.photo",
   content: { href: image + "1e" + image },
@@ -48,6 +49,69 @@ assert.equal(parseDeskMessageContent({
   content: `{"href":"${link}","thumb":"${thumb}"`,
 }).mediaType, "link");
 assert.equal(parseBackupMedia(38, link, [], {}).mediaUrl, link);
+
+const birthday = parseDeskInbound({
+  msgType: "chat.ecard",
+  content: {
+    title: "Sinh nhật",
+    description: "Hãy gửi lời chúc tốt đẹp!",
+    href: "https://example.org/birthday.jpg",
+    thumb: "https://example.org/birthday-thumb.jpg",
+    params: JSON.stringify({
+      actions: [{ data: { stickerList: [{ id: 12345, catId: 7, type: 1 }] } }],
+    }),
+  },
+  quote: { msg: "Tin gốc", globalMsgId: "9988", cliMsgId: "7766", uidFrom: "42", fromD: "Lan" },
+});
+assert.equal(birthday.mediaType, "ecard");
+assert.equal(birthday.body, "Hãy gửi lời chúc tốt đẹp!");
+assert.equal(birthday.mediaUrl, "https://example.org/birthday.jpg");
+assert.equal(birthday.meta?.ecard?.kind, "birthday");
+assert.equal(birthday.meta?.ecard?.stickerId, 12345);
+assert.equal(birthday.meta?.quote?.body, "Tin gốc");
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.location.new",
+  content: { latitude: 10.77, longitude: 106.69, description: "WeWIN" },
+}).mediaType, "location");
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.doodle",
+  content: { href: image },
+}).mediaType, "doodle");
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.recommended",
+  content: { contactUid: "555", title: "Minh", phone: "0901", qrCodeUrl: image },
+}).mediaType, "contact");
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.recommended",
+  content: { binBank: "9704", numAccBank: "012345", bankName: "VCB", nameAccBank: "WEWIN" },
+}).mediaType, "bank");
+assert.equal(parseBackupMedia(0, "", [JSON.stringify({
+  msgType: "chat.ecard",
+  description: "Hãy gửi lời chào để bắt đầu cuộc trò chuyện",
+  title: "đã đồng ý kết bạn",
+  href: image,
+})], {}).mediaType, "ecard");
+assert.equal(deskIconFromZalo("/-heart"), "HEART");
+assert.equal(deskIconFromZalo(":-(("), "CRY");
+assert.equal(deskIconFromZalo("/-rose"), "/-rose");
+assert.equal(parseDeskMessageMeta({ ecard: { kind: "birthday", title: "SN", description: "Chúc" } })?.ecard?.kind, "birthday");
+assert.equal(parseDeskMessageMeta({ link: { title: "WeWIN Admin Panel", description: "Unified admin hub" } })?.link?.title, "WeWIN Admin Panel");
+assert.equal(deskLinkSnippet({
+  body: "Unified admin hub for WeWIN learning products\nhttps://demopanel.wewin.edu.vn/login\nhttps://demopanel.wewin.edu.vn/login\ndạ link demo ạ\nWeWIN Admin Panel",
+  url: "https://demopanel.wewin.edu.vn/login",
+  link: { title: "WeWIN Admin Panel", description: "Unified admin hub for WeWIN learning products" },
+}), "dạ link demo ạ");
+assert.equal(isGenericLinkThumb("https://photo-link-talk.zadn.vn/photolinkv2/720/zlv21845dcfbf71797673933aHR0cHM6Ly9yZXMtemFsby56YWRuLnZuL3VwbG9hZC9tZWRpYS8yMDE5LzEwLzE1L2ZlZWRfdGh1bWJfbGlua19fMV9fMTU3MTEzMzEyMjc3OF85Mzc4MC5wbmc="), true);
+assert.equal(isGenericLinkThumb("https://example.org/cover.jpg"), false);
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.link",
+  content: {
+    title: "WeWIN Admin Panel",
+    description: "Unified admin hub for WeWIN learning products",
+    href: "https://demopanel.wewin.edu.vn/login",
+    msg: "https://demopanel.wewin.edu.vn/login\ndạ link demo ạ",
+  },
+}).meta?.link?.description, "Unified admin hub for WeWIN learning products");
 
 // A webchat or link envelope may carry an actual image alongside the text.
 assert.deepEqual(parseDeskMessageContent({

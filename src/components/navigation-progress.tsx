@@ -11,7 +11,7 @@ const STUCK_MS = 8000;
 
 /**
  * Thin bar pinned under the sticky site header. Starts on an in-app link
- * click (or back/forward) and completes when the App Router pathname changes.
+ * click (or back/forward) and completes when the path or query string changes.
  */
 export function NavigationProgress() {
   const pathname = usePathname();
@@ -20,17 +20,25 @@ export function NavigationProgress() {
   const runningRef = useRef(false);
   const startedAtRef = useRef(0);
   const pathnameRef = useRef(pathname);
+  const startKeyRef = useRef("");
   const trickleRef = useRef<number | null>(null);
   const hideRef = useRef<number | null>(null);
   const stuckRef = useRef<number | null>(null);
+  const urlWatchRef = useRef<number | null>(null);
 
   function clearTimers() {
     if (trickleRef.current != null) window.clearInterval(trickleRef.current);
     if (hideRef.current != null) window.clearTimeout(hideRef.current);
     if (stuckRef.current != null) window.clearTimeout(stuckRef.current);
+    if (urlWatchRef.current != null) window.clearInterval(urlWatchRef.current);
     trickleRef.current = null;
     hideRef.current = null;
     stuckRef.current = null;
+    urlWatchRef.current = null;
+  }
+
+  function urlKey() {
+    return window.location.pathname + window.location.search;
   }
 
   function reset() {
@@ -45,8 +53,10 @@ export function NavigationProgress() {
     runningRef.current = false;
     if (trickleRef.current != null) window.clearInterval(trickleRef.current);
     if (stuckRef.current != null) window.clearTimeout(stuckRef.current);
+    if (urlWatchRef.current != null) window.clearInterval(urlWatchRef.current);
     trickleRef.current = null;
     stuckRef.current = null;
+    urlWatchRef.current = null;
 
     const wait = Math.max(0, MIN_VISIBLE_MS - (Date.now() - startedAtRef.current));
     hideRef.current = window.setTimeout(() => {
@@ -62,8 +72,12 @@ export function NavigationProgress() {
     clearTimers();
     runningRef.current = true;
     startedAtRef.current = Date.now();
+    startKeyRef.current = urlKey();
     setVisible(true);
     setProgress(12);
+    urlWatchRef.current = window.setInterval(() => {
+      if (urlKey() !== startKeyRef.current) finish();
+    }, 50);
     trickleRef.current = window.setInterval(() => {
       setProgress((current) => {
         if (current >= 90) return current;
@@ -92,6 +106,7 @@ export function NavigationProgress() {
       if (target && target !== "_self") return;
       const href = anchor.getAttribute("href");
       if (!href || href.startsWith("#")) return;
+      if (anchor.getAttribute("data-nav-progress") === "off") return;
 
       let url: URL;
       try {

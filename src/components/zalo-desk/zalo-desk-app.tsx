@@ -22,6 +22,7 @@ import {
   Link2,
   Loader2,
   MessageSquare,
+  Palette,
   Paperclip,
   Phone,
   PhoneMissed,
@@ -45,7 +46,9 @@ import { DeskPollCard, useDeskPolls } from "./desk-poll";
 import { pollNotice, pollTimeline } from "@/lib/zalo-desk/polls";
 import { DeskImage, MediaLightbox, type LightboxItem, type MediaPreview } from "./desk-media";
 import { DeskMessageText } from "./desk-message-text";
+import { DeskQuoteBanner, DeskSpecialCard, isDeskCardType } from "./desk-special-card";
 import { DeskStickerPanel, type DeskSticker } from "./desk-sticker-panel";
+import { DeskOperatorProfileDialog } from "./desk-operator-profile-dialog";
 import { ZaloDaySeparator } from "@/components/zalo/zalo-day-separator";
 import { formatZaloDayLabel, zaloCalendarDayKey } from "@/lib/zalo/day-label";
 import {
@@ -62,13 +65,17 @@ import type {
   ZaloDeskAccountDto,
   ZaloDeskConversationDto,
   ZaloDeskMessageDto,
+  ZaloDeskTypingPayload,
 } from "@/lib/zalo-desk/realtime-events";
 import { canManageZaloDeskGrants } from "@/lib/zalo-desk/access-client";
+import { DESK_OPERATOR_COLORS, type DeskOperatorDto } from "@/lib/zalo-desk/operator-appearance";
 import {
+  listDeskAccountsForBranch,
   matchDeskAccountForBranch,
   type ZaloDeskBranchSlot,
 } from "@/lib/zalo-desk/branch-slot";
 import { formatDeskMessageBody, splitDeskFileBody } from "@/lib/zalo-desk/message-body";
+import { deskLinkSnippet } from "@/lib/zalo-desk/message-meta";
 import { invalidateCache, peekCache, setCache } from "@/lib/client-cache";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 
@@ -112,6 +119,8 @@ type Props = {
   canDelete?: boolean;
   /** Lock Desk to one campus nick slot (XVNT / NTL). */
   branchSlot?: ZaloDeskBranchSlot;
+  /** Hub tab is on screen. Hidden keep-alive panels pause backup polls. */
+  active?: boolean;
 };
 
 function formatConvTime(iso: string, preview?: string): string {
@@ -163,8 +172,27 @@ function isVisualMedia(mediaType: string | null | undefined): boolean {
     mediaType === "sticker" ||
     mediaType === "image" ||
     mediaType === "gif" ||
-    mediaType === "video"
+    mediaType === "video" ||
+    mediaType === "doodle"
   );
+}
+
+function zaloIdGte(left?: string | null, right?: string | null): boolean {
+  if (!left || !right || !/^\d+$/.test(left) || !/^\d+$/.test(right)) return false;
+  return BigInt(left) >= BigInt(right);
+}
+
+function outboundReceipt(
+  message: ZaloDeskMessageDto,
+  messages: ZaloDeskMessageDto[],
+  conversation: ZaloDeskConversationDto,
+): string | null {
+  if (message.direction !== "OUT" || message.recalled) return null;
+  const lastOut = [...messages].reverse().find((row) => row.direction === "OUT" && !row.recalled);
+  if (lastOut?.id !== message.id) return null;
+  if (zaloIdGte(conversation.peerSeenMsgId, message.zaloMsgId)) return "Đã xem";
+  if (zaloIdGte(conversation.peerDeliveredMsgId, message.zaloMsgId)) return "Đã nhận";
+  return "Đã gửi";
 }
 
 /** Pinned first (Zalo), then newest activity; id tie-break keeps order stable. */
@@ -240,7 +268,18 @@ function mergeMessageRows(
 ): ZaloDeskMessageDto[] {
   const map = new Map<string, ZaloDeskMessageDto>();
   for (const row of prev) map.set(row.id, row);
-  for (const row of incoming) map.set(row.id, row);
+  for (const row of incoming) {
+    const previous = map.get(row.id);
+    const operator = row.operator ?? previous?.operator;
+    const reactions = row.reactions ?? previous?.reactions;
+    const meta = row.meta ?? previous?.meta;
+    map.set(row.id, {
+      ...row,
+      operator,
+      reactions,
+      meta,
+    });
+  }
   return [...map.values()].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
 }
 
@@ -473,7 +512,7 @@ function MessageMedia({
   );
 }
 
-export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate = false, canEdit = false, canDelete = false }: Props) {
+export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate = false, canEdit = false, canDelete = false, active = true }: Props) {
   const isAdmin = canManageZaloDeskGrants(userRole);
   const [accounts, setAccounts] = useState<ZaloDeskAccountDto[]>([]);
   const [accountsReady, setAccountsReady] = useState(false);
@@ -484,12 +523,13 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
   const [messages, setMessages] = useState<ZaloDeskMessageDto[]>([]);
   const [text, setText] = useState("");
   const [replyQuote, setReplyQuote] = useState<ReplyQuote | null>(null);
+  const [operatorProfileOpen, setOperatorProfileOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<ZaloDeskMessageDto | null>(null);
   const [forwardTargets, setForwardTargets] = useState<Set<string>>(new Set());
-  const [messageReactions, setMessageReactions] = useState<
-    Record<string, DeskReactionIcon[]>
-  >({});
   const [msgActionBusy, setMsgActionBusy] = useState(false);
+  const [peerTyping, setPeerTyping] = useState<ZaloDeskTypingPayload | null>(null);
+  const typingSentAt = useRef(0);
+  const typingClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -535,12 +575,15 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
   const hadConvQueryRef = useRef(false);
   const dragDepthRef = useRef(0);
   const loadingOlderRef = useRef(false);
+  const hubActiveRef = useRef(active);
+  hubActiveRef.current = active;
+  const hubWasActive = useRef(active);
 
   const slotAccounts = useMemo(() => {
     if (!branchSlot) return accounts;
-    const matched = matchDeskAccountForBranch(accounts, branchSlot);
-    return matched ? accounts.filter((a) => a.id === matched.id) : [];
+    return listDeskAccountsForBranch(accounts, branchSlot);
   }, [accounts, branchSlot]);
+  const canAddAccount = Boolean(canCreate && isAdmin);
 
   const selectedAccount =
     (selectedAccountId
@@ -645,6 +688,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     setConversations([]);
     setSelectedConvId(null);
     setMessages([]);
+    setPeerTyping(null);
     setPanelPreference(null);
     setSenderAvatars({});
     setMemberAvatarSample([]);
@@ -848,7 +892,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
           stickToBottomRef.current = true;
         }
         applySenderAvatars(data?.senderAvatars);
-        refreshSidebarNotices();
+        if (data?.unreadCleared) refreshSidebarNotices();
       } finally {
         if (!soft) setMessagesLoading(false);
       }
@@ -953,7 +997,9 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
   useEffect(() => {
     if (!selectedAccountId || !accountOnline) return;
     const check = () => {
-      if (document.visibilityState === "visible") void refreshAccounts().catch(() => undefined);
+      if (hubActiveRef.current && document.visibilityState === "visible") {
+        void refreshAccounts().catch(() => undefined);
+      }
     };
     const timer = window.setInterval(check, syncPending ? 10_000 : 30_000);
     document.addEventListener("visibilitychange", check);
@@ -1058,7 +1104,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     );
     // Backup poll: DB only — never re-sync friends (prevents list reshuffle).
     const t = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+      if (!hubActiveRef.current || document.visibilityState !== "visible") return;
       void refreshConversations(selectedAccountId, {
         syncFriends: false,
       }).catch(() => undefined);
@@ -1068,15 +1114,37 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
   }, [selectedAccountId, selectedOwnId, accountOnline, expired, refreshConversations]);
 
   useEffect(() => {
+    const becameActive = active && !hubWasActive.current;
+    hubWasActive.current = active;
+    if (!becameActive) return;
+    void refreshAccounts().catch(() => undefined);
+    if (selectedAccountId && (accountOnline || expired)) {
+      void refreshConversations(selectedAccountId, { syncFriends: false }).catch(() => undefined);
+    }
+    if (selectedConvId) {
+      void refreshMessages(selectedConvId, { soft: true }).catch(() => undefined);
+    }
+  }, [
+    active,
+    refreshAccounts,
+    refreshConversations,
+    refreshMessages,
+    selectedAccountId,
+    accountOnline,
+    expired,
+    selectedConvId,
+  ]);
+
+  useEffect(() => {
     currentConversation.current = selectedConvId;
     setLightbox(null);
     setText("");
     setReplyQuote(null);
     setForwardMsg(null);
     setForwardTargets(new Set());
-    setMessageReactions({});
     setStickerOpen(false);
     setMessages([]);
+    setPeerTyping(null);
     clearPendingAttaches();
     setSenderAvatars({});
     setMemberAvatarSample([]);
@@ -1105,7 +1173,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     }, 15_000);
     // One more check after the 30-second store cache expires.
     const recheck = window.setTimeout(() => {
-      if (!missingGroupMedia.current || !groupId || document.visibilityState !== "visible") return;
+      if (!missingGroupMedia.current || !groupId || !hubActiveRef.current || document.visibilityState !== "visible") return;
       void refreshMessages(selectedConvId, { soft: true }).catch(() => undefined);
     }, 45_000);
     return () => {
@@ -1153,32 +1221,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     if (list) list.scrollTop = list.scrollHeight;
   }, [timeline, selectedConvId]);
 
-  useEffect(() => {
-    if (!selectedAccountId || selectedAccount?.status !== "PENDING_QR") return;
-    const controller = new AbortController();
-    const t = window.setInterval(() => {
-      void fetch(`/api/zalo-desk/accounts/${selectedAccountId}/qr`, {
-        credentials: "include",
-        signal: controller.signal,
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.account) {
-            setAccounts((prev) =>
-              prev.map(a => a.id === data.account.id && a.status === "PENDING_QR" ? data.account : a),
-            );
-          }
-          if (data.qrImageBase64) setQr(data.qrImageBase64);
-        })
-        .catch(() => undefined);
-    }, 2_000);
-    return () => {
-      controller.abort();
-      window.clearInterval(t);
-    };
-  }, [selectedAccountId, selectedAccount?.status]);
-
-  useZaloDeskSocket(selectedAccountId, selectedConvId, {
+  const deskSocketStatus = useZaloDeskSocket(selectedAccountId, selectedConvId, {
     onAccountStatus: (payload) => {
       const previous = accounts.find(a => a.id === payload.account.id);
       if (previous && previous.updatedAt > payload.account.updatedAt) return;
@@ -1220,8 +1263,12 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     },
     onConversationUpsert: (row) => {
       if (row.accountId !== selectedAccountId) return;
-      if (selectedAccount?.status !== "CONNECTED") return;
-      setConversations((prev) => mergeConversations(prev, [row]));
+      setConversations((prev) => {
+        const existing = prev.find((conversation) => conversation.id === row.id);
+        if (!accountOnline && !existing) return prev;
+        if (row.nickname !== existing?.nickname) invalidateCache(convCacheKey(row.accountId));
+        return mergeConversations(prev, [row]);
+      });
     },
     onConversationRemoved: (payload) => {
       if (payload.accountId !== selectedAccountId) return;
@@ -1237,6 +1284,13 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       invalidateCache(convCacheKey(payload.accountId));
     },
     onPollChange: polls.scheduleRefresh,
+    onTyping: (payload) => {
+      if (payload.conversationId !== selectedConvId) return;
+      if (payload.fromId && payload.fromId === selectedAccount?.zaloOwnId) return;
+      setPeerTyping(payload);
+      if (typingClearTimer.current) clearTimeout(typingClearTimer.current);
+      typingClearTimer.current = setTimeout(() => setPeerTyping(null), 4000);
+    },
     onMessageNew: (payload) => {
       if (payload.conversationId === groupId && pollNotice(payload.message.body)) polls.scheduleRefresh();
       if (selectedAccount?.status !== "CONNECTED") return;
@@ -1261,6 +1315,52 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       }
     },
   });
+
+  const qrEtagRef = useRef<{ accountId: string; tag: string } | null>(null);
+  const hasQr = Boolean(qr);
+  useEffect(() => {
+    if (!selectedAccountId || selectedAccount?.status !== "PENDING_QR") return;
+    const controller = new AbortController();
+    const delay = deskSocketStatus === "live" && hasQr ? 15_000 : 4_000;
+    let timer: number | undefined;
+    let loading = false;
+    async function pollQr() {
+      if (!hubActiveRef.current || document.visibilityState !== "visible" || controller.signal.aborted || loading) return;
+      loading = true;
+      try {
+        const known = qrEtagRef.current;
+        const res = await fetch(`/api/zalo-desk/accounts/${selectedAccountId}/qr`, {
+          credentials: "include",
+          cache: "no-store",
+          headers: hasQr && known?.accountId === selectedAccountId ? { "If-None-Match": known.tag } : undefined,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        const tag = res.headers.get("ETag");
+        if (tag && selectedAccountId) qrEtagRef.current = { accountId: selectedAccountId, tag };
+        if (data.account) {
+          setAccounts(prev => prev.map(account =>
+            account.id === data.account.id && account.status === "PENDING_QR" ? data.account : account));
+        }
+        if (data.qrImageBase64) setQr(data.qrImageBase64);
+      } catch {
+        // The next poll or Socket.IO will supply the status.
+      } finally {
+        loading = false;
+      }
+    }
+    if (!hasQr) timer = window.setTimeout(pollQr, 0);
+    const interval = window.setInterval(pollQr, delay);
+    document.addEventListener("visibilitychange", pollQr);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", pollQr);
+    };
+  }, [selectedAccountId, selectedAccount?.status, deskSocketStatus, hasQr]);
 
   async function createAccountForBranch(
     slot: ZaloDeskBranchSlot,
@@ -1294,6 +1394,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
         if (opts?.openPanel !== false && !showLoginGate) {
           setNickPanelOpen(true);
         }
+        if (canEdit) void startQr(created.id, { openPanel: opts?.openPanel });
       }
       return created;
     }
@@ -1398,7 +1499,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
 
       setBusy(true);
       setQr(null);
-      const qrRes = await fetch(`/api/zalo-desk/accounts/${accountId}/qr/start`, {
+      const qrRes = await fetch(`/api/zalo-desk/accounts/${accountId}/qr/start?reuse=1`, {
         method: "POST",
         credentials: "include",
       });
@@ -1533,11 +1634,12 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       }
       if (!res.ok) throw new Error(data.code || "SEND_FAILED");
       if (currentConversation.current !== selectedConvId) return true;
-      setMessages((prev) =>
-        prev.some((m) => m.id === data.message.id)
-          ? prev
-          : [...prev, data.message],
-      );
+      if (data.code === "SENT_AWAITING_SYNC") {
+        setError("Zalo đã nhận tin nhắn. Desk chưa lưu được bản sao, vui lòng kiểm tra hội thoại trước khi gửi lại.");
+        void refreshMessages(selectedConvId, { soft: true }).catch(() => undefined);
+      } else {
+        setMessages(prev => mergeMessageRows(prev, [data.message]));
+      }
       composerRef.current?.focus();
       return true;
     } catch (e) {
@@ -1567,7 +1669,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       msgId: m.zaloMsgId || "",
       cliMsgId: m.cliMsgId || m.zaloMsgId || "",
       fromId: m.fromId,
-      fromName: readableName(m.fromName) || (m.direction === "OUT" ? "Bạn" : "Thành viên"),
+      fromName: m.operator?.name || readableName(m.fromName) || (m.direction === "OUT" ? "Bạn" : "Thành viên"),
       body: preview.slice(0, 4000),
       sentAt: m.sentAt,
     };
@@ -1619,11 +1721,18 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       icon,
     });
     if (data?.ok !== true || data.icon !== icon) return;
-    setMessageReactions((prev) => {
-      const cur = prev[m.id] ?? [];
-      if (cur.includes(icon)) return prev;
-      return { ...prev, [m.id]: [...cur, icon].slice(-6) };
-    });
+    const ownId = selectedAccount?.zaloOwnId;
+    if (!ownId) return;
+    setMessages((prev) =>
+      prev.map((row) => {
+        if (row.id !== m.id) return row;
+        const others = (row.reactions ?? []).filter((reaction) => reaction.fromId !== ownId);
+        return {
+          ...row,
+          reactions: [...others, { icon, fromId: ownId, fromName: "Bạn" }],
+        };
+      }),
+    );
   }
 
   async function deleteMessage(m: ZaloDeskMessageDto) {
@@ -1637,12 +1746,6 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     });
     if (!data) return;
     setMessages((prev) => prev.filter((row) => row.id !== m.id));
-    setMessageReactions((prev) => {
-      if (!(m.id in prev)) return prev;
-      const next = { ...prev };
-      delete next[m.id];
-      return next;
-    });
   }
 
   async function undoMessage(m: ZaloDeskMessageDto) {
@@ -1653,7 +1756,22 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       cliMsgId: m.cliMsgId,
     });
     if (!data) return;
-    setMessages((prev) => prev.filter((row) => row.id !== m.id));
+    setMessages((prev) =>
+      prev.map((row) =>
+        row.id === m.id
+          ? {
+              ...row,
+              recalled: true,
+              body: "Tin nhắn đã được thu hồi",
+              mediaUrl: null,
+              mediaType: null,
+              thumbUrl: null,
+              meta: null,
+              reactions: [],
+            }
+          : row,
+      ),
+    );
   }
 
   async function pinMessage(m: ZaloDeskMessageDto) {
@@ -1739,11 +1857,15 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
         throw new Error(data.message || data.code || "SEND_MEDIA_FAILED");
       }
       const msg = data.message as ZaloDeskMessageDto;
+      if (currentConversation.current !== selectedConvId) {
+        if (localUrl) URL.revokeObjectURL(localUrl);
+        return true;
+      }
       if (localUrl) {
         setLocalMediaPreview((prev) => ({ ...prev, [msg.id]: localUrl }));
       }
       setMessages((prev) =>
-        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+        mergeMessageRows([msg], prev),
       );
       return true;
     } catch (e) {
@@ -1888,7 +2010,18 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     await sendText();
   }
 
-  async function sendSticker(sticker: DeskSticker) {
+  function notifyTyping() {
+    if (!selectedConvId || !canCreate) return;
+    const now = Date.now();
+    if (now - typingSentAt.current < 3000) return;
+    typingSentAt.current = now;
+    void fetch(`/api/zalo-desk/conversations/${selectedConvId}/typing`, {
+      method: "POST",
+      credentials: "include",
+    }).catch(() => undefined);
+  }
+
+  async function sendSticker(sticker: Pick<DeskSticker, "id" | "cateId" | "type">) {
     if (!selectedConvId) return;
     setBusy(true);
     setError(null);
@@ -1914,10 +2047,9 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       if (!res.ok) {
         throw new Error(data.message || data.code || "SEND_STICKER_FAILED");
       }
+      if (currentConversation.current !== selectedConvId) return;
       setMessages((prev) =>
-        prev.some((m) => m.id === data.message.id)
-          ? prev
-          : [...prev, data.message],
+        mergeMessageRows([data.message], prev),
       );
       setStickerOpen(false);
     } catch (e) {
@@ -1950,20 +2082,11 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     setQr(null);
     if (a.status === "PENDING_QR") {
       if (!showLoginGate) setNickPanelOpen(true);
-      void fetch(`/api/zalo-desk/accounts/${a.id}/qr`, {
-        credentials: "include",
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.qrImageBase64) setQr(data.qrImageBase64);
-          if (data.account) {
-            setAccounts((prev) =>
-              prev.map((x) => (x.id === data.account.id ? data.account : x)),
-            );
-          }
-        })
-        .catch(() => undefined);
     }
+  }
+
+  function applyOperatorProfile(operator: DeskOperatorDto) {
+    setMessages(rows => rows.map(row => row.operator?.id === operator.id ? { ...row, operator } : row));
   }
 
   if (!accountsReady) {
@@ -2000,6 +2123,8 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
           void startQr(a.id, { openPanel: false });
         }}
         onDismissError={() => setError(null)}
+        canAddAccount={canAddAccount}
+        onAddAccount={() => void createAccount({ openPanel: false })}
       />
     );
   }
@@ -2018,6 +2143,9 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
         } as CSSProperties
       }
     >
+      {canEdit && operatorProfileOpen ? (
+        <DeskOperatorProfileDialog onClose={() => setOperatorProfileOpen(false)} onSave={applyOperatorProfile} />
+      ) : null}
       {/* Zalo PC-like icon rail */}
       <aside className={`relative z-10 h-full min-h-0 w-[56px] shrink-0 flex-col items-center overflow-y-auto bg-[var(--zd-rail)] py-3 text-white ${tab === "chat" && selectedConv ? "hidden @min-[680px]:flex" : "flex"}`}>
         <div className="mb-5 grid h-10 w-10 place-items-center rounded-full bg-[var(--zd-blue)] text-sm font-bold tracking-tight shadow-sm">
@@ -2069,36 +2197,65 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
             ) : null}
             <Settings2 className="h-5 w-5" />
           </button>
+          {canEdit ? (
+            <button
+              type="button"
+              title="Hiển thị khi trả lời"
+              aria-label="Hiển thị khi trả lời"
+              aria-haspopup="dialog"
+              onClick={() => setOperatorProfileOpen(true)}
+              className="grid h-11 w-11 place-items-center rounded-xl text-white/75 transition hover:bg-white/10 hover:text-white"
+            >
+              <Palette className="h-5 w-5" />
+            </button>
+          ) : null}
         </nav>
 
         <div className="mt-auto flex flex-col items-center gap-2">
-          {(branchSlot ? slotAccounts : accounts).slice(0, 4).map((a) => (
+          {(branchSlot ? slotAccounts : accounts).map((a, index, list) => {
+            const showAdd = canAddAccount && index === list.length - 1;
+            return (
+              <div key={a.id} className="relative">
+                <button
+                  type="button"
+                  title={a.displayName || a.label}
+                  onClick={() => selectAccount(a)}
+                  className={`relative rounded-full ring-2 transition ${
+                    selectedAccountId === a.id
+                      ? "ring-white"
+                      : "ring-transparent opacity-80 hover:opacity-100"
+                  }`}
+                >
+                  <ZaloAvatar
+                    name={a.displayName || a.label}
+                    avatarUrl={a.avatarUrl}
+                    sizeClass="h-9 w-9"
+                    textClass="text-[10px]"
+                  />
+                  <span
+                    className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--zd-rail)] ${statusDotClass(a.status)}`}
+                  />
+                </button>
+                {showAdd ? (
+                  <button
+                    type="button"
+                    title="Thêm tài khoản"
+                    aria-label="Thêm tài khoản"
+                    disabled={busy}
+                    onClick={() => void createAccount()}
+                    className="absolute -right-1.5 -top-1.5 z-10 grid h-5 w-5 place-items-center rounded-full bg-white text-[var(--zd-blue)] shadow ring-2 ring-[var(--zd-rail)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-60"
+                  >
+                    <Plus className="h-3 w-3" strokeWidth={3} />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+          {canAddAccount && (branchSlot ? slotAccounts : accounts).length === 0 ? (
             <button
-              key={a.id}
               type="button"
-              title={a.displayName || a.label}
-              onClick={() => selectAccount(a)}
-              className={`relative rounded-full ring-2 transition ${
-                selectedAccountId === a.id
-                  ? "ring-white"
-                  : "ring-transparent opacity-80 hover:opacity-100"
-              }`}
-            >
-              <ZaloAvatar
-                name={a.displayName || a.label}
-                avatarUrl={a.avatarUrl}
-                sizeClass="h-9 w-9"
-                textClass="text-[10px]"
-              />
-              <span
-                className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--zd-rail)] ${statusDotClass(a.status)}`}
-              />
-            </button>
-          ))}
-          {!branchSlot ? (
-            <button
-              type="button"
-              title="Thêm nick"
+              title="Thêm tài khoản"
+              aria-label="Thêm tài khoản"
               disabled={busy}
               onClick={() => void createAccount()}
               className="grid h-9 w-9 place-items-center rounded-full bg-white/15 hover:bg-white/25"
@@ -2269,7 +2426,8 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
               {filteredConversations.map((c) => {
                 const active = selectedConvId === c.id;
                 const pinned = Boolean(c.pinned);
-                const latest = active ? messages.at(-1) : undefined;
+                const latestRow = messages.at(-1);
+                const latest = active && latestRow?.conversationId === c.id ? latestRow : undefined;
                 const author = latest?.direction === "OUT" ? "Bạn"
                   : latest && c.threadType === "GROUP"
                     ? readableName(mentions.byId.get(latest.fromId)?.displayName) || readableName(latest.fromName)
@@ -2277,9 +2435,13 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                 // Conversation summaries lack message IDs. Never infer a phone import after the last sync.
                 const mayBeImported = c.threadType === "USER" && selectedAccount?.lastPhoneSyncAt &&
                   c.updatedAt <= selectedAccount.lastPhoneSyncAt;
-                const preview = c.preview === "[Sticker]" ? "Sticker" : latest?.body === c.preview
-                  ? formatMessage(latest).display
-                  : formatDeskMessageBody(c.preview || "", mayBeImported ? "phone-sync" : undefined).display;
+                const linkPreview = latest?.mediaType === "link"
+                  ? deskLinkSnippet({ body: latest.body, url: latest.mediaUrl, link: latest.meta?.link })
+                  : "";
+                const preview = c.preview === "[Sticker]" ? "Sticker"
+                  : linkPreview || (latest?.body === c.preview
+                    ? formatMessage(latest).display
+                    : formatDeskMessageBody(c.preview || "", mayBeImported ? "phone-sync" : undefined).display);
                 return (
                   <li key={c.id}>
                     <button
@@ -2318,7 +2480,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-2">
                           <span className="truncate text-[13px] text-zinc-500">
-                            {author && latest?.body === c.preview ? author + ": " : ""}
+                            {author && (linkPreview || latest?.body === c.preview) ? author + ": " : ""}
                             {preview || (c.threadType === "GROUP" ? "Nhóm" : "Tin nhắn")}
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -2505,6 +2667,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                     const m = row.message;
                     const nearby = (other?: ZaloDeskMessageDto) =>
                       other && other.direction === m.direction && other.fromId === m.fromId &&
+                      other.operator?.id === m.operator?.id &&
                       Math.abs(Date.parse(m.sentAt) - Date.parse(other.sentAt)) < 300_000;
                     const prev = timeline[index - 1];
                     const next = timeline[index + 1];
@@ -2513,23 +2676,30 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                     const member = mentions.byId.get(m.fromId);
                     const sender = readableName(member?.displayName) || readableName(m.fromName) || "Thành viên";
                     const out = m.direction === "OUT";
+                    const operator = out ? m.operator : undefined;
+                    const color = operator ? DESK_OPERATOR_COLORS[operator.color] : null;
                     const file = m.mediaType === "file" ? splitDeskFileBody(m.body) : null;
                     const formattedBody = file ? formatDeskMessageBody(file.caption) : formatMessage(m);
-                    const isCallMsg = m.mediaType === "call" || (!m.mediaType && Boolean(formattedBody.call));
+                    const recalled = Boolean(m.recalled);
+                    const isCardMsg = !recalled && isDeskCardType(m.mediaType);
+                    const isCallMsg = !recalled && (m.mediaType === "call" || (!m.mediaType && Boolean(formattedBody.call)));
                     const visual = isVisualMedia(m.mediaType);
                     const localPreview = localMediaPreview[m.id] ?? null;
                     const hasMediaUrl = Boolean(m.mediaUrl || localPreview);
-                    const isMediaMsg = m.mediaType !== "link" &&
+                    const isMediaMsg = !recalled && m.mediaType !== "link" &&
                       (Boolean(m.mediaType) || hasMediaUrl || isCallMsg);
-                    const showText = Boolean(formattedBody.display) && !isCallMsg &&
+                    const showText = !recalled && !isCardMsg && Boolean(formattedBody.display) && !isCallMsg &&
                       !(isMediaMsg &&
                         /^\[(Sticker|Image|GIF|Video|media|File|Voice|Tin hệ thống)\]$/i.test(formattedBody.display));
-                    const bareMedia = visual && !showText && hasMediaUrl;
+                    const bareMedia = (visual && !showText && hasMediaUrl) || isCardMsg;
+                    const receipt = outboundReceipt(m, messages, selectedConv);
                     const bubbleChrome =
-                      bareMedia
+                      recalled
+                        ? "rounded-md border border-[#dce1e6] bg-white px-2.5 py-1.5 text-[#62738a]"
+                        : bareMedia
                         ? "bg-transparent p-0 shadow-none"
                         : out
-                          ? "rounded-md border border-[#c8def5] bg-[var(--zd-blue-bubble)] px-2.5 py-1.5 text-[#081c36]"
+                          ? `rounded-md border px-2.5 py-1.5 text-[#081c36] ${color?.bubble ?? "border-[#c8def5] bg-[var(--zd-blue-bubble)]"}`
                           : "rounded-md border border-[#dce1e6] bg-white px-2.5 py-1.5 text-[#081c36]";
                     return (
                       <Fragment key={m.id}>
@@ -2560,13 +2730,13 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                         >
                           <DeskMessageHover
                             outbound={out}
-                            canAct={accountOnline && !expired}
+                            canAct={accountOnline && !expired && !recalled}
                             canCreate={canCreate}
                             canEdit={canEdit}
                             canDelete={canDelete}
                             canPin={selectedConv.threadType === "USER"}
-                            canUndo={out}
-                            reactions={messageReactions[m.id] ?? []}
+                            canUndo={out && !recalled}
+                            reactions={m.reactions ?? []}
                             scrollRef={messagesScrollRef}
                             busy={msgActionBusy || busy}
                             onReply={() => {
@@ -2584,41 +2754,70 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                             onReact={(icon) => void reactToMessage(m, icon)}
                           >
                             <div className={`relative min-w-0 max-w-full text-[14px] leading-[1.45] ${bubbleChrome}`}>
+                              {operator && color ? (
+                                <div className={`mb-1 w-fit max-w-full break-words rounded px-1.5 py-0.5 text-[11px] font-semibold ${color.label}`}>
+                                  {operator.name}
+                                </div>
+                              ) : null}
                               {!out && groupId && first ? (
                                 <div className="mb-1 truncate text-[12px] text-[#52647c]">{sender}</div>
                               ) : null}
-                              {isCallMsg ? (
-                                <CallMessageCard
-                                  body={formattedBody.display || m.body}
-                                  outbound={out}
-                                />
-                              ) : isMediaMsg ? (
-                                <MessageMedia
-                                  mediaType={m.mediaType}
-                                  mediaUrl={m.mediaUrl}
-                                  body={file?.name ?? m.body}
-                                  localPreview={localPreview}
-                                  bare={bareMedia}
-                                  onPreview={(item) =>
-                                    setLightbox({ items: [item], index: 0 })
-                                  }
-                                />
-                              ) : null}
-                              {showText ? (
-                                <div
-                                  className={`whitespace-pre-wrap break-words ${
-                                    isMediaMsg && !isCallMsg ? "mt-1.5" : ""
-                                  }`}
-                                >
-                                  <DeskMessageText text={formattedBody.display} names={names}
-                                    link={m.mediaType === "link" ? m.mediaUrl : null}
-                                    image={m.mediaType === "link" ? m.thumbUrl : null} />
-                                </div>
-                              ) : null}
-                              {last ? (
+                              {recalled ? (
+                                <p className="italic">Tin nhắn đã được thu hồi</p>
+                              ) : (
+                                <>
+                                  {m.meta?.quote ? <DeskQuoteBanner quote={m.meta.quote} /> : null}
+                                  {isCallMsg ? (
+                                    <CallMessageCard
+                                      body={formattedBody.display || m.body}
+                                      outbound={out}
+                                    />
+                                  ) : isCardMsg && m.mediaType ? (
+                                    <DeskSpecialCard
+                                      mediaType={m.mediaType}
+                                      mediaUrl={m.mediaUrl}
+                                      thumbUrl={m.thumbUrl}
+                                      body={m.body}
+                                      meta={m.meta}
+                                      inbound={!out}
+                                      canSend={canCreate && accountOnline && !expired}
+                                      busy={busy}
+                                      onSendSticker={(sticker) => void sendSticker(sticker)}
+                                      onPreview={(url, title) =>
+                                        setLightbox({ items: [{ url, title, kind: "image" }], index: 0 })
+                                      }
+                                    />
+                                  ) : isMediaMsg ? (
+                                    <MessageMedia
+                                      mediaType={m.mediaType}
+                                      mediaUrl={m.mediaUrl}
+                                      body={file?.name ?? m.body}
+                                      localPreview={localPreview}
+                                      bare={bareMedia}
+                                      onPreview={(item) =>
+                                        setLightbox({ items: [item], index: 0 })
+                                      }
+                                    />
+                                  ) : null}
+                                  {showText ? (
+                                    <div
+                                      className={`whitespace-pre-wrap break-words ${
+                                        isMediaMsg && !isCallMsg ? "mt-1.5" : ""
+                                      }`}
+                                    >
+                                      <DeskMessageText text={formattedBody.display} names={names}
+                                        link={m.mediaType === "link" ? m.mediaUrl : null}
+                                        image={m.mediaType === "link" ? m.thumbUrl : null}
+                                        preview={m.mediaType === "link" ? m.meta?.link : null} />
+                                    </div>
+                                  ) : null}
+                                </>
+                              )}
+                              {last || receipt ? (
                                 <div className={`mt-1 w-fit text-[11px] ${bareMedia || m.mediaType === "sticker"
                                   ? "rounded-full bg-black/25 px-1.5 text-white" : "text-[#62738a]"}`}>
                                   {formatMsgTime(m.sentAt)}
+                                  {receipt ? ` · ${receipt}` : ""}
                                 </div>
                               ) : null}
                             </div>
@@ -2655,11 +2854,16 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                   <p className="border-t border-wewin-border bg-white p-3 text-sm text-zinc-600">Bạn không có quyền gửi tin nhắn.</p>
                 ) : (
                 <div className="relative shrink-0 border-t border-[#e5e7eb] bg-white px-3 py-2.5">
+                  {peerTyping ? (
+                    <p className="mb-1.5 text-[12px] text-[#52647c]">
+                      {peerTyping.fromName} đang soạn tin…
+                    </p>
+                  ) : null}
                   {replyQuote ? (
                     <div className="mb-2 flex items-start gap-2 rounded-xl border border-[#d6e6ff] bg-[#f3f8ff] px-3 py-2">
                       <div className="min-w-0 flex-1 border-l-2 border-[#005ae0] pl-2">
                         <p className="truncate text-[12px] font-medium text-[#005ae0]">
-                          Trả lời {replyQuote.fromName}
+                          Trả lời {messages.find(message => message.id === replyQuote.messageId)?.operator?.name ?? replyQuote.fromName}
                           {!replyQuote.msgId ? (
                             <span className="ml-1 font-normal text-amber-600">
                               (local — tin đồng bộ không quote Zalo)
@@ -2892,6 +3096,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                       onChange={(e) => {
                         setStickerOpen(false);
                         mentions.change(e.target.value, e.target.selectionStart);
+                        if (e.target.value.trim()) notifyTyping();
                       }}
                       onClick={() => mentions.close()}
                       rows={1}
@@ -2972,7 +3177,10 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
               conversationId={selectedConv.id}
               fallback={selectedConv}
               onClose={() => setPanelPreference(false)}
-              onConversationPatch={patchConversation}
+              onConversationPatch={(row) => {
+                if (row.nickname !== selectedConv.nickname) invalidateCache(convCacheKey(row.accountId));
+                patchConversation(row);
+              }}
               onConversationRemoved={(removedId) => {
                 setConversations((prev) =>
                   prev.filter((c) => c.id !== removedId),
@@ -3006,10 +3214,6 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                     ...prev,
                     [selectedConv.id]: sample,
                   }));
-                  patchConversation({
-                    ...selectedConv,
-                    memberAvatarSample: sample,
-                  });
                 }
               }}
             />
@@ -3178,9 +3382,11 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
               ))}
               {(branchSlot ? slotAccounts : accounts).length === 0 ? (
                 <li className="py-10 text-center text-[13px] text-zinc-400">
-                  {branchSlot
-                    ? `Chưa có nick ${branchSlot}`
-                    : "Chưa có nick — bấm Thêm nick"}
+                  {canAddAccount
+                    ? `Chưa có nick${branchSlot ? ` ${branchSlot}` : ""} — bấm + trên avatar`
+                    : branchSlot
+                      ? `Chưa có nick ${branchSlot}`
+                      : "Chưa có nick — bấm Thêm nick"}
                 </li>
               ) : null}
             </ul>

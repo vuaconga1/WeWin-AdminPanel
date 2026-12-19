@@ -137,6 +137,8 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |
 | Zalo OA / Desk (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa` · ADMIN `xvnt|ntl` · OFFICE tab theo campus (NTL/XVNT) | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` (`/zalo-desk` redirects by role) |
+| Hiển thị nhân viên trả lời Zalo Desk | `components/zalo-desk/desk-operator-profile-dialog.tsx` | `/api/zalo-desk/operator-profile`, `lib/zalo-desk/operator-profile.ts` |
+| Thẻ tin Zalo Desk (thiệp, vị trí, danh thiếp, OA) | `components/zalo-desk/desk-special-card.tsx` | `lib/zalo-desk/media-parse.ts`, `message-meta.ts`, `message-sync.ts` |
 
 ---
 
@@ -162,7 +164,7 @@ Chi tiết env theo feature: `.env.example`, [`SSO.md`](./SSO.md), docs trong `d
 7. Cập nhật `AGENTS.md` / doc này nếu thêm module hoặc đổi ranh giới thư mục.
 8. Chạy `npm run typecheck` (và migrate nếu đổi schema).
 
-- WeWIN Agent: `src/app/wewin-agent/page.tsx`, policy `src/lib/wewin-agent-access.ts`, config server `src/lib/wewin-agent-config.ts`; GPT theo role ACA/MARKETING/OFFICE (Sale), ADMIN xem tất cả. Telegram chỉ ACA/ADMIN. URL cấu hình bằng `WEWIN_AGENT_*`.
+- WeWIN Agent: `src/app/wewin-agent/page.tsx`, UI tab `src/components/wewin-agent/agent-hub.tsx`, policy `src/lib/wewin-agent-access.ts`, config server `src/lib/wewin-agent-config.ts`; GPT theo role ACA/MARKETING/OFFICE (Sale), ADMIN xem tất cả. Telegram chỉ ACA/ADMIN. Claude/Gemini mặc định cùng nhóm WeWIN Agent và mở trang web chính thức. URL GPT/Telegram cấu hình bằng `WEWIN_AGENT_*`.
 
 Workspace cho mọi vai trò tạo dự án và công việc theo quyền CRUD trong `src/lib/page-access.ts`. Dịch vụ `src/lib/workspace/service.ts` lưu `createdById`, kiểm tra phạm vi sửa và tham chiếu dự án/công việc cha.
 

@@ -473,14 +473,21 @@ async function mergeConversationInto(
   // Serialize merges against new messages. Only discard a source row when
   // the destination already contains that exact ID in this same account.
   await prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<Array<{ id: string; lastMessageAt: Date; lastPreview: string; unreadCount: number }>>`
-      SELECT id, "lastMessageAt", "lastPreview", "unreadCount"
+    const locked = await tx.$queryRaw<Array<{ id: string; nickname: string | null; lastMessageAt: Date; lastPreview: string; unreadCount: number }>>`
+      SELECT id, nickname, "lastMessageAt", "lastPreview", "unreadCount"
       FROM "ZaloDeskConversation"
       WHERE "accountId" = ${accountId} AND id IN (${sourceId}, ${targetId})
       ORDER BY id FOR UPDATE`;
     const source = locked.find(row => row.id === sourceId);
     const target = locked.find(row => row.id === targetId);
     if (!source || !target) throw new Error("MERGE_CONVERSATION_MISSING");
+    await tx.$executeRaw`
+      UPDATE "ZaloDeskMessage" t
+      SET "sentByUserId" = s."sentByUserId", "sentByName" = s."sentByName"
+      FROM "ZaloDeskMessage" s
+      WHERE s."conversationId" = ${sourceId} AND t."conversationId" = ${targetId}
+        AND s."zaloMsgId" = t."zaloMsgId" AND s.direction = 'OUT' AND t.direction = 'OUT'
+        AND s."sentByUserId" IS NOT NULL AND t."sentByUserId" IS NULL`;
     await tx.$executeRaw`
       DELETE FROM "ZaloDeskMessage" s USING "ZaloDeskMessage" t
       WHERE s."conversationId" = ${sourceId} AND t."conversationId" = ${targetId}
@@ -491,6 +498,7 @@ async function mergeConversationInto(
     await tx.zaloDeskConversation.update({
       where: { id: targetId },
       data: {
+        nickname: target.nickname ?? source.nickname,
         ...(source.lastMessageAt > target.lastMessageAt
           ? { lastMessageAt: source.lastMessageAt, lastPreview: source.lastPreview }
           : {}),

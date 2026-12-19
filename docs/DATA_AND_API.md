@@ -164,6 +164,7 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - Realtime: Socket.IO path `/api/zalo/realtime` (custom `server.mjs`; avoid `socket.io` in URL — ad blockers). Auth = cookie `wewin_session` + quyền `zalo.oa` trong DB (không tin role từ client).
 - Events: `conversation:upsert`, `message:new`, `profile:updated`. Phát tới từng socket sau khi kiểm tra quyền hiện tại; room không tự cấp quyền nhận nội dung.
 - UI: Desk-like shell (rail/list/thread/composer); Socket.IO + backup poll ≥10s (pause khi tab ẩn; poll lại khi focus/visible). List GET soft-backfill tối đa 5 profile. `GET /api/zalo/realtime-health` → `ioAttached`, `webhookSameProcess`, `entrypointHint` (`node server.mjs`). Webhook + Socket.IO phải cùng process; nếu `ioAttached=false` UI chỉ bắt kịp qua poll.
+- Hub `/zalo?tab=oa|xvnt|ntl|desk`: đổi tab bằng `history.replaceState` (không refetch RSC). Panel đã mở được giữ mounted; tab ẩn tạm dừng backup poll rồi bắt kịp khi mở lại.
 
 ---
 
@@ -172,8 +173,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - **Không** dùng `/zalo`, `/api/zalo/*`, webhook OA, hay models `ZaloConversation` / `ZaloMessage` OA.
 - UI mặc định: ADMIN → `/zalo?tab=oa|xvnt|ntl`; OFFICE → OA + Desk theo `AdminUser.campus`. ADMIN có thể cấp thêm `zalo.xvnt` và `zalo.ntl` cho bất kỳ vai trò panel nào. `/zalo-desk` chuyển tới tab đã được cấp. REST `/api/zalo-desk/**`; lib `src/lib/zalo-desk/`; Prisma `ZaloDesk*`.
 - Unofficial personal Zalo via `zca-js` (QR + encrypted session cipher). **Rủi ro ToS/ban nick** — rate limit gửi (`ZALO_DESK_SEND_PER_MINUTE` / `ZALO_DESK_SEND_PER_DAY`).
-- Mặc định ADMIN xem mọi nick; OFFICE chỉ nick có label chính xác bằng campus hiện tại trong DB, thiếu campus thì không có Desk. Quyền cấp thêm `zalo.ntl`/`zalo.xvnt` mở nick dùng chung của cơ sở đó, kể cả khi khác vai trò/cơ sở mặc định. Nếu có nick trùng label, chọn ID tăng dần đầu tiên cho cả UI/API/realtime. Grant nick theo cơ chế cũ không mở rộng quyền. Tạo nick = ADMIN-only.
-- Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Publish trực tiếp từng socket sau khi kiểm tra campus hiện tại; không dùng room do client chọn để cấp quyền. Events `account:status`, `conversation:upsert`, `message:new`.
+- Mặc định ADMIN xem mọi nick; OFFICE chỉ nick có label chính xác bằng campus hiện tại trong DB, thiếu campus thì không có Desk. Quyền cấp thêm `zalo.ntl`/`zalo.xvnt` mở mọi nick dùng chung của cơ sở đó, kể cả khi khác vai trò/cơ sở mặc định. ADMIN tạo thêm nick cùng cơ sở bằng nút **+** trên avatar Desk; UI/API/realtime dùng tất cả nick cùng label. Grant nick theo cơ chế cũ không mở rộng quyền. Tạo nick = ADMIN-only.
+- Realtime: Socket.IO path `/api/zalo-desk/realtime` (second IO on `server.mjs`). Publish trực tiếp từng socket sau khi kiểm tra campus hiện tại; không dùng room do client chọn để cấp quyền. Events `account:status`, `conversation:upsert`, `message:new`, `typing`.
+- `POST /api/zalo-desk/conversations/:id/actions` với `action: "setNickname"` đổi tên gợi nhớ trên Zalo cho hội thoại 1–1. Cần quyền cập nhật của cơ sở và kết nối Zalo. `nickname: null` xóa tên gợi nhớ. Desk lưu sau khi Zalo xác nhận và đối chiếu theo tài khoản khi nhận sự kiện alias, làm mới danh sách hoặc đồng bộ điện thoại. Tên trên Zalo được ưu tiên, bao gồm cả những tên đã đặt hoặc xóa trước đó.
+- `GET` và `PATCH /api/zalo-desk/operator-profile` dùng quyền cập nhật Zalo Desk để xem và sửa biệt danh, màu của tài khoản đang đăng nhập. `PATCH` nhận `nickname` và `color`, với `null` để khôi phục giá trị mặc định từng mục. Tin văn bản, tệp và sticker gửi từ Desk lưu ID và tên nhân viên từ phiên đăng nhập. DTO tra theo ID để dùng thiết lập hiện tại cho cả lịch sử có thông tin người gửi. Khi tài khoản đã bị xóa, Desk dùng tên đã lưu và màu tự động.
 - Session blob never returned to client; encrypt with `SESSION_SECRET` prefix `wewin-zalo-desk:`.
 - CRM nhẹ: `ZaloDeskContact` (tags[], pipelineStage); auto-upsert on inbound DM.
 - Avatar: account qua `fetchAccountInfo` khi connect; directory soft-sync `getAllFriends` + `getGroupListV3` (fallback `getAllGroups` + `getGroupInfo`); missing avatar backfill ≤5/list; UI dùng `ZaloAvatar`.
@@ -193,17 +196,21 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 - Kill-switch: `ZALO_DESK_HISTORY_SYNC=0` tắt backfill. `GET /api/zalo-desk/realtime-health` → `ioAttached` + `entrypointHint`.
 - Conversation list: `GET .../conversations` đọc DB rồi trả ngay. `syncFriends=1` chỉ lần đầu mở nick — đồng bộ bạn + nhóm **nền** (batch), không chặn response. Poll gửi `since` (ISO) để lấy dòng `updatedAt` mới hơn; không gọi Zalo pin API trên poll. Response có `syncedAt`. Sort list đầy đủ: pin, rồi `lastMessageAt desc, id desc`.
 - Media: inbound parse `content` + `content.params` (hd/rawUrl/href/thumb) → `mediaUrl`; gửi `POST .../send-media` / `send-sticker`. Cron `GET /api/cron/cleanup-zalo-desk-media` (Bearer `CRON_SECRET`) xóa `mediaUrl` cũ hơn `ZALO_DESK_MEDIA_RETENTION_DAYS` (default **60** / ~2 tháng) — **giữ nguyên text**.
+- Tin link hiện URL, lời nhắn, tiêu đề, mô tả và tên miền giống Zalo. `parseLink` lưu tiêu đề/mô tả vào `meta.link`. Ảnh xem trước chỉ hiện khi không phải icon liên kết mặc định `feed_thumb_link`. Dòng xem trước hội thoại lấy lời nhắn, nếu không có thì lấy tiêu đề hoặc URL.
+- Tin mới `chat.ecard`, vị trí, hình vẽ, danh thiếp, thẻ ngân hàng, `chat.webcontent` và danh sách OA được lưu `mediaType` + `meta` rồi hiện dạng thẻ. Desk không sửa các tin thiệp đã lưu trước đó. Nút trên thiệp gửi sticker gợi ý bằng `sendSticker` khi payload có `stickerId`. Không gửi thiệp, vị trí, hình vẽ hay cuộc gọi vì thư viện không có API tương ứng.
+- Trích dẫn lưu trong `meta.quote`. Cảm xúc lưu `ZaloDeskReaction` và đồng bộ từ sự kiện `reaction` / `old_reactions`. Thu hồi đánh dấu `recalled` và giữ dòng tin. `peerSeenMsgId` / `peerDeliveredMsgId` lấy từ `seen_messages` / `delivered_messages`. Mở hội thoại gửi `sendSeenEvent`; tin đến gửi `sendDeliveredEvent`. `POST /api/zalo-desk/conversations/:id/typing` gọi `sendTypingEvent`.
 - Sticker picker: `GET /api/zalo-desk/stickers?accountId=` trả toàn bộ bộ sticker (`getStickerCategoriesV2`, bộ đã cài xếp trước). `&cateId=` trả mọi sticker trong bộ (tối đa 240). `&q=` tìm theo từ khóa (tối đa 48). Ảnh dùng URL CDN Zalo; cache trong tiến trình 30 phút.
 
 ---
 
 ## 8c. WeWIN Agent
 
-- `/wewin-agent`: sidebar ngay dưới vị trí Zalo; mặc định ACA, MARKETING, OFFICE (Sale), ADMIN. ADMIN có thể cấp thêm từng GPT/Telegram cho mọi vai trò panel.
+- `/wewin-agent`: sidebar ngay dưới vị trí Zalo; mặc định ACA, MARKETING, OFFICE (Sale), ADMIN. ADMIN có thể cấp thêm từng GPT/Telegram/Claude/Gemini cho mọi vai trò panel. Tab chọn bằng `?tab=telegram|gpt|claude|gemini`.
 - Server lọc team theo quyền `agent.ACA`/`agent.MARKETING`/`agent.SALE` trước khi render. Mặc định ACA → ACA, MARKETING → Marketing, OFFICE → Sale; ADMIN xem cả ba. Không gửi link GPT chưa được cấp vào HTML/RSC.
 - `WEWIN_AGENT_TELEGRAM_URL`: link HTTPS `t.me/<bot_username>`, mặc định ACA/ADMIN; có thể cấp thêm `agent.telegram`.
 - `WEWIN_AGENT_ACA_CHATGPT_URL`, `WEWIN_AGENT_MARKETING_CHATGPT_URL`, `WEWIN_AGENT_SALE_CHATGPT_URL`: link custom GPT HTTPS `chatgpt.com/g/g-…` (hoặc `chat.openai.com/g/g-…`). Thiếu/sai URL thì hiện chờ cấu hình.
 - Cùng một GPT cho mỗi team; người dùng mở bằng tài khoản ChatGPT cá nhân và trò chuyện riêng. Panel không lưu hoặc chia sẻ lịch sử chat. Quyền truy cập GPT ở phía ChatGPT cần được chủ GPT cấu hình riêng.
+- `agent.claude` / `agent.gemini`: mặc định cùng nhóm WeWIN Agent. Mở `https://claude.ai/` và `https://gemini.google.com/app` trên tab trình duyệt mới; mỗi người đăng nhập tài khoản Claude/Gemini của mình. Hai site này gửi `X-Frame-Options` / `frame-ancestors` nên không nhúng iframe. Panel không lưu phiên đăng nhập Claude/Gemini.
 - Role MARKETING có trong Prisma enum, form tạo/sửa/lọc tài khoản, phiên đăng nhập và danh bạ HR. Mặc định không có Zalo/Sale Pipeline/Contracts/Tài khoản; có thể được ADMIN cấp thêm quyền xem.
 - Migrations: `20261216090000_zalo_desk_campus_access` thêm index Desk; `20261216100000_add_marketing_role` bổ sung enum MARKETING. Chạy `prisma migrate deploy` trước khi tạo/chuyển tài khoản Marketing.
 - Kiểm thử: `node --conditions=react-server --import tsx scripts/test-wewin-agent.ts`.

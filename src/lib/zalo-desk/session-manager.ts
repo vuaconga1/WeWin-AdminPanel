@@ -1,3 +1,4 @@
+import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import "server-only";
 import "@/lib/zalo-desk/ws-env";
 import { ZaloDeskAccountStatus, ZaloDeskThreadType } from "@prisma/client";
@@ -20,8 +21,16 @@ import {
   phoneSyncExtras,
 } from "@/lib/zalo-desk/phone-sync";
 import { enrichParsedLink } from "@/lib/zalo-desk/link-preview";
-import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { parseDeskInbound } from "@/lib/zalo-desk/media-parse";
 import { rememberReactionIds } from "@/lib/zalo-desk/reaction-ids";
+import {
+  applyDeskDelivered,
+  applyDeskReaction,
+  applyDeskSeen,
+  applyDeskTyping,
+  applyDeskUndo,
+  sendDeskDelivered,
+} from "@/lib/zalo-desk/message-sync";
 import { enrichDeskConversationProfile } from "@/lib/zalo-desk/profile";
 import { publishDeskPollChange, publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
 import {
@@ -127,6 +136,12 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   try {
     api.listener.removeAllListeners("message");
     api.listener.removeAllListeners("reaction");
+    api.listener.removeAllListeners("undo");
+    api.listener.removeAllListeners("typing");
+    api.listener.removeAllListeners("seen_messages");
+    api.listener.removeAllListeners("delivered_messages");
+    api.listener.removeAllListeners("old_reactions");
+    api.listener.removeAllListeners("control_sync_event");
     api.listener.removeAllListeners("poll_event");
     api.listener.removeAllListeners("closed");
     api.listener.removeAllListeners("disconnected");
@@ -138,11 +153,53 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
     /* EventEmitter may omit removeAllListeners in typed stubs */
   }
 
+  api.listener.on("control_sync_event", event => {
+    if (event.act_type === "alias" && getLive(accountId).api === api) {
+      void syncDeskAliases(accountId, api, true);
+    }
+  });
+
   api.listener.on("reaction", (reaction) => {
     if (getLive(accountId).api !== api) return;
     void rememberReactionIds(accountId, reaction).catch(() => {
       console.warn("[zalo-desk] reaction ID sync failed", accountId);
     });
+    void applyDeskReaction(accountId, reaction).catch(() => {
+      console.warn("[zalo-desk] reaction sync failed", accountId);
+    });
+  });
+
+  api.listener.on("old_reactions", (reactions) => {
+    if (getLive(accountId).api !== api) return;
+    for (const reaction of reactions) {
+      void applyDeskReaction(accountId, reaction).catch(() => undefined);
+    }
+  });
+
+  api.listener.on("undo", (undo) => {
+    if (getLive(accountId).api !== api) return;
+    void applyDeskUndo(accountId, undo).catch(() => {
+      console.warn("[zalo-desk] undo sync failed", accountId);
+    });
+  });
+
+  api.listener.on("typing", (typing) => {
+    if (getLive(accountId).api !== api) return;
+    void applyDeskTyping(accountId, typing).catch(() => undefined);
+  });
+
+  api.listener.on("seen_messages", (messages) => {
+    if (getLive(accountId).api !== api) return;
+    for (const seen of messages) {
+      void applyDeskSeen(accountId, seen).catch(() => undefined);
+    }
+  });
+
+  api.listener.on("delivered_messages", (messages) => {
+    if (getLive(accountId).api !== api) return;
+    for (const delivered of messages) {
+      void applyDeskDelivered(accountId, delivered).catch(() => undefined);
+    }
   });
 
   // Only signal a refresh. Never relay raw poll events or voter lists to browsers.
@@ -169,7 +226,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
       const threadId: string = String(message.threadId ?? "");
       if (!threadId) return;
 
-      const parsed = await enrichParsedLink(api, parseDeskMessageContent(data));
+      const parsed = await enrichParsedLink(api, parseDeskInbound(data));
       const isSelf = Boolean(message.isSelf);
 
       // Prefer official sticker asset URLs when connected API can resolve them.
@@ -213,13 +270,25 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
         mediaUrl: parsed.mediaUrl,
         mediaType: parsed.mediaType,
         thumbUrl: parsed.thumbUrl,
+        meta: parsed.meta,
         zaloMsgId: data.msgId ? String(data.msgId) : undefined,
         cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
         sentAt: new Date(Number(data.ts ?? Date.now())),
         isSelf,
       });
 
-      if (!isSelf && result === "inserted") void notifyDeskTabs(accountId);
+      if (!isSelf && result === "inserted") {
+        void notifyDeskTabs(accountId);
+        void sendDeskDelivered(api, {
+          threadId,
+          threadType: isGroup ? "GROUP" : "USER",
+        }, {
+          zaloMsgId: data.msgId ? String(data.msgId) : undefined,
+          cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
+          fromId,
+          sentAt: new Date(Number(data.ts ?? Date.now())),
+        });
+      }
 
       // Soft avatar enrich after first live message (fire-and-forget).
       void prisma.zaloDeskConversation
@@ -260,6 +329,12 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
     void startConnectHistoryCatchUp(accountId, api).catch(() => {
       console.warn("[zalo-desk] history catch-up failed", accountId);
     });
+    try {
+      api.listener.requestOldReactions(ThreadType.User);
+      api.listener.requestOldReactions(ThreadType.Group);
+    } catch {
+      /* old reactions are optional */
+    }
   });
 
   api.listener.on("closed", (code: number, reason: string) => {
@@ -396,7 +471,26 @@ function normalizeQrBase64(image: string): string {
  * Start (or restart) QR login without blocking the HTTP request on scan wait.
  * Returns as soon as the QR image is generated (or generation fails).
  */
-export async function startQrLogin(
+const qrFlights = new Map<string, Promise<{ qrImageBase64: string | null }>>();
+
+export function startQrLogin(
+  accountId: string,
+  options?: { reuse?: boolean },
+): Promise<{ qrImageBase64: string | null }> {
+  const inFlight = qrFlights.get(accountId);
+  if (inFlight) return inFlight;
+  const current = getLive(accountId);
+  if (options?.reuse && current.status === ZaloDeskAccountStatus.PENDING_QR && current.qrImageBase64) {
+    return Promise.resolve({ qrImageBase64: current.qrImageBase64 });
+  }
+  const task = generateDeskQr(accountId).finally(() => {
+    if (qrFlights.get(accountId) === task) qrFlights.delete(accountId);
+  });
+  qrFlights.set(accountId, task);
+  return task;
+}
+
+async function generateDeskQr(
   accountId: string,
 ): Promise<{ qrImageBase64: string | null }> {
   const live = getLive(accountId);

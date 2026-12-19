@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, type MouseEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   parseZaloHubTab,
@@ -60,6 +59,28 @@ export function ZaloHubTabs({
     return false;
   });
 
+  function openTab(event: MouseEvent<HTMLAnchorElement>, next: ZaloHubTab) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (next === tab) return;
+    // Client-only: skip the force-dynamic RSC round-trip on every hub tab click.
+    window.history.replaceState(null, "", `/zalo?tab=${next}`);
+  }
+
+  function prefetchTab(kind: TabItem["kind"]) {
+    if (kind === "oa") void import("@/components/zalo/zalo-app");
+    else void import("@/components/zalo-desk/zalo-desk-app");
+  }
+
   return (
     <nav
       className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1"
@@ -68,11 +89,15 @@ export function ZaloHubTabs({
       {visibleTabs.map((item) => {
         const active = tab === item.id;
         return (
-          <Link
+          <a
             key={item.id}
             href={`/zalo?tab=${item.id}`}
+            data-nav-progress="off"
             aria-current={active ? "page" : undefined}
             aria-label={item.label}
+            onClick={(event) => openTab(event, item.id)}
+            onMouseEnter={() => prefetchTab(item.kind)}
+            onFocus={() => prefetchTab(item.kind)}
             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-2 text-xs font-medium transition sm:px-3.5 sm:text-[13px] ${
               active
                 ? "bg-white text-wewin-navy shadow-sm"
@@ -81,7 +106,7 @@ export function ZaloHubTabs({
           >
             <span className="hidden sm:inline">{item.label}</span>
             <span className="sm:hidden">{item.label.replace(/^Zalo /, "")}</span>
-          </Link>
+          </a>
         );
       })}
     </nav>

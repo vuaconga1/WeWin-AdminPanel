@@ -46,11 +46,22 @@ type AccountLike = {
   status: string;
 };
 
-/** All campus members select the same exact shared slot, even with legacy duplicates. */
+function sortDeskAccountsById<T extends { id: string }>(accounts: T[]): T[] {
+  return [...accounts].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Campus nicks share the exact slot label (NTL / XVNT), oldest id first. */
+export function listDeskAccountsForBranch<T extends AccountLike>(
+  accounts: T[],
+  branch: ZaloDeskBranchSlot,
+): T[] {
+  return sortDeskAccountsById(accounts.filter((account) => account.label === branch));
+}
+
+/** Default campus nick: first matching label by ascending id. */
 export function matchDeskAccountForBranch(
   accounts: AccountLike[],
   branch: ZaloDeskBranchSlot,
 ): AccountLike | null {
-  return accounts.filter((account) => account.label === branch)
-    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)[0] ?? null;
+  return listDeskAccountsForBranch(accounts, branch)[0] ?? null;
 }

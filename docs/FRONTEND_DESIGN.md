@@ -266,6 +266,8 @@ Khung nội dung chung dùng lề `clamp(10px, 1.8vw, 24px)`. Workspace và Zalo
 
 - Form giao việc chuyển từ hai cột sang một cột ở chiều rộng màn hình 680px trở xuống. Giữ tiêu đề và hàng nút Hủy, Lưu ngoài vùng cuộn của nội dung.
 - Zalo Desk cho phép thu gọn danh sách hội thoại khi đang xem tin nhắn trên màn hình rộng. Ở vùng hiển thị dưới 680px, nút quay lại chuyển từ cuộc trò chuyện về danh sách.
+- Trong thông tin hội thoại 1–1, tài khoản có quyền cập nhật dùng **Đổi tên** để đặt hoặc xóa tên gợi nhớ trên Zalo khi đang kết nối. Nút bảng màu **Hiển thị khi trả lời** trên thanh công cụ Zalo Desk mở phần chỉnh biệt danh và màu của nhân viên đang đăng nhập. Để trống biệt danh hoặc chọn màu **Tự động** để dùng giá trị mặc định.
+- Tin thiệp, vị trí, danh thiếp, ngân hàng và OA hiện thành thẻ trong luồng chat. Tin link hiện URL, lời nhắn, tiêu đề đậm, mô tả và tên miền trong cùng bóng chat. Danh sách hội thoại chỉ hiện lời nhắn của link, hoặc tiêu đề khi không có lời nhắn. Trích dẫn nằm trên nội dung tin. Tin thu hồi giữ chỗ với dòng **Tin nhắn đã được thu hồi**. Cảm xúc hiện dưới bóng tin. Tin gửi cuối cùng hiện **Đã gửi**, **Đã nhận** hoặc **Đã xem**. Khi đối phương đang nhập, Desk hiện dòng đang soạn tin phía trên ô gửi. Tên và màu nhân viên trên tin gửi từ Desk được giữ nguyên.
 
 ---
 
@@ -331,6 +333,6 @@ Khi thiết kế Figma / wireframe: đặt **navy `#0D1B3E`** và **gold `#D4AF3
 
 ### Zalo và WeWIN Agent
 
-- Zalo: ADMIN có OA/XVNT/NTL; OFFICE có OA và đúng tab cơ sở NTL/XVNT đã gán trên tài khoản. Các thành viên cùng cơ sở dùng chung một nick; bỏ tab cá nhân.
+- Zalo: ADMIN có OA/XVNT/NTL; OFFICE có OA và đúng tab cơ sở NTL/XVNT đã gán trên tài khoản. Các thành viên cùng cơ sở dùng chung các nick của cơ sở đó; ADMIN thêm nick bằng dấu **+** trên avatar góc dưới rail. Bỏ tab cá nhân.
 - Nhãn tài khoản: `MARKETING` → Marketing; `OFFICE` → Sale (Office), giữ giá trị role OFFICE để tương thích.
-- Sidebar: **WeWIN Agent** (biểu tượng Telegram/Send) ngay dưới vị trí Zalo, ACA/MARKETING/OFFICE/ADMIN; `/wewin-agent` hiển thị Telegram cho ACA/ADMIN và thẻ GPT theo team (ACA, Marketing, Sale). ADMIN thấy cả ba. Mỗi thành viên mở GPT bằng tài khoản ChatGPT riêng. Thiếu link thì hiện chờ cấu hình.
+- Sidebar: **WeWIN Agent** (biểu tượng Telegram/Send) ngay dưới vị trí Zalo, ACA/MARKETING/OFFICE/ADMIN; `/wewin-agent` có tab Telegram, ChatGPT, Claude, Gemini theo quyền. Telegram cho ACA/ADMIN; thẻ GPT theo team (ACA, Marketing, Sale); ADMIN thấy cả ba GPT. Claude và Gemini mở trang web chính thức để đăng nhập tài khoản riêng. Mỗi thành viên mở GPT bằng tài khoản ChatGPT riêng. Thiếu link thì hiện chờ cấu hình.

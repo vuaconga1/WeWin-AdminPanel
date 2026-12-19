@@ -55,6 +55,7 @@ export async function POST(request: Request, ctx: Ctx) {
       ? ThreadType.Group
       : ThreadType.User;
 
+  let acceptedByZalo = false;
   try {
     const quote = parsed.data.quote
       ? {
@@ -86,6 +87,7 @@ export async function POST(request: Request, ctx: Ctx) {
       conversation.threadId,
       threadType,
     );
+    acceptedByZalo = true;
     const zaloMsgId =
       result?.message?.msgId != null
         ? String(result.message.msgId)
@@ -107,13 +109,28 @@ export async function POST(request: Request, ctx: Ctx) {
       conversationId: conversation.id,
       fromId: ownId,
       fromName: auth.user.fullName || auth.user.username,
+      sentByUserId: auth.user.id,
       body: parsed.data.text,
       zaloMsgId,
       cliMsgId,
+      meta: parsed.data.quote
+        ? {
+            quote: {
+              zaloMsgId: parsed.data.quote.msgId,
+              cliMsgId: parsed.data.quote.cliMsgId,
+              fromId: parsed.data.quote.fromId,
+              body: parsed.data.quote.body,
+            },
+          }
+        : null,
     });
 
     return NextResponse.json({ ok: true, ...recorded }, { headers: NO_STORE });
   } catch (err) {
+    if (acceptedByZalo) {
+      console.error("[zalo-desk] could not record accepted text message", err instanceof Error ? err.name : err);
+      return NextResponse.json({ ok: true, code: "SENT_AWAITING_SYNC" }, { status: 202, headers: NO_STORE });
+    }
     if (await retireRejectedSession(conversation.accountId, api, err)) {
       return jsonError("ZALO_SESSION_EXPIRED", 409);
     }

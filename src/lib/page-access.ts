@@ -1,6 +1,6 @@
 import { canViewAcademic } from "./academic-access";
 import { canViewContracts, canViewSalePipeline, isPanelRole, isTeachingRole } from "./roles";
-import { agentTeamsForRole, canAccessTelegramAgent } from "./wewin-agent-access";
+import { agentTeamsForRole, canAccessPublicAiAgent, canAccessTelegramAgent } from "./wewin-agent-access";
 import { canAccessZalo } from "./zalo-desk/access-client";
 
 export type PageAccount = {
@@ -72,6 +72,8 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("agent.ACA", "GPT Học vụ", teams.includes("ACA")),
       rule("agent.MARKETING", "GPT Marketing", teams.includes("MARKETING")),
       rule("agent.SALE", "GPT Sale", teams.includes("SALE")),
+      rule("agent.claude", "Claude", canAccessPublicAiAgent(role)),
+      rule("agent.gemini", "Gemini", canAccessPublicAiAgent(role)),
     ] },
     { label: "Tài khoản", href: "/admin/accounts", items: [rule("accounts", "Tài khoản", admin, admin ? WRITE_ACTIONS : [])] },
     { label: "Nhật ký", href: "/admin", items: [rule("logs", "Nhật ký", admin)] },

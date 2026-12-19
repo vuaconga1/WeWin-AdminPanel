@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { jsonResponse } from "@/lib/server-timing";
 import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
 import { zaloConversationsQuerySchema } from "@/lib/zalo/schemas";
 import {
@@ -10,6 +11,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const started = performance.now();
   const auth = await requireZaloApi();
   if (!auth.ok) return auth.response;
 
@@ -28,5 +30,5 @@ export async function GET(request: Request) {
 
   const conversations = await listZaloConversations(parsed.data);
   scheduleConversationProfileBackfill(conversations);
-  return NextResponse.json({ ok: true, conversations }, { headers: NO_STORE });
+  return jsonResponse({ ok: true, conversations }, started, { headers: NO_STORE });
 }

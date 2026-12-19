@@ -1,3 +1,4 @@
+import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import "server-only";
 import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
@@ -149,6 +150,7 @@ async function runDirectorySync(accountId: string): Promise<void> {
     }),
   ].filter(Boolean);
 
+  if (toCreate.some(row => row.threadType === "USER")) void syncDeskAliases(accountId, api, true);
   if (touchedThreadIds.length === 0) return;
   const fresh = await prisma.zaloDeskConversation.findMany({
     where: { accountId, threadId: { in: touchedThreadIds } },

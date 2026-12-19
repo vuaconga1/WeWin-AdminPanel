@@ -1,7 +1,7 @@
 "use client";
 
 import nextDynamic from "next/dynamic";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import {
@@ -42,6 +42,25 @@ type Props = {
   initialTab?: ZaloHubTab;
 };
 
+function HubPane({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={active ? "h-full min-h-0" : "hidden"}
+      hidden={!active}
+      inert={!active}
+      aria-hidden={!active}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ZaloHub({
   zalo,
   canViewAccounts,
@@ -70,34 +89,62 @@ export function ZaloHub({
     [searchParams, initialTab, canOa, canCampus, campus, canPersonalDesk, defaultTab],
   );
 
-  const deskBranch: ZaloDeskBranchSlot | null =
-    canCampus && tab === "ntl"
-      ? "NTL"
-      : canCampus && tab === "xvnt"
-        ? "XVNT"
-        : null;
+  const [visited, setVisited] = useState<ZaloHubTab[]>(() => [tab]);
+  useEffect(() => {
+    setVisited((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
+  }, [tab]);
 
-  const can = (action: WriteAction) => writes.includes(writeKey("zalo." + tab, action));
-  const showPersonalDesk = canPersonalDesk && tab === "desk";
+  useEffect(() => {
+    if (canOa) void import("@/components/zalo/zalo-app");
+    if (canCampus || canPersonalDesk) {
+      void import("@/components/zalo-desk/zalo-desk-app");
+    }
+  }, [canOa, canCampus, canPersonalDesk]);
+
+  const canWriteTab = (hubTab: ZaloHubTab, action: WriteAction) =>
+    writes.includes(writeKey("zalo." + hubTab, action));
+
+  const campusTabs: { id: ZaloHubTab; slot: ZaloDeskBranchSlot }[] = [];
+  if (canCampus && (!campus || campus === "XVNT")) {
+    campusTabs.push({ id: "xvnt", slot: "XVNT" });
+  }
+  if (canCampus && (!campus || campus === "NTL")) {
+    campusTabs.push({ id: "ntl", slot: "NTL" });
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-white">
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {deskBranch ? (
-          <ZaloDeskApp
-            key={deskBranch}
-            canCreate={can("create")}
-            canEdit={can("update")}
-            canDelete={can("delete")}
-            canViewAccounts={canViewAccounts}
-            userRole={userRole}
-            branchSlot={deskBranch}
-          />
-        ) : showPersonalDesk ? (
-          <ZaloDeskApp key="personal" userRole={userRole} />
-        ) : (
-          <ZaloApp zalo={zalo} isAdmin={can("update")} canSend={can("create")} />
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {canOa && (visited.includes("oa") || tab === "oa") ? (
+          <HubPane active={tab === "oa"}>
+            <ZaloApp
+              zalo={zalo}
+              isAdmin={canWriteTab("oa", "update")}
+              canSend={canWriteTab("oa", "create")}
+              active={tab === "oa"}
+            />
+          </HubPane>
+        ) : null}
+        {campusTabs.map(({ id, slot }) =>
+          visited.includes(id) || tab === id ? (
+            <HubPane key={slot} active={tab === id}>
+              <ZaloDeskApp
+                canCreate={canWriteTab(id, "create")}
+                canEdit={canWriteTab(id, "update")}
+                canDelete={canWriteTab(id, "delete")}
+                canViewAccounts={canViewAccounts}
+                userRole={userRole}
+                branchSlot={slot}
+                active={tab === id}
+              />
+            </HubPane>
+          ) : null,
         )}
+        {canPersonalDesk && (visited.includes("desk") || tab === "desk") ? (
+          <HubPane active={tab === "desk"}>
+            <ZaloDeskApp userRole={userRole} active={tab === "desk"} />
+          </HubPane>
+        ) : null}
       </div>
     </div>
   );

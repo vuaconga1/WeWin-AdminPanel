@@ -2,8 +2,14 @@ import "server-only";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
 import { linkContent, type ParsedDeskMedia } from "@/lib/zalo-desk/media-parse";
+import {
+  isGenericLinkThumb,
+  mergeDeskMessageMeta,
+  parseDeskMessageMeta,
+  type DeskMessageMeta,
+} from "@/lib/zalo-desk/message-meta";
 
-type Preview = { href: string; title: string; thumb: string };
+type Preview = { href: string; title: string; desc: string; src: string; thumb: string };
 
 const POSITIVE_TTL_MS = 60 * 60 * 1000;
 const NEGATIVE_TTL_MS = 2 * 60 * 1000;
@@ -41,12 +47,15 @@ export async function loadLinkPreview(api: API, link: string): Promise<Preview |
       const data = res && typeof res === "object" && "data" in res ? res.data : null;
       const href = httpsUrl(data?.href) || key;
       const title = typeof data?.title === "string" ? data.title.trim().slice(0, 300) : "";
-      const thumb = httpsUrl(data?.thumb);
-      if (!thumb && !title) {
+      const desc = typeof data?.desc === "string" ? data.desc.trim().slice(0, 500) : "";
+      const src = typeof data?.src === "string" ? data.src.trim().slice(0, 200) : "";
+      const rawThumb = httpsUrl(data?.thumb);
+      const thumb = rawThumb && !isGenericLinkThumb(rawThumb) ? rawThumb : "";
+      if (!thumb && !title && !desc) {
         cache.set(key, { at: Date.now(), ttl: NEGATIVE_TTL_MS, value: null });
         return null;
       }
-      const value = { href, title, thumb };
+      const value = { href, title, desc, src, thumb };
       cache.set(key, { at: Date.now(), ttl: POSITIVE_TTL_MS, value });
       return value;
     } catch {
@@ -72,7 +81,8 @@ function pageTarget(parsed: ParsedDeskMedia): string | null {
 /** Fill title + preview image for a link Zalo would render as a card. */
 export async function enrichParsedLink(api: API, parsed: ParsedDeskMedia): Promise<ParsedDeskMedia> {
   const url = pageTarget(parsed);
-  if (!url || parsed.thumbUrl || isDirectFile(url)) {
+  const realThumb = parsed.thumbUrl && !isGenericLinkThumb(parsed.thumbUrl) ? parsed.thumbUrl : "";
+  if (!url || (realThumb && parsed.meta?.link?.title) || isDirectFile(url)) {
     if (!parsed.mediaType && url) return { ...parsed, mediaType: "link", mediaUrl: url };
     return parsed;
   }
@@ -82,7 +92,16 @@ export async function enrichParsedLink(api: API, parsed: ParsedDeskMedia): Promi
   }
   const current = parsed.body.trim();
   const userText = !current || current === url || current === "[media]" ? "" : current;
-  return linkContent(preview.href || url, preview.title, userText || undefined, preview.thumb || undefined);
+  return {
+    ...linkContent(preview.href || url, preview.title, userText || undefined, preview.thumb || undefined),
+    meta: mergeDeskMessageMeta(parsed.meta, {
+      link: {
+        title: preview.title || undefined,
+        description: preview.desc || undefined,
+        src: preview.src || undefined,
+      },
+    }) ?? parsed.meta,
+  };
 }
 
 type StoredLink = {
@@ -91,15 +110,23 @@ type StoredLink = {
   mediaType: string | null;
   mediaUrl: string | null;
   thumbUrl: string | null;
+  meta?: unknown;
 };
+
+function linkMetaOf(row: StoredLink): DeskMessageMeta | null {
+  return parseDeskMessageMeta(row.meta);
+}
 
 /** Persist previews for the links on the open page. Bounded so one thread cannot fan out. */
 export async function applyLinkPreviews(api: API, rows: StoredLink[]): Promise<void> {
   const jobs = rows.filter((row) => {
-    if (row.thumbUrl) return false;
     if (row.mediaType && row.mediaType !== "link") return false;
     const url = row.mediaType === "link" ? httpsUrl(row.mediaUrl) : httpsUrl(row.body.trim());
-    return Boolean(url) && !isDirectFile(url) && (row.mediaType === "link" || row.body.trim() === url);
+    if (!url || isDirectFile(url) || !(row.mediaType === "link" || row.body.trim() === url)) return false;
+    const meta = linkMetaOf(row);
+    const missingPreview = !meta?.link?.title && !meta?.link?.description;
+    const genericThumb = isGenericLinkThumb(row.thumbUrl);
+    return missingPreview || genericThumb || !row.thumbUrl;
   }).slice(0, 8);
   let cursor = 0;
   async function worker() {
@@ -109,28 +136,39 @@ export async function applyLinkPreviews(api: API, rows: StoredLink[]): Promise<v
       const url = (row.mediaType === "link" ? httpsUrl(row.mediaUrl) : httpsUrl(row.body.trim()));
       if (!url) continue;
       const preview = await loadLinkPreview(api, url);
-      if (!preview?.thumb && !preview?.title) continue;
-      const userText = row.body.trim() === url || row.body.trim() === "[media]" ? "" : row.body;
-      const next = linkContent(preview.href || url, preview.title, userText || undefined, preview.thumb || undefined);
-      const body = next.body.slice(0, 8000);
+      if (!preview?.thumb && !preview?.title && !preview?.desc) continue;
+      const next = linkContent(preview.href || url, preview.title, undefined, preview.thumb || undefined);
       const thumbUrl = next.thumbUrl ?? null;
-      if (body === row.body && thumbUrl === row.thumbUrl && row.mediaType === "link" && row.mediaUrl === next.mediaUrl) {
+      const meta = mergeDeskMessageMeta(linkMetaOf(row), {
+        link: {
+          title: preview.title || undefined,
+          description: preview.desc || undefined,
+          src: preview.src || undefined,
+        },
+      });
+      if (
+        thumbUrl === row.thumbUrl &&
+        row.mediaType === "link" &&
+        row.mediaUrl === (next.mediaUrl || row.mediaUrl) &&
+        linkMetaOf(row)?.link?.title === meta?.link?.title &&
+        linkMetaOf(row)?.link?.description === meta?.link?.description
+      ) {
         continue;
       }
       const updated = await prisma.zaloDeskMessage.updateMany({
         where: { id: row.id, body: row.body },
         data: {
-          body,
           mediaType: "link",
           mediaUrl: next.mediaUrl || row.mediaUrl,
           thumbUrl,
+          meta: meta ?? undefined,
         },
       });
       if (!updated.count) continue;
-      row.body = body;
       row.mediaType = "link";
       row.mediaUrl = next.mediaUrl || row.mediaUrl;
       row.thumbUrl = thumbUrl;
+      row.meta = meta;
     }
   }
   const workers = Math.min(3, jobs.length);

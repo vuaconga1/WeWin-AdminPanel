@@ -4,7 +4,7 @@ import { withSyncTimeout } from "./sync-timeout";
 import { ZaloDeskThreadType } from "@prisma/client";
 import { ThreadType, type API, type Message } from "zca-js";
 import { prisma } from "@/lib/db";
-import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { parseDeskInbound } from "@/lib/zalo-desk/media-parse";
 import { publishDeskAccountStatus } from "@/lib/zalo-desk/realtime";
 import {
   leanAccountSelect,
@@ -57,7 +57,7 @@ async function ingestHistoryMessage(
   const isSelf = Boolean(message.isSelf);
   const fromId = String(data.uidFrom ?? data.userId ?? "");
   const fromName = String(data.dName ?? fromId);
-  const parsed = parseDeskMessageContent(data);
+  const parsed = parseDeskInbound(data);
   const stickerUrl = parsed.stickerId ? stickerUrls?.get(parsed.stickerId) : undefined;
   if (stickerUrl) parsed.mediaUrl = stickerUrl;
 
@@ -83,6 +83,7 @@ async function ingestHistoryMessage(
     mediaUrl: parsed.mediaUrl,
     mediaType: parsed.mediaType,
     thumbUrl: parsed.thumbUrl,
+    meta: parsed.meta,
     zaloMsgId: data.msgId ? String(data.msgId) : undefined,
     cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
     sentAt,
@@ -157,7 +158,7 @@ export async function startConnectHistoryCatchUp(accountId: string, api: API): P
 
   async function writeBatch(messages: Message[]) {
     const stickerIds = [...new Set(messages.flatMap((message) => {
-      const parsed = parseDeskMessageContent(message.data ?? {});
+      const parsed = parseDeskInbound(message.data ?? {});
       return parsed.stickerId && (!parsed.mediaUrl || parsed.mediaUrl.includes("emoticon/sticker"))
         ? [parsed.stickerId] : [];
     }))].slice(0, 12);

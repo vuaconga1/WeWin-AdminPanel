@@ -79,6 +79,7 @@ export async function POST(request: Request, ctx: Ctx) {
       conversationId: conversation.id,
       fromId: ownId,
       fromName: auth.user.fullName || auth.user.username,
+      sentByUserId: auth.user.id,
       body: "[Sticker]",
       mediaType: "sticker",
       mediaUrl,

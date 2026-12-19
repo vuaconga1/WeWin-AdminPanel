@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function POST(_request: Request, ctx: Ctx) {
+export async function POST(request: Request, ctx: Ctx) {
   const auth = await requireZaloDeskApi("update");
   if (!auth.ok) return auth.response;
 
@@ -31,7 +31,7 @@ export async function POST(_request: Request, ctx: Ctx) {
 
   let qrImageBase64: string | null = null;
   try {
-    const started = await startQrLogin(id);
+    const started = await startQrLogin(id, { reuse: new URL(request.url).searchParams.get("reuse") === "1" });
     qrImageBase64 = started.qrImageBase64 ?? getQrImage(id);
   } catch (err) {
     const message = err instanceof Error ? err.message : "QR_START_FAILED";

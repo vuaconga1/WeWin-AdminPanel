@@ -2,7 +2,7 @@ import "server-only";
 import { ZaloDeskThreadType } from "@prisma/client";
 import type { API } from "zca-js";
 import { prisma } from "@/lib/db";
-import { parseDeskMessageContent } from "@/lib/zalo-desk/media-parse";
+import { parseDeskInbound } from "@/lib/zalo-desk/media-parse";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { toConversationDto, upsertInboundMessage } from "@/lib/zalo-desk/store";
 
@@ -70,7 +70,7 @@ export async function syncGroupChatHistory(opts: {
       opts.api.getGroupChatHistory(opts.threadId, { count }), 6000,
     );
     const messages = (history?.groupMsgs ?? []).map(message => ({
-      message, parsed: parseDeskMessageContent(message.data),
+      message, parsed: parseDeskInbound(message.data),
     }));
     // Phone rows often only have cliMsgId. Match that exact ID before repairing
     // a missing attachment from the alternate cloud history endpoint.
@@ -92,7 +92,7 @@ export async function syncGroupChatHistory(opts: {
         : null;
       for (const message of [...(older?.groupMsgs ?? []), ...(surrounding?.groupMsgs ?? [])]) {
         if (!missing.has(String(message.data.cliMsgId))) continue;
-        const parsed = parseDeskMessageContent(message.data);
+        const parsed = parseDeskInbound(message.data);
         if (parsed.mediaUrl) messages.push({ message, parsed });
       }
     }
@@ -120,6 +120,7 @@ export async function syncGroupChatHistory(opts: {
         mediaUrl: parsed.mediaUrl,
         mediaType: parsed.mediaType,
         thumbUrl: parsed.thumbUrl,
+        meta: parsed.meta,
         zaloMsgId: data.msgId ? String(data.msgId) : undefined,
         cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
         sentAt: new Date(Number(data.ts ?? Date.now())),

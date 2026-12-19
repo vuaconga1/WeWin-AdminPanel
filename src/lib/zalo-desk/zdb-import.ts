@@ -745,6 +745,7 @@ async function ingestSqliteFile(opts: {
         mediaUrl: parsed.mediaUrl,
         mediaType: parsed.mediaType,
         thumbUrl: parsed.thumbUrl,
+        meta: parsed.meta,
         zaloMsgId: zaloMsgId || undefined,
         cliMsgId:
           cliMsgId ||

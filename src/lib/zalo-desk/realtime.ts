@@ -7,6 +7,7 @@ import {
   type ZaloDeskConversationRemovedPayload,
   type ZaloDeskMessageNewPayload,
   type ZaloDeskConversationDto,
+  type ZaloDeskTypingPayload,
 } from "@/lib/zalo-desk/realtime-events";
 
 declare global {
@@ -19,7 +20,7 @@ export function getZaloDeskIo(): SocketServer | null {
 }
 
 /** Recheck campus on delivery, including sockets opened before an account edit. */
-async function publishForAccount(accountId: string, event: string, payload: unknown): Promise<void> {
+async function publishForAccount(accountId: string, event: string, payloads: readonly unknown[]): Promise<void> {
   const io = getZaloDeskIo();
   if (!io) return;
   const sockets = await io.fetchSockets();
@@ -28,13 +29,13 @@ async function publishForAccount(accountId: string, event: string, payload: unkn
   for (const socket of sockets) {
     const user = socket.data.user;
     if (user && allowed.has(user.id)) {
-      socket.emit(event, payload);
+      for (const payload of payloads) socket.emit(event, payload);
     }
   }
 }
 
 function publish(accountId: string, event: string, payload: unknown): void {
-  void publishForAccount(accountId, event, payload).catch((error) => {
+  void publishForAccount(accountId, event, [payload]).catch((error) => {
     console.error("[zalo-desk/realtime] delivery failed", error);
   });
 }
@@ -47,6 +48,12 @@ export function publishDeskConversationUpsert(conversation: ZaloDeskConversation
   publish(conversation.accountId, ZALO_DESK_SOCKET_EVENTS.conversationUpsert, conversation);
 }
 
+export async function publishDeskAliasUpdates(accountId: string, rows: ZaloDeskConversationDto[]) {
+  if (!rows.length) return;
+  await publishForAccount(accountId, ZALO_DESK_SOCKET_EVENTS.conversationUpsert, rows.filter(row => row.accountId === accountId))
+    .catch(() => console.warn("[zalo-desk] alias delivery failed"));
+}
+
 export function publishDeskConversationRemoved(payload: ZaloDeskConversationRemovedPayload): void {
   publish(payload.accountId, ZALO_DESK_SOCKET_EVENTS.conversationRemoved, payload);
 }
@@ -57,4 +64,8 @@ export function publishDeskMessageNew(payload: ZaloDeskMessageNewPayload): void 
 
 export function publishDeskPollChange(accountId: string): void {
   publish(accountId, ZALO_DESK_SOCKET_EVENTS.pollChange, undefined);
+}
+
+export function publishDeskTyping(payload: ZaloDeskTypingPayload): void {
+  publish(payload.accountId, ZALO_DESK_SOCKET_EVENTS.typing, payload);
 }

@@ -1,3 +1,4 @@
+import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import "server-only";
 import { withSyncTimeout } from "./sync-timeout";
 import { SyncEventType, type API, type SyncEvent } from "zca-js";
@@ -341,6 +342,8 @@ async function runImport(accountId: string, rt: Runtime, backup: Backup, allowRe
       },
     });
     importSignal.throwIfAborted();
+    const aliasesSynced = await syncDeskAliases(accountId, api, true);
+    importSignal.throwIfAborted();
     // from_seq_id is a lower bound, not a message ID or a timestamp. Only
     // reuse a positive SDK value after every page has committed successfully.
     const saved = await prisma.zaloDeskAccount.updateMany({
@@ -356,6 +359,7 @@ async function runImport(accountId: string, rt: Runtime, backup: Backup, allowRe
     rt.detail = inserted || updated
       ? `Đã thêm ${inserted} tin và cập nhật ${updated} tin từ điện thoại.`
       : "Đã kiểm tra bản sao lưu. Không có tin mới trong khoảng đồng bộ.";
+    if (!aliasesSynced) rt.detail += " Chưa đồng bộ được tên gợi nhớ từ Zalo.";
   } catch (error) {
     if (signal.aborted) return;
     const message = error instanceof Error ? error.message : "";

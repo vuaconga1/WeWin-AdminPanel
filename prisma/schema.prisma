@@ -174,6 +174,8 @@ model AdminUser {
   avatarData      Bytes?
   avatarMimeType  String?
   avatarUpdatedAt DateTime?
+  zaloDeskNickname String?  @db.VarChar(100)
+  zaloDeskColor    String?  @db.VarChar(16)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   authEvents      AdminAuthEvent[]
@@ -806,10 +808,15 @@ model ZaloDeskConversation {
   threadId      String
   threadType    ZaloDeskThreadType
   title         String
+  nickname      String?            @db.VarChar(100)
   avatarUrl     String?
   lastMessageAt DateTime
   lastPreview   String             @db.VarChar(500)
   unreadCount   Int                @default(0)
+  /// Zalo global msg id the peer has seen, when the library reports it.
+  peerSeenMsgId String?
+  /// Zalo global msg id the peer has received, when the library reports it.
+  peerDeliveredMsgId String?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
   messages      ZaloDeskMessage[]
@@ -827,17 +834,37 @@ model ZaloDeskMessage {
   direction      ZaloDeskMsgDirection
   fromId         String
   fromName       String
+  sentByUserId   String?
+  sentByName     String?
   body           String              @db.Text
   mediaUrl       String?
   mediaType      String?
   /** Link-card image from Zalo parseLink / message thumb. Not a shared file. */
   thumbUrl       String?
+  /// Structured card / quote payload for messages that are not plain text.
+  meta           Json?
+  recalled       Boolean             @default(false)
   sentAt         DateTime
   createdAt      DateTime            @default(now())
+  reactions      ZaloDeskReaction[]
 
   @@unique([conversationId, zaloMsgId])
   @@index([conversationId, sentAt])
   @@index([sentAt])
   /// Fallback dedup when zaloMsgId is missing (outbound-before-echo / self from phone).
   @@index([cliMsgId])
+}
+
+/// One reaction per Zalo user on a Desk message.
+model ZaloDeskReaction {
+  id        String          @id @default(cuid())
+  messageId String
+  message   ZaloDeskMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  fromId    String
+  fromName  String
+  icon      String          @db.VarChar(16)
+  createdAt DateTime        @default(now())
+
+  @@unique([messageId, fromId])
+  @@index([messageId])
 }

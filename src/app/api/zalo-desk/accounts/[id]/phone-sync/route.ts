@@ -1,3 +1,4 @@
+import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -56,6 +57,7 @@ export async function POST(request: Request, ctx: Ctx) {
     return jsonError("NOT_CONNECTED", 409);
   }
 
+  void syncDeskAliases(id, api, true);
   // Wait only for the bounded handshake. Confirmation and import run on sync_event.
   const result = await requestPhoneMessageSync(id, api, { force: parsed.data.force });
   const status = result.reason === "request_failed" ? 502 : result.reason === "not_connected" ? 409 : 200;

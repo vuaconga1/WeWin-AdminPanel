@@ -4,6 +4,13 @@ import {
   formatDeskMessageBody,
   looksLikeProtocolGarbage,
 } from "@/lib/zalo-desk/message-body";
+import {
+  mergeDeskMessageMeta,
+  type DeskEcardKind,
+  type DeskMessageMeta,
+  type DeskQuoteMeta,
+} from "@/lib/zalo-desk/message-meta";
+import { stickerCdnUrl } from "@/lib/zalo-desk/sticker-url";
 
 export type ParsedDeskMedia = {
   body: string;
@@ -15,12 +22,10 @@ export type ParsedDeskMedia = {
   stickerId?: number;
   stickerCateId?: number;
   stickerType?: number;
+  meta?: DeskMessageMeta;
 };
 
-/** Public Zalo CDN used by Zalo Web for sticker webp preview. */
-export function stickerCdnUrl(stickerId: number | string, size = 130): string {
-  return `https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=${encodeURIComponent(String(stickerId))}&size=${size}`;
-}
+export { stickerCdnUrl };
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
@@ -325,6 +330,241 @@ function callMediaResult(
   return { body: call.label, mediaType: "call" };
 }
 
+function jsonValue(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return raw;
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+function firstSticker(params: Record<string, unknown> | null): {
+  stickerId?: number;
+  cateId?: number;
+  stickerType?: number;
+} {
+  if (!params) return {};
+  const actions = Array.isArray(params.actions) ? params.actions : [];
+  for (const action of actions) {
+    const row = asRecord(action);
+    const data = asRecord(jsonValue(row?.data)) ?? row;
+    const list = Array.isArray(data?.stickerList) ? data.stickerList : [];
+    const first = asRecord(list[0]) ?? data;
+    const stickerId = Number(first?.id ?? first?.stickerId);
+    if (Number.isSafeInteger(stickerId) && stickerId > 0) {
+      const cateId = Number(first?.catId ?? first?.cateId ?? data?.catId);
+      const stickerType = Number(first?.type ?? 0);
+      return {
+        stickerId,
+        cateId: Number.isFinite(cateId) ? cateId : undefined,
+        stickerType: Number.isFinite(stickerType) ? stickerType : undefined,
+      };
+    }
+  }
+  return {};
+}
+
+function ecardKind(title: string, description: string, href: string): DeskEcardKind {
+  const blob = `${title} ${description} ${href}`.toLowerCase();
+  if (/sinh nhật|lời chúc|birthday/.test(blob)) return "birthday";
+  if (/kết bạn|lời chào|newfriend|friend/.test(blob)) return "friend";
+  return "generic";
+}
+
+function looksLikeEcard(
+  msgType: string,
+  obj: Record<string, unknown> | null,
+): boolean {
+  if (msgType === "chat.ecard") return true;
+  if (!obj) return false;
+  const href = String(obj.href ?? "");
+  const description = String(obj.description ?? obj.desc ?? "");
+  return /ecard/i.test(href) || /hãy gửi lời (chúc|chào)/i.test(description);
+}
+
+function parseSpecialDeskMessage(
+  msgType: string,
+  content: unknown,
+): ParsedDeskMedia | null {
+  const outer = normalizeContent(content) ?? asRecord(content);
+  const params = parseParamsJson(outer?.params);
+  const fields = outer ? { ...params, ...outer } : params;
+
+  if (looksLikeEcard(msgType, fields)) {
+    const title = fieldText(fields?.title);
+    const msgObj = asRecord(fields?.msg) ?? asRecord(params?.msg);
+    const description = fieldText(
+      fields?.description,
+      fields?.desc,
+      typeof fields?.msg === "string" ? fields.msg : undefined,
+      msgObj?.vi,
+      msgObj?.en,
+      params?.previewTxt,
+    );
+    const href = pickUrl("image", fields?.href, fields?.thumb, fields?.url);
+    const thumb = pickUrl("image", fields?.thumb, fields?.thumbUrl);
+    const sticker = firstSticker(params ?? fields);
+    const kind = ecardKind(title, description, String(fields?.href ?? ""));
+    return {
+      body: description || title || (kind === "birthday" ? "Hãy gửi lời chúc tốt đẹp!" : "Thiệp Zalo"),
+      mediaType: "ecard",
+      mediaUrl: href,
+      thumbUrl: thumb && thumb !== href ? thumb : undefined,
+      meta: {
+        ecard: {
+          kind,
+          title: title || (kind === "birthday" ? "Sinh nhật" : kind === "friend" ? "Kết bạn" : "Thiệp Zalo"),
+          description: description || "",
+          ...sticker,
+        },
+      },
+    };
+  }
+
+  if (msgType === "chat.location.new" || fields?.latitude != null || fields?.lat != null) {
+    const lat = Number(fields?.latitude ?? fields?.lat ?? params?.latitude ?? params?.lat);
+    const lng = Number(fields?.longitude ?? fields?.lng ?? fields?.lon ?? params?.longitude ?? params?.lng);
+    const address = fieldText(fields?.description, fields?.title, fields?.address, params?.address);
+    if (msgType === "chat.location.new" || (Number.isFinite(lat) && Number.isFinite(lng))) {
+      return {
+        body: address || "Vị trí",
+        mediaType: "location",
+        mediaUrl: pickUrl("image", fields?.thumb, fields?.href),
+        meta: {
+          location: {
+            lat: Number.isFinite(lat) ? lat : undefined,
+            lng: Number.isFinite(lng) ? lng : undefined,
+            address: address || undefined,
+          },
+        },
+      };
+    }
+  }
+
+  if (msgType === "chat.doodle") {
+    return {
+      body: "[Hình vẽ]",
+      mediaType: "doodle",
+      mediaUrl: pickUrl("image", fields?.href, fields?.thumb, fields?.url),
+    };
+  }
+
+  const contactUid = fieldText(
+    fields?.contactUid != null ? String(fields.contactUid) : "",
+    params?.contactUid != null ? String(params.contactUid) : "",
+  );
+  const contactAction = String(fields?.action ?? params?.action ?? "").toLowerCase();
+  const qrCodeUrl = pickUrl("image", fields?.qrCodeUrl, params?.qrCodeUrl);
+  if (
+    contactUid ||
+    qrCodeUrl ||
+    contactAction.includes("recommened.user") ||
+    contactAction.includes("recommended.user")
+  ) {
+    const name = fieldText(fields?.title, fields?.dName, fields?.displayName, params?.name);
+    const phone = fieldText(fields?.phone, fields?.phoneNumber, params?.phone);
+    return {
+      body: name || "Danh thiếp",
+      mediaType: "contact",
+      mediaUrl: pickUrl("image", fields?.qrCodeUrl, fields?.thumb, fields?.href),
+      meta: { contact: { uid: contactUid || undefined, name: name || undefined, phone: phone || undefined } },
+    };
+  }
+
+  const accountNumber = fieldText(
+    fields?.numAccBank, fields?.bank_number, fields?.accountNumber, params?.numAccBank, params?.bank_number,
+  );
+  if (accountNumber || fields?.binBank != null || params?.binBank != null) {
+    const bankName = fieldText(fields?.bankName, fields?.bank_name, params?.bankName, params?.bank_name);
+    const accountName = fieldText(fields?.nameAccBank, fields?.accountName, params?.nameAccBank);
+    return {
+      body: [bankName, accountNumber].filter(Boolean).join(" · ") || "Thẻ ngân hàng",
+      mediaType: "bank",
+      mediaUrl: pickUrl("image", fields?.bank_logo, fields?.thumb),
+      meta: {
+        bank: {
+          bankName: bankName || undefined,
+          accountNumber: accountNumber || undefined,
+          accountName: accountName || undefined,
+        },
+      },
+    };
+  }
+
+  if (msgType === "chat.webcontent") {
+    const title = fieldText(fields?.title, fields?.description);
+    const href = pickUrl("page", fields?.href, fields?.url);
+    return {
+      body: title || href || "Nội dung web",
+      mediaType: "webcontent",
+      mediaUrl: href,
+      thumbUrl: pickUrl("image", fields?.thumb, fields?.thumbUrl),
+    };
+  }
+
+  if (msgType === "chat.list.action") {
+    const rawItems = Array.isArray(content)
+      ? content
+      : Array.isArray(outer?.items)
+        ? outer.items
+        : Array.isArray(params)
+          ? params
+          : outer
+            ? [outer]
+            : [];
+    const items = rawItems.slice(0, 8).flatMap((item) => {
+      const row = asRecord(item);
+      const title = fieldText(row?.title, row?.description);
+      if (!title) return [];
+      return [{
+        title,
+        description: fieldText(row?.description) || undefined,
+        href: pickUrl("page", row?.href, row?.url),
+        thumb: pickUrl("image", row?.thumb, row?.thumbUrl),
+      }];
+    });
+    return {
+      body: items[0]?.title || "Tin OA",
+      mediaType: "oa",
+      mediaUrl: items[0]?.href,
+      thumbUrl: items[0]?.thumb,
+      meta: { oa: { items } },
+    };
+  }
+
+  return null;
+}
+
+export function parseDeskQuote(quote: unknown): DeskQuoteMeta | undefined {
+  const row = asRecord(quote);
+  if (!row) return undefined;
+  const body = fieldText(row.msg, row.content, row.body) || "[Tin nhắn]";
+  const zaloMsgId = row.globalMsgId != null ? String(row.globalMsgId) : row.msgId != null ? String(row.msgId) : undefined;
+  const cliMsgId = row.cliMsgId != null ? String(row.cliMsgId) : undefined;
+  return {
+    body: body.slice(0, 4000),
+    zaloMsgId: zaloMsgId && zaloMsgId !== "0" ? zaloMsgId : undefined,
+    cliMsgId: cliMsgId && cliMsgId !== "0" ? cliMsgId : undefined,
+    fromId: row.ownerId != null ? String(row.ownerId) : row.uidFrom != null ? String(row.uidFrom) : undefined,
+    fromName: fieldText(row.fromD, row.fromName, row.dName) || undefined,
+  };
+}
+
+/** Parse a live/history Zalo payload, including quote metadata. */
+export function parseDeskInbound(data: {
+  msgType?: string;
+  content?: unknown;
+  quote?: unknown;
+}): ParsedDeskMedia {
+  const parsed = parseDeskMessageContent(data);
+  const quote = parseDeskQuote(data.quote);
+  if (!quote) return parsed;
+  return { ...parsed, meta: mergeDeskMessageMeta(parsed.meta, { quote }) ?? parsed.meta };
+}
+
 /**
  * Normalize zca-js message payload (live listener or history) into lean desk fields.
  */
@@ -335,6 +575,8 @@ export function parseDeskMessageContent(data: {
   const rawMsgType = data.msgType ?? "";
   const content = data.content;
   const outer = normalizeContent(content);
+  const special = parseSpecialDeskMessage(rawMsgType, content);
+  if (special) return special;
   const records = attachmentRecords(outer ?? content);
   const poll = records.find(r => r.poll_id || r.pollId);
   if (rawMsgType === "group.poll" || poll) {
@@ -395,12 +637,15 @@ export function parseDeskMessageContent(data: {
     const url = pickUrl("page", obj?.href, fields?.href, obj?.url, fields?.url, obj?.link, obj?.src, obj?.src_url, direct);
     if (url && !isImageUrl(url)) {
       const thumb = pickUrl("image", obj?.thumb, fields?.thumb, obj?.thumbUrl, fields?.thumbUrl, fields?.src);
-      return linkContent(
-        url,
-        obj?.title ?? fields?.title ?? fields?.mediaTitle,
-        obj?.msg ?? fields?.msg ?? obj?.caption ?? obj?.description ?? fields?.desc,
-        thumb,
-      );
+      const title = fieldText(obj?.title, fields?.title, fields?.mediaTitle);
+      const note = fieldText(obj?.msg, fields?.msg, obj?.caption);
+      const description = fieldText(obj?.description, obj?.desc, fields?.description, fields?.desc);
+      const parsed = linkContent(url, title, note && note !== url ? note : undefined, thumb);
+      const link = {
+        ...(title ? { title } : {}),
+        ...(description && description !== note ? { description } : {}),
+      };
+      return Object.keys(link).length ? { ...parsed, meta: { link } } : parsed;
     }
   }
 

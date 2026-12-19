@@ -14,6 +14,10 @@ import {
   publishDeskMessageNew,
 } from "@/lib/zalo-desk/realtime";
 import { isWeakOrGarbageDeskBody } from "@/lib/zalo-desk/message-body";
+import { defaultDeskOperatorColor, type DeskOperatorDto } from "@/lib/zalo-desk/operator-appearance";
+import { getDeskOperatorProfile } from "@/lib/zalo-desk/operator-profile";
+import { deskLinkSnippet, parseDeskMessageMeta, type DeskMessageMeta } from "@/lib/zalo-desk/message-meta";
+import type { Prisma } from "@prisma/client";
 import type {
   ZaloDeskAccountDto,
   ZaloDeskConversationDto,
@@ -99,11 +103,14 @@ export function toConversationDto(row: ZaloDeskConversation): ZaloDeskConversati
     accountId: row.accountId,
     threadId: row.threadId,
     threadType: row.threadType,
-    title: row.title,
+    title: row.nickname ?? row.title,
+    nickname: row.nickname,
     avatarUrl: row.avatarUrl,
     preview: row.lastPreview,
     updatedAt: row.lastMessageAt.toISOString(),
     unread: row.unreadCount,
+    peerSeenMsgId: row.peerSeenMsgId ?? null,
+    peerDeliveredMsgId: row.peerDeliveredMsgId ?? null,
   };
 }
 
@@ -111,14 +118,25 @@ export function toMessageDto(
   row: Omit<ZaloDeskMessage, "createdAt"> & {
     zaloMsgId?: string | null;
     cliMsgId?: string | null;
+    reactions?: { icon: string; fromId: string; fromName: string }[];
   },
+  currentOperator?: DeskOperatorDto,
 ): ZaloDeskMessageDto {
+  let operator: DeskOperatorDto | undefined;
+  if (row.direction === "OUT" && row.sentByUserId) {
+    operator = currentOperator?.id === row.sentByUserId ? currentOperator : {
+      id: row.sentByUserId,
+      name: row.sentByName || row.fromName,
+      color: defaultDeskOperatorColor(row.sentByUserId),
+    };
+  }
   return {
     id: row.id,
     conversationId: row.conversationId,
     direction: row.direction,
     fromId: row.fromId,
     fromName: row.fromName,
+    operator,
     body: row.body,
     mediaUrl: row.mediaUrl,
     mediaType: row.mediaType,
@@ -126,7 +144,29 @@ export function toMessageDto(
     sentAt: row.sentAt.toISOString(),
     zaloMsgId: row.zaloMsgId ?? null,
     cliMsgId: row.cliMsgId ?? null,
+    meta: parseDeskMessageMeta(row.meta),
+    recalled: Boolean(row.recalled),
+    reactions: row.reactions ?? [],
   };
+}
+
+async function toLiveMessageDto(
+  row: ZaloDeskMessage & {
+    reactions?: { icon: string; fromId: string; fromName: string }[];
+  },
+): Promise<ZaloDeskMessageDto> {
+  const reactions = row.reactions ?? await prisma.zaloDeskReaction.findMany({
+    where: { messageId: row.id },
+    select: { icon: true, fromId: true, fromName: true },
+    take: 40,
+  });
+  const withReactions = { ...row, reactions };
+  if (row.direction !== "OUT" || !row.sentByUserId) return toMessageDto(withReactions);
+  const profile = await getDeskOperatorProfile(row.sentByUserId).catch(error => {
+    console.error("[zalo-desk] operator profile unavailable", error);
+    return null;
+  });
+  return toMessageDto(withReactions, profile?.operator);
 }
 
 export async function listAccountsForAccess(
@@ -158,6 +198,7 @@ const existingMessageSelect = {
   direction: true,
   body: true,
   fromName: true,
+  sentByUserId: true,
 } as const;
 
 async function findStoredMessage(conversationId: string, zaloMsgId?: string | null, cliMsgId?: string | null) {
@@ -193,6 +234,7 @@ async function backfillExistingMessage(
     zaloMsgId: string | null;
     cliMsgId?: string | null;
     direction?: ZaloDeskMsgDirection;
+    sentByUserId: string | null;
     body?: string;
     fromName?: string;
   },
@@ -241,7 +283,7 @@ async function backfillExistingMessage(
     patch.cliMsgId = input.cliMsgId;
   }
   if (typeof input.isSelf === "boolean") {
-    const nextDir = input.isSelf
+    const nextDir = input.isSelf || existing.sentByUserId
       ? ZaloDeskMsgDirection.OUT
       : ZaloDeskMsgDirection.IN;
     if (existing.direction && existing.direction !== nextDir) {
@@ -298,6 +340,18 @@ function isWeakDeskBody(body: string): boolean {
   return isWeakOrGarbageDeskBody(body);
 }
 
+function conversationPreview(input: {
+  body: string;
+  mediaType?: string | null;
+  mediaUrl?: string | null;
+  meta?: DeskMessageMeta | null;
+}) {
+  if (input.mediaType === "link") {
+    return deskLinkSnippet({ body: input.body, url: input.mediaUrl, link: input.meta?.link });
+  }
+  return input.body.slice(0, 500);
+}
+
 export async function upsertInboundMessage(input: {
   accountId: string;
   threadId: string;
@@ -309,6 +363,7 @@ export async function upsertInboundMessage(input: {
   mediaUrl?: string;
   mediaType?: string;
   thumbUrl?: string;
+  meta?: DeskMessageMeta | null;
   avatarUrl?: string | null;
   zaloMsgId?: string;
   cliMsgId?: string;
@@ -322,7 +377,7 @@ export async function upsertInboundMessage(input: {
   const direction = input.isSelf
     ? ZaloDeskMsgDirection.OUT
     : ZaloDeskMsgDirection.IN;
-  const preview = input.body.slice(0, 500);
+  const preview = conversationPreview(input);
   const countAsUnread = input.countAsUnread !== false;
   const silent = Boolean(input.silent);
 
@@ -400,7 +455,7 @@ export async function upsertInboundMessage(input: {
         publishDeskMessageNew({
           conversationId: fresh.conversationId,
           conversation: toConversationDto(fresh.conversation),
-          message: toMessageDto(fresh),
+          message: await toLiveMessageDto(fresh),
         });
       }
     }
@@ -421,6 +476,7 @@ export async function upsertInboundMessage(input: {
       mediaUrl: input.mediaUrl || null,
       mediaType: input.mediaType || null,
       thumbUrl: input.thumbUrl || null,
+      meta: input.meta ? (input.meta as Prisma.InputJsonValue) : undefined,
       sentAt: input.sentAt,
     },
   });
@@ -475,7 +531,7 @@ export async function upsertInboundMessage(input: {
   publishDeskConversationUpsert(convDto);
   publishDeskMessageNew({
     conversationId: fresh.id,
-    message: toMessageDto(message),
+    message: await toLiveMessageDto(message),
     conversation: convDto,
   });
   return "inserted";
@@ -505,15 +561,17 @@ export async function recordOutboundMessage(input: {
   conversationId: string;
   fromId: string;
   fromName: string;
+  sentByUserId: string;
   body: string;
   mediaUrl?: string | null;
   mediaType?: string | null;
   zaloMsgId?: string | null;
   cliMsgId?: string | null;
   sentAt?: Date;
+  meta?: DeskMessageMeta | null;
 }): Promise<{ message: ZaloDeskMessageDto; conversation: ZaloDeskConversationDto }> {
   const sentAt = input.sentAt ?? new Date();
-  const preview = input.body.slice(0, 500);
+  const preview = conversationPreview(input);
 
   const lookup = () => findStoredMessage(input.conversationId, input.zaloMsgId, input.cliMsgId);
   let existing = await lookup();
@@ -528,9 +586,12 @@ export async function recordOutboundMessage(input: {
           direction: ZaloDeskMsgDirection.OUT,
           fromId: input.fromId,
           fromName: input.fromName,
+          sentByUserId: input.sentByUserId,
+          sentByName: input.fromName,
           body: input.body,
           mediaUrl: input.mediaUrl || null,
           mediaType: input.mediaType || null,
+          meta: input.meta ? (input.meta as Prisma.InputJsonValue) : undefined,
           sentAt,
         },
       });
@@ -549,6 +610,10 @@ export async function recordOutboundMessage(input: {
       body: input.body,
       isSelf: true,
     });
+    await prisma.zaloDeskMessage.updateMany({
+      where: { id: existing.id, sentByUserId: null },
+      data: { direction: ZaloDeskMsgDirection.OUT, sentByUserId: input.sentByUserId, sentByName: input.fromName },
+    });
     message = await prisma.zaloDeskMessage.findUniqueOrThrow({ where: { id: existing.id } });
   }
   if (!message) throw new Error("MESSAGE_NOT_STORED");
@@ -562,7 +627,7 @@ export async function recordOutboundMessage(input: {
   });
 
   const convDto = toConversationDto(conversation);
-  const msgDto = toMessageDto(message);
+  const msgDto = await toLiveMessageDto(message);
   publishDeskConversationUpsert(convDto);
   publishDeskMessageNew({
     conversationId: conversation.id,
@@ -572,11 +637,12 @@ export async function recordOutboundMessage(input: {
   return { message: msgDto, conversation: convDto };
 }
 
-export async function markConversationRead(conversationId: string): Promise<void> {
-  await prisma.zaloDeskConversation.update({
-    where: { id: conversationId },
+export async function markConversationRead(conversationId: string): Promise<boolean> {
+  const result = await prisma.zaloDeskConversation.updateMany({
+    where: { id: conversationId, unreadCount: { gt: 0 } },
     data: { unreadCount: 0 },
   });
+  return result.count > 0;
 }
 
 /**

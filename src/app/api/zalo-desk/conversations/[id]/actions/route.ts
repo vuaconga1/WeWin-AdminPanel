@@ -10,6 +10,7 @@ import {
 } from "zca-js";
 import { prisma } from "@/lib/db";
 import { requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
+import { saveDeskAlias } from "@/lib/zalo-desk/alias-sync";
 import { deskAction } from "@/lib/zalo-desk/action-permission";
 import { NO_STORE, jsonError, requireZaloDeskApi, scopeDeskAccess } from "@/lib/zalo-desk/http";
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
@@ -48,15 +49,19 @@ export async function POST(request: Request, ctx: Ctx) {
 
   const scoped = scopeDeskAccess(auth.user, deskAction(parsed.data.action));
   if (!scoped.ok) return scoped.response;
-  const live = await requireLiveConversation(scoped.user, id);
-  if (!live.ok) return jsonError(live.code, live.status);
-
-  const { conversation, api, threadType } = live;
-  const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
   const action = parsed.data;
 
   try {
+    const live = await requireLiveConversation(scoped.user, id);
+    if (!live.ok) return jsonError(live.code, live.status);
+    const { conversation, api, threadType } = live;
+    const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
     switch (action.action) {
+      case "setNickname": {
+        if (isGroup) return jsonError("DIRECT_CHAT_ONLY", 400);
+        const dto = await saveDeskAlias(api, conversation, action.nickname || null);
+        return NextResponse.json({ ok: true, conversation: dto }, { headers: NO_STORE });
+      }
       case "mute": {
         await api.setMute(
           {
@@ -291,6 +296,12 @@ export async function POST(request: Request, ctx: Ctx) {
         return jsonError("UNKNOWN_ACTION", 400);
     }
   } catch (err) {
+    if (action.action === "setNickname") {
+      console.error("[zalo-desk] could not save conversation nickname", err instanceof Error ? err.name : err);
+      return jsonError("NICKNAME_SAVE_FAILED", 502, {
+        message: "Chưa lưu được tên gợi nhớ. Vui lòng thử lại.",
+      });
+    }
     const message = err instanceof Error ? err.message : "ACTION_FAILED";
     return jsonError("ACTION_FAILED", 502, {
       message,

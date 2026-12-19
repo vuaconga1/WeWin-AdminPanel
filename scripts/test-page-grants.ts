@@ -86,7 +86,10 @@ async function main() {
         assert.equal(response.status, 200, role + " " + path);
         assert.ok(!html.includes('http-equiv="refresh"') && !/"digest":"(?!NEXT_REDIRECT)[^"]+"/.test(html), role + " " + path);
         assert.ok(html.includes('<nav'), "Panel shell should render");
-        if (path === "/wewin-agent") for (const team of ["Học vụ (ACA)", "Marketing", "Sale (Office)"]) assert.ok(html.includes(team), team);
+        if (path === "/wewin-agent") {
+          for (const team of ["Học vụ (ACA)", "Marketing", "Sale (Office)"]) assert.ok(html.includes(team), team);
+          assert.ok(html.includes("Claude") && html.includes("Gemini"), "Claude and Gemini tabs");
+        }
       }
       // Invalid input proves API/SSO guards passed without calling an upstream service.
       for (const path of ["/api/placement?take=0", "/api/dailytalk-admin?section=invalid", "/api/cambridge-sso",

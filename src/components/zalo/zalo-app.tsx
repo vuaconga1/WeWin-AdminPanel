@@ -57,10 +57,14 @@ type Props = {
   zalo: ZaloPublicConfig;
   isAdmin?: boolean;
   canSend: boolean;
+  /** Hub tab is on screen. Hidden keep-alive panels pause backup polls. */
+  active?: boolean;
 };
 type ListRow = ZaloConversationListItemDto;
 
 const BACKUP_POLL_MS = 10_000;
+const LIVE_RECONCILE_MS = 60_000;
+const WAKE_DEBOUNCE_MS = 1_000;
 const IMAGE_MAX_BYTES = 1_048_576;
 
 function formatVnTime(iso: string): string {
@@ -164,7 +168,7 @@ function isImageFile(file: File) {
   return t === "image/jpeg" || t === "image/jpg" || t === "image/png";
 }
 
-export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
+export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props) {
   const accounts = useMemo<ZaloOaAccount[]>(
     () =>
       ZALO_OA_ACCOUNTS.map((oa) => ({
@@ -204,6 +208,11 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const listInFlight = useRef<Promise<void> | null>(null);
+  const lastCatchUp = useRef(0);
+  const hubActiveRef = useRef(active);
+  hubActiveRef.current = active;
+  const hubWasActive = useRef(active);
 
   const clearPendingImage = useCallback(() => {
     setPendingImage((prev) => {
@@ -230,7 +239,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
     [clearPendingImage],
   );
 
-  const loadList = useCallback(async (opts?: { silent?: boolean }) => {
+  const fetchList = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setListLoading(true);
     try {
       const res = await fetch("/api/zalo/conversations?take=50", {
@@ -265,6 +274,15 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
       if (!opts?.silent) setListLoading(false);
     }
   }, []);
+
+  const loadList = useCallback((opts?: { silent?: boolean }) => {
+    if (listInFlight.current) return listInFlight.current;
+    const request = fetchList(opts).finally(() => {
+      listInFlight.current = null;
+    });
+    listInFlight.current = request;
+    return request;
+  }, [fetchList]);
 
   const loadThread = useCallback(
     async (
@@ -390,12 +408,17 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
   });
 
   useEffect(() => {
+    lastCatchUp.current = Date.now();
     void loadList();
   }, [loadList]);
 
   useEffect(() => {
     const tick = () => {
-      if (document.visibilityState === "hidden") return;
+      if (!hubActiveRef.current || document.visibilityState === "hidden") return;
+      const now = Date.now();
+      const minimum = socketStatus === "live" ? LIVE_RECONCILE_MS : BACKUP_POLL_MS;
+      if (now - lastCatchUp.current < minimum - WAKE_DEBOUNCE_MS) return;
+      lastCatchUp.current = now;
       void loadList({ silent: true });
       if (selectedId) {
         void loadThread(selectedId, { silent: true, markRead: false });
@@ -416,7 +439,18 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onFocus);
     };
-  }, [loadList, loadThread, selectedId]);
+  }, [loadList, loadThread, selectedId, socketStatus]);
+
+  useEffect(() => {
+    const becameActive = active && !hubWasActive.current;
+    hubWasActive.current = active;
+    if (!becameActive) return;
+    lastCatchUp.current = Date.now();
+    void loadList({ silent: true });
+    if (selectedId) {
+      void loadThread(selectedId, { silent: true, markRead: false });
+    }
+  }, [active, loadList, loadThread, selectedId]);
 
   useEffect(() => {
     clearPendingImage();
@@ -458,8 +492,11 @@ export function ZaloApp({ zalo, isAdmin = false, canSend }: Props) {
     [list],
   );
 
+  const previousUnread = useRef<number | null>(null);
   useEffect(() => {
-    refreshSidebarNotices();
+    const before = previousUnread.current;
+    previousUnread.current = unreadTotal;
+    if (before !== null && unreadTotal < before) refreshSidebarNotices();
   }, [unreadTotal]);
 
   const canReply = canSend && zalo.authorized && Boolean(selectedId);

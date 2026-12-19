@@ -18,6 +18,7 @@ import {
   FileText,
   Link2,
   Loader2,
+  Pencil,
   Pin,
   PinOff,
   Settings2,
@@ -365,6 +366,7 @@ export function ConversationInfoPanel({
   const [storeLastId, setStoreLastId] = useState<string | number | null>(null);
 
   const [groupNameDraft, setGroupNameDraft] = useState("");
+  const [nicknameDraft, setNicknameDraft] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [reminderDraft, setReminderDraft] = useState("");
   const [pollQuestion, setPollQuestion] = useState("");
@@ -491,6 +493,10 @@ export function ConversationInfoPanel({
       const json = await postAction(conversationId, body);
       if (json.conversation) {
         onConversationPatch?.(json.conversation);
+      }
+      if (body.action === "setNickname") {
+        after?.();
+        return;
       }
       // Pin flag drives inbox sort + Zalo-style pinned row styling.
       if (body.action === "pin" && typeof body.pinned === "boolean") {
@@ -723,15 +729,78 @@ export function ConversationInfoPanel({
           <>
             <div className="flex flex-col items-center px-4 pb-4 pt-5">
               <DeskThreadAvatar
-                name={conv.title}
+                name={fallback.title}
                 avatarUrl={conv.avatarUrl}
                 memberAvatars={memberAvatars}
                 sizeClass="h-16 w-16"
                 textClass="text-lg"
               />
-              <div className="mt-3 text-center text-[16px] font-semibold text-[#081c36]">
-                {conv.title}
+              <div className="mt-3 max-w-full break-words text-center text-[16px] font-semibold text-[#081c36]">
+                {fallback.title}
               </div>
+              {!isGroup && permissions.update && (nicknameDraft === null ? (
+                <button
+                  type="button"
+                  disabled={!online}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-wewin-navy hover:bg-wewin-accent-blue-bg disabled:opacity-50"
+                  onClick={() => {
+                    setActionError(null);
+                    setNicknameDraft(fallback.nickname ?? "");
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Đổi tên
+                </button>
+              ) : (
+                <form
+                  className="mt-3 w-full space-y-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void runAction({ action: "setNickname", nickname: nicknameDraft }, () => setNicknameDraft(null));
+                  }}
+                >
+                  <label className="block text-xs font-medium text-wewin-navy">
+                    Tên gợi nhớ trên Zalo
+                    <input
+                      autoFocus
+                      maxLength={100}
+                      value={nicknameDraft}
+                      disabled={busy}
+                      onChange={(event) => setNicknameDraft(event.target.value)}
+                      className="mt-1 w-full rounded-md border border-wewin-border px-2.5 py-2 text-sm focus:border-wewin-accent-blue focus:outline-none"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center justify-end gap-2 text-xs font-medium">
+                    {fallback.nickname ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="mr-auto rounded px-1 py-1.5 text-zinc-600 hover:bg-zinc-100 disabled:opacity-50"
+                        onClick={() => void runAction({ action: "setNickname", nickname: null }, () => setNicknameDraft(null))}
+                      >
+                        Xóa tên gợi nhớ
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="rounded px-2 py-1.5 text-zinc-600 hover:bg-zinc-100 disabled:opacity-50"
+                      onClick={() => {
+                        setNicknameDraft(null);
+                        setActionError(null);
+                      }}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy || !nicknameDraft.trim() || nicknameDraft.trim() === fallback.nickname}
+                      className="rounded bg-wewin-navy px-3 py-1.5 text-white disabled:opacity-50"
+                    >
+                      Lưu
+                    </button>
+                  </div>
+                </form>
+              ))}
               {isGroup && memberCount != null ? (
                 <div className="mt-0.5 text-[12px] text-zinc-500">
                   {memberCount} thành viên

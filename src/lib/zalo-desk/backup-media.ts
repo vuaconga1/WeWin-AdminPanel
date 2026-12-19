@@ -74,12 +74,19 @@ export function parseBackupMedia(
   const source = String(fields.videoUrl || fields.imageUrl || fields.photoUrl || fields.hdUrl || fields.hd_url || fields.fileUrl || fields.src_url || fields.href ||
     fields.url || imageUrl || urls[0] || "");
   let msgType = backupKinds[code] ?? "";
-  if (/misscall/i.test(hint) || fields.callId) msgType = "chat.recommended";
+  if (String(fields.msgType ?? "") === "chat.ecard" || /ecard/i.test(hint) ||
+      /hãy gửi lời (chúc|chào)/i.test(String(fields.description ?? fields.desc ?? ""))) {
+    msgType = "chat.ecard";
+  } else if (/misscall/i.test(hint) || fields.callId) msgType = "chat.recommended";
   else if (/sticker/i.test(hint) || fields.stickerId || fields.sticker_id) msgType = "chat.sticker";
   else if (/file/i.test(hint) || code === 46 || code === 22) msgType = "share.file";
   else if (/video/i.test(hint) || fields.videoUrl || /\.(mp4|webm|mov|m4v)([?#]|$)/i.test(source)) msgType = "chat.video.msg";
   else if (fields.imageUrl || fields.photoUrl || /photo|image/i.test(hint) || /\.(webp|jpe?g|png|bmp|jxl|avif)([?#]|$)/i.test(source)) msgType = "chat.photo";
   else if (/gif/i.test(hint) || /\.gif([?#]|$)/i.test(source)) msgType = "chat.gif";
+  else if (fields.latitude != null || fields.lat != null || /location/i.test(hint)) msgType = "chat.location.new";
+  else if (/doodle/i.test(hint)) msgType = "chat.doodle";
+  else if (fields.contactUid || fields.qrCodeUrl) msgType = "chat.recommended";
+  else if (fields.numAccBank || fields.bank_number || fields.binBank) msgType = "chat.recommended";
   else if (/link/i.test(hint) || fields.link) msgType = "chat.link";
   else if ((fields.fileName || fields.file_name) && !msgType) msgType = "share.file";
 

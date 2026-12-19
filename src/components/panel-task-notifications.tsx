@@ -46,23 +46,33 @@ function dateText(date: string) {
   return date ? date.split("-").reverse().join("/") : "—";
 }
 
-export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }) {
+export function PanelTaskNotifications({ canComplete, noticeCount, userId }: {
+  canComplete: boolean;
+  noticeCount?: number;
+  userId: string;
+}) {
+  const cacheKey = MY_TASKS_CACHE_KEY + ":" + userId;
   const [open, setOpen] = useState(false);
   const [popup, setPopup] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [data, setData] = useState<Payload | null>(() =>
-    peekCache<Payload>(MY_TASKS_CACHE_KEY),
+    peekCache<Payload>(cacheKey),
   );
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const fetchedOnce = useRef(false);
 
   const load = useCallback(async (force = false) => {
+    setLoading(true);
     try {
       const body = await cachedFetch<Payload>(
-        MY_TASKS_CACHE_KEY,
+        cacheKey,
         async () => {
-          const res = await fetch(MY_TASKS_CACHE_KEY, { cache: "no-store" });
+          const res = await fetch(MY_TASKS_CACHE_KEY, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8_000),
+          });
           const json = (await res.json().catch(() => null)) as Payload | null;
           if (!res.ok) {
             throw new Error(json?.message || json?.code || "LOAD_FAILED");
@@ -78,27 +88,30 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "FETCH_FAILED");
       return null;
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [cacheKey]);
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const body = await load(false);
-      if (cancelled || fetchedOnce.current) return;
-      fetchedOnce.current = true;
-      try {
-        const flag = sessionStorage.getItem(POPUP_FLAG);
-        if (flag === "1") {
+    try {
+      if (!fetchedOnce.current && sessionStorage.getItem(POPUP_FLAG) === "1") {
+        void load(false).then(body => {
+          if (cancelled || fetchedOnce.current) return;
+          fetchedOnce.current = true;
           sessionStorage.removeItem(POPUP_FLAG);
           if (body && body.openCount > 0) setPopup(true);
-        }
-      } catch {
-        /* ignore */
+        }).catch(() => undefined);
       }
-    })();
+    } catch {
+      /* A browser can block sessionStorage. */
+    }
+    return () => { cancelled = true; };
+  }, [load]);
 
-    // Respect client TTL; only force when tab becomes visible again.
+  useEffect(() => {
+    if (!open && !popup) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load(false);
     }, POLL_MS);
@@ -109,11 +122,10 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
-      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [load]);
+  }, [load, open, popup]);
 
   useEffect(() => {
     if (!open) return;
@@ -139,7 +151,7 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
         setError(body?.message || body?.code || "COMPLETE_FAILED");
         return;
       }
-      if (body) setCache(MY_TASKS_CACHE_KEY, body, MY_TASKS_TTL_MS);
+      if (body) setCache(cacheKey, body, MY_TASKS_TTL_MS);
       setData(body);
       setError(null);
       refreshSidebarNotices();
@@ -151,9 +163,11 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
   }
 
   const count = data?.openCount ?? 0;
+  const badgeCount = noticeCount ?? count;
   const overdueCount = data?.overdueCount ?? 0;
 
   function TaskList({ forPopup }: { forPopup?: boolean }) {
+    if (!data && loading) return <p className="px-3 py-4 text-sm text-zinc-500" role="status">Đang tải công việc…</p>;
     if (error && !data) {
       return (
         <p className="px-3 py-4 text-sm text-rose-700">
@@ -214,17 +228,17 @@ export function PanelTaskNotifications({ canComplete }: { canComplete: boolean }
       <button
         type="button"
         onClick={() => {
-          setOpen((v) => !v);
-          void load();
+          setOpen(!open);
+          if (!open) void load();
         }}
         className="relative grid h-10 w-10 place-items-center rounded-lg text-white/90 hover:bg-white/10"
         aria-label="Thông báo công việc"
         aria-expanded={open}
       >
         <Bell className="h-5 w-5" aria-hidden />
-        {count > 0 ? (
+        {badgeCount > 0 ? (
           <span className="absolute right-1.5 top-1.5 grid min-w-[1.1rem] place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white">
-            {count > 99 ? "99+" : count}
+            {badgeCount > 99 ? "99+" : badgeCount}
           </span>
         ) : null}
       </button>

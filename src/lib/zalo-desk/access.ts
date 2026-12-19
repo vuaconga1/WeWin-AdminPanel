@@ -35,16 +35,20 @@ export async function getZaloDeskCampus(user: SessionUser): Promise<"NTL" | "XVN
     ? row.campus : null;
 }
 
-/** Explicit campus grants select that campus's canonical shared nick. */
+/** Campus grants open every nick labeled with that campus (NTL / XVNT). */
 export async function listAccessibleAccountIds(user: SessionUser): Promise<string[] | "all"> {
   const campus = user.pages ? user.campus : await getZaloDeskCampus(user);
   const viewer = { pages: user.pages ?? effectivePages({ ...user, campus }) };
   if (isAdminRole(user.role) && canSee(viewer, "zalo.ntl") && canSee(viewer, "zalo.xvnt")) return "all";
   const labels = ["NTL", "XVNT"].filter(label => canSee(viewer, "zalo." + label.toLowerCase()));
-  const accounts = await Promise.all(labels.map(label => prisma.zaloDeskAccount.findFirst({
-    where: { label }, select: { id: true }, orderBy: { id: "asc" },
-  })));
-  return accounts.flatMap(account => account ? [account.id] : []);
+  if (!labels.length) return [];
+  const accounts = await prisma.zaloDeskAccount.findMany({
+    where: { label: { in: labels } },
+    select: { id: true },
+    orderBy: { id: "asc" },
+    take: 100,
+  });
+  return accounts.map((account) => account.id);
 }
 
 export async function assertAccountAccess(
@@ -69,12 +73,9 @@ export async function listDeskAccountUserIds(accountId: string, userIds: string[
   ]);
   if (!account) return [];
   const campus = account.label === "NTL" || account.label === "XVNT" ? account.label : null;
-  const canonical = campus ? await prisma.zaloDeskAccount.findFirst({
-    where: { label: campus }, orderBy: { id: "asc" }, select: { id: true },
-  }) : null;
   return users.filter(user => {
     const viewer = { pages: effectivePages(user) };
     if (isAdminRole(user.role) && canSee(viewer, "zalo.ntl") && canSee(viewer, "zalo.xvnt")) return true;
-    return campus && canonical?.id === accountId && canSee(viewer, "zalo." + campus.toLowerCase());
+    return Boolean(campus && canSee(viewer, "zalo." + campus.toLowerCase()));
   }).map(user => user.id);
 }

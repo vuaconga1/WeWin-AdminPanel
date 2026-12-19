@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, QrCode, RefreshCw } from "lucide-react";
+import { Loader2, Plus, QrCode, RefreshCw } from "lucide-react";
 import type { ZaloDeskAccountDto } from "@/lib/zalo-desk/realtime-events";
 
 type Props = {
@@ -12,6 +12,8 @@ type Props = {
   onRetry: () => void;
   onSelectAccount: (account: ZaloDeskAccountDto) => void;
   onDismissError: () => void;
+  canAddAccount?: boolean;
+  onAddAccount?: () => void;
 };
 
 function qrSrc(qr: string) {
@@ -28,6 +30,8 @@ export function ZaloDeskQrLogin({
   onRetry,
   onSelectAccount,
   onDismissError,
+  canAddAccount = false,
+  onAddAccount,
 }: Props) {
   return (
     <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-auto bg-[#eef2f6] px-4 py-8">
@@ -122,12 +126,12 @@ export function ZaloDeskQrLogin({
           </button>
         </div>
 
-        {accounts.length > 1 ? (
+        {accounts.length > 1 || canAddAccount ? (
           <div className="border-t border-[#f0f1f3] px-4 py-3">
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
               Chọn nick
             </p>
-            <ul className="flex flex-wrap gap-2">
+            <ul className="flex flex-wrap items-center gap-2">
               {accounts.map((a) => {
                 const active = a.id === selectedAccountId;
                 return (
@@ -146,6 +150,20 @@ export function ZaloDeskQrLogin({
                   </li>
                 );
               })}
+              {canAddAccount && onAddAccount ? (
+                <li>
+                  <button
+                    type="button"
+                    title="Thêm tài khoản"
+                    aria-label="Thêm tài khoản"
+                    disabled={busy}
+                    onClick={onAddAccount}
+                    className="grid h-8 w-8 place-items-center rounded-full bg-[#e8f3ff] text-[#0068ff] hover:bg-[#d6e9ff] disabled:opacity-60"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </li>
+              ) : null}
             </ul>
           </div>
         ) : null}

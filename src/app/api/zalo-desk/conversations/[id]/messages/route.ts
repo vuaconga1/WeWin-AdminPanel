@@ -15,10 +15,13 @@ import {
 import { publishDeskConversationUpsert } from "@/lib/zalo-desk/realtime";
 import { messagesQuerySchema } from "@/lib/zalo-desk/schemas";
 import { applyLinkPreviews } from "@/lib/zalo-desk/link-preview";
+import { deskLinkSnippet, parseDeskMessageMeta } from "@/lib/zalo-desk/message-meta";
 import { findStoreAttachment, groupAttachments, storePatch } from "@/lib/zalo-desk/media-store";
 import { retentionDays } from "@/lib/zalo-desk/media-cleanup";
 import { readableName } from "@/lib/zalo-desk/mentions";
+import { loadDeskMessageOperators } from "@/lib/zalo-desk/operator-profile";
 import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
+import { sendDeskSeen } from "@/lib/zalo-desk/message-sync";
 import {
   markConversationRead,
   toConversationDto,
@@ -78,16 +81,36 @@ export async function GET(request: Request, ctx: Ctx) {
     },
     orderBy: { sentAt: "desc" },
     take: parsed.data.take,
-    select: {
-      id: true, conversationId: true, fromId: true, fromName: true, direction: true,
-      sentAt: true, body: true, mediaType: true, mediaUrl: true, thumbUrl: true,
-      cliMsgId: true, zaloMsgId: true,
-    },
+      select: {
+        id: true, conversationId: true, fromId: true, fromName: true, direction: true,
+        sentByUserId: true, sentByName: true,
+        sentAt: true, body: true, mediaType: true, mediaUrl: true, thumbUrl: true,
+        cliMsgId: true, zaloMsgId: true, meta: true, recalled: true,
+        reactions: { select: { icon: true, fromId: true, fromName: true }, take: 40 },
+      },
   });
 
   let rows = await loadPage();
   const api = await resolveLiveApi(conversation.accountId);
   if (api) await applyLinkPreviews(api, rows).catch(() => undefined);
+  if (!parsed.data.before && rows[0]?.mediaType === "link" && rows[0].sentAt.getTime() === conversation.lastMessageAt.getTime()) {
+    const newest = rows[0];
+    const preview = deskLinkSnippet({
+      body: newest.body,
+      url: newest.mediaUrl,
+      link: parseDeskMessageMeta(newest.meta)?.link,
+    });
+    const refreshed = preview
+      ? await prisma.zaloDeskConversation.updateMany({
+          where: { id, lastMessageAt: newest.sentAt, lastPreview: { not: preview } },
+          data: { lastPreview: preview },
+        })
+      : { count: 0 };
+    if (refreshed.count) {
+      const fresh = await prisma.zaloDeskConversation.findUnique({ where: { id } });
+      if (fresh) publishDeskConversationUpsert(toConversationDto(fresh));
+    }
+  }
   const cutoff = Date.now() - retentionDays() * 86_400_000;
   const isGroup = conversation.threadType === ZaloDeskThreadType.GROUP;
   const store = api && isGroup && (!rows.length || rows[0].sentAt.getTime() >= cutoff)
@@ -148,7 +171,10 @@ export async function GET(request: Request, ctx: Ctx) {
     }
   }
 
-  await markConversationRead(id).catch(() => undefined);
+  const unreadCleared = !parsed.data.before && await markConversationRead(id).catch(() => false);
+  if (api && !parsed.data.before) {
+    void sendDeskSeen(api, conversation, rows).catch(() => undefined);
+  }
 
   if (store && api) {
     const items = await store;
@@ -210,7 +236,8 @@ export async function GET(request: Request, ctx: Ctx) {
       }
     }
   }
-  const messages = rows.reverse().map(toMessageDto);
+  const operators = await loadDeskMessageOperators(rows);
+  const messages = rows.reverse().map(row => toMessageDto(row, operators.get(row.sentByUserId ?? "")));
 
   let senderAvatars: Record<string, string | null> = {};
   if (conversation.threadType === ZaloDeskThreadType.GROUP) {
@@ -261,6 +288,7 @@ export async function GET(request: Request, ctx: Ctx) {
       ok: true,
       messages,
       senderAvatars,
+      unreadCleared,
       hasMore: rows.length >= parsed.data.take,
     },
     started,

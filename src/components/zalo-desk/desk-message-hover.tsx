@@ -47,7 +47,7 @@ type Props = {
   canDelete: boolean;
   canPin: boolean;
   canUndo: boolean;
-  reactions: DeskReactionIcon[];
+  reactions: { icon: string; fromName?: string }[];
   scrollRef: RefObject<HTMLDivElement | null>;
   busy?: boolean;
   children: ReactNode;
@@ -224,14 +224,12 @@ export function DeskMessageHover({
         {children}
         {reactions.length > 0 ? (
           <div className="mt-0.5 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-wewin-border bg-white px-1.5 py-0.5 text-xs shadow-sm">
-            {reactions.map((key) => {
-              const hit = DESK_QUICK_REACTIONS.find((r) => r.key === key);
-              return (
-                <span key={key} title={hit?.label}>
-                  {hit?.emoji ?? "👍"}
-                </span>
-              );
-            })}
+            {groupDeskReactions(reactions).map((item) => (
+              <span key={item.icon} title={item.names.join(", ") || item.label}>
+                {item.emoji}
+                {item.count > 1 ? <span className="ml-0.5 text-[10px] text-zinc-500">{item.count}</span> : null}
+              </span>
+            ))}
           </div>
         ) : null}
       </div>
@@ -321,6 +319,24 @@ export function DeskMessageHover({
       </div>
     </div>
   );
+}
+
+function groupDeskReactions(reactions: { icon: string; fromName?: string }[]) {
+  const grouped = new Map<string, { icon: string; emoji: string; label: string; count: number; names: string[] }>();
+  for (const reaction of reactions) {
+    const hit = DESK_QUICK_REACTIONS.find((row) => row.key === reaction.icon);
+    const current = grouped.get(reaction.icon) ?? {
+      icon: reaction.icon,
+      emoji: hit?.emoji ?? "👍",
+      label: hit?.label ?? reaction.icon,
+      count: 0,
+      names: [],
+    };
+    current.count += 1;
+    if (reaction.fromName) current.names.push(reaction.fromName);
+    grouped.set(reaction.icon, current);
+  }
+  return [...grouped.values()];
 }
 
 function MenuItem({

@@ -1,5 +1,8 @@
 /** Shared Socket.IO path + event names for Zalo Desk (client-safe). */
 
+import type { DeskOperatorDto } from "@/lib/zalo-desk/operator-appearance";
+import type { DeskMessageMeta, DeskReactionDto } from "@/lib/zalo-desk/message-meta";
+
 export const ZALO_DESK_SOCKET_PATH = "/api/zalo-desk/realtime";
 
 export const ZALO_DESK_ROOM_PANEL = "panel:zalo-desk";
@@ -17,6 +20,7 @@ export const ZALO_DESK_SOCKET_EVENTS = {
   conversationUpsert: "conversation:upsert",
   conversationRemoved: "conversation:removed",
   messageNew: "message:new",
+  typing: "typing",
   pollChange: "poll:change",
   joinConversation: "conversation:join",
   leaveConversation: "conversation:leave",
@@ -73,6 +77,7 @@ export type ZaloDeskConversationDto = {
   threadId: string;
   threadType: "USER" | "GROUP";
   title: string;
+  nickname?: string | null;
   avatarUrl: string | null;
   preview: string;
   updatedAt: string;
@@ -84,6 +89,8 @@ export type ZaloDeskConversationDto = {
    * official avatar. Ephemeral (from live API / info) — not a DB column.
    */
   memberAvatarSample?: string[];
+  peerSeenMsgId?: string | null;
+  peerDeliveredMsgId?: string | null;
 };
 
 export type ZaloDeskMessageDto = {
@@ -92,6 +99,7 @@ export type ZaloDeskMessageDto = {
   direction: "IN" | "OUT";
   fromId: string;
   fromName: string;
+  operator?: DeskOperatorDto;
   body: string;
   mediaUrl: string | null;
   mediaType: string | null;
@@ -102,6 +110,17 @@ export type ZaloDeskMessageDto = {
   zaloMsgId: string | null;
   /** Zalo client msg id — required for react / delete / quote / pin. */
   cliMsgId: string | null;
+  meta?: DeskMessageMeta | null;
+  recalled?: boolean;
+  reactions?: DeskReactionDto[];
+};
+
+export type ZaloDeskTypingPayload = {
+  accountId: string;
+  conversationId: string;
+  threadId: string;
+  fromId: string;
+  fromName: string;
 };
 
 export type ZaloDeskMessageNewPayload = {

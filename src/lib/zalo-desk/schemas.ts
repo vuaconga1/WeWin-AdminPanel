@@ -189,6 +189,10 @@ export const conversationActionBodySchema = z.discriminatedUnion("action", [
     name: z.string().trim().min(1).max(100),
   }),
   z.object({
+    action: z.literal("setNickname"),
+    nickname: z.string().trim().max(100).nullable(),
+  }),
+  z.object({
     action: z.literal("updateSettings"),
     settings: z
       .object({

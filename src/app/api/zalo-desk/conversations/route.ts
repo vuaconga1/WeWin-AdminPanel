@@ -1,3 +1,4 @@
+import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { jsonResponse } from "@/lib/server-timing";
@@ -77,6 +78,7 @@ export async function GET(request: Request) {
   }
 
   const api = getLiveApi(parsed.data.accountId);
+  if (api && !parsed.data.q) void syncDeskAliases(parsed.data.accountId, api);
   const q = parsed.data.q?.trim();
   const since =
     !q && parsed.data.since ? new Date(parsed.data.since) : null;
@@ -90,6 +92,7 @@ export async function GET(request: Request) {
         ? {
             OR: [
               { title: { contains: q, mode: "insensitive" } },
+              { nickname: { contains: q, mode: "insensitive" } },
               { threadId: { contains: q } },
               { lastPreview: { contains: q, mode: "insensitive" } },
             ],

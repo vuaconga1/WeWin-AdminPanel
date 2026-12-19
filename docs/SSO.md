@@ -16,7 +16,9 @@ assigned classes (`/my-classes`), working schedule (`/working-schedule`) and IT 
 
 `MARKETING` can sign in as a non-admin panel operator and sees the Marketing GPT under
 `/wewin-agent`. `OFFICE` maps to the Sale GPT and `ACA` to the Academic GPT. ADMIN
-sees all team links; Telegram defaults to ACA/ADMIN. MARKETING has no default access to
+sees all team links; Telegram defaults to ACA/ADMIN. Claude and Gemini tabs default
+to the same WeWIN Agent roles and open the official sites so each member signs in
+with their own account. MARKETING has no default access to
 Zalo, Sale Pipeline, Contracts or the accounts list. Explicit page grants can enable them. Existing product SSO
 guards remain in effect. This page launches each custom GPT in the member's own
 ChatGPT account; it does not share conversation history between panel users.

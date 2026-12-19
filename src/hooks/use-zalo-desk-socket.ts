@@ -9,6 +9,7 @@ import {
   type ZaloDeskConversationDto,
   type ZaloDeskConversationRemovedPayload,
   type ZaloDeskMessageNewPayload,
+  type ZaloDeskTypingPayload,
 } from "@/lib/zalo-desk/realtime-events";
 
 export type ZaloDeskSocketStatus = "connecting" | "live" | "offline";
@@ -19,6 +20,7 @@ type Handlers = {
   onConversationUpsert?: (row: ZaloDeskConversationDto) => void;
   onConversationRemoved?: (payload: ZaloDeskConversationRemovedPayload) => void;
   onMessageNew?: (payload: ZaloDeskMessageNewPayload) => void;
+  onTyping?: (payload: ZaloDeskTypingPayload) => void;
 };
 
 export function useZaloDeskSocket(
@@ -91,6 +93,12 @@ export function useZaloDeskSocket(
       ZALO_DESK_SOCKET_EVENTS.messageNew,
       (payload: ZaloDeskMessageNewPayload) => {
         handlersRef.current.onMessageNew?.(payload);
+      },
+    );
+    socket.on(
+      ZALO_DESK_SOCKET_EVENTS.typing,
+      (payload: ZaloDeskTypingPayload) => {
+        handlersRef.current.onTyping?.(payload);
       },
     );
 

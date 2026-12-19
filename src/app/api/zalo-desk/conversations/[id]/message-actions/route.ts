@@ -10,6 +10,7 @@ import { resolveDeskReactionIds } from "@/lib/zalo-desk/reaction-ids";
 import { withSyncTimeout } from "@/lib/zalo-desk/sync-timeout";
 import { messageActionBodySchema } from "@/lib/zalo-desk/schemas";
 import { retireRejectedSession } from "@/lib/zalo-desk/session-manager";
+import { markDeskMessageRecalled, saveDeskOwnReaction } from "@/lib/zalo-desk/message-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,6 +74,15 @@ export async function POST(request: Request, ctx: Ctx) {
           message: "Zalo chưa xác nhận đã thả cảm xúc cho tin nhắn này.",
         });
       }
+      const ownId = api.getOwnId();
+      if (ownId) {
+        await saveDeskOwnReaction(
+          action.messageId,
+          ownId,
+          auth.user.fullName || auth.user.username,
+          action.icon,
+        );
+      }
       return NextResponse.json({ ok: true, icon: action.icon }, { headers: NO_STORE });
     }
 
@@ -119,9 +129,9 @@ export async function POST(request: Request, ctx: Ctx) {
           conversation.threadId,
           threadType,
         );
-        await prisma.zaloDeskMessage.delete({ where: { id: action.messageId } });
+        await markDeskMessageRecalled(action.messageId);
         return NextResponse.json(
-          { ok: true, removedMessageId: action.messageId },
+          { ok: true, recalledMessageId: action.messageId },
           { headers: NO_STORE },
         );
       }

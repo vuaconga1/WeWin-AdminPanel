@@ -11,6 +11,7 @@ import { ZALO_SOCKET_PATH } from "@/lib/zalo/realtime-events";
 
 const TTL_MS = 45_000;
 const POLL_MS = 60_000;
+const MIN_REFRESH_GAP_MS = 2_000;
 type Source = "tickets" | "zaloOa" | "zaloDesk";
 
 async function fetchNotices() {
@@ -34,6 +35,7 @@ export function useSidebarNotices(userId: string, role: string, pages: string[])
     let previous = peekCache<SidebarNotices>(key);
     let loading = false;
     let needsRefresh = false;
+    let lastLoadStarted = 0;
     const viewer = { pages: permissions.split(",") };
     const tab = canSee(viewer, "tickets") || canSee(viewer, "zalo") ? installTabNotification(userId) : null;
     const hasZalo = canSee(viewer, "zalo");
@@ -42,11 +44,11 @@ export function useSidebarNotices(userId: string, role: string, pages: string[])
     async function load() {
       if (loading || queued !== undefined) return;
       loading = true;
+      lastLoadStarted = Date.now();
       try {
         const body = await cachedFetch(key, fetchNotices, TTL_MS);
-        // A mutation during this request needs a new snapshot, even if
-        // cachedFetch still has the older request in flight.
-        if (cancelled || needsRefresh) return;
+        // Paint the snapshot while a later mutation queues the next refresh.
+        if (cancelled) return;
         // A first snapshot is a baseline. Compare sources separately so reading
         // a ticket can't cancel out a new message (or vice versa).
         if (previous && tab && (
@@ -74,7 +76,7 @@ export function useSidebarNotices(userId: string, role: string, pages: string[])
         needsRefresh = false;
         invalidateCache(key);
         void load();
-      }, 250);
+      }, Math.max(250, lastLoadStarted + MIN_REFRESH_GAP_MS - Date.now()));
     }
 
     function onVisible() {
