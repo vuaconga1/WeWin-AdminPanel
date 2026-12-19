@@ -1,5 +1,5 @@
 import { actor, respond, requireThat } from "@/server/class-web/access";
-import { listClasses, detail, history, status, change } from "@/server/class-web/classes";
+import { listClasses, detail, history, status, change, calendar } from "@/server/class-web/classes";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ path?: string[] }> };
 async function handle(req: Request, ctx: Context) {
@@ -12,6 +12,7 @@ async function handle(req: Request, ctx: Context) {
     if (req.method === "GET") {
       if (!id) return listClasses(user);
       if (!action) return detail(user, id);
+      if (action === "history" && p.get("section")==="calendar") return calendar(user,id,p);
       if (action === "history") return history(user, id, p);
       if (action === "status") return status(user, id, p);
     }

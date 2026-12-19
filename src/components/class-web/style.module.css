@@ -266,7 +266,15 @@
 .mobile {
   display: none;
 }
-@media (hover: hover) {
+@media (prefers-reduced-motion:no-preference) {
+  .page button:not(:focus-visible) {
+    transition: transform 130ms cubic-bezier(.23,1,.32,1);
+  }
+  .page button:not(:disabled):not(:focus-visible):active {
+    transform:scale(.97);
+  }
+}
+@media (hover: hover) and (pointer:fine) {
   .page button:not(:disabled):hover {
     border-color: #2d74da;
   }
@@ -276,7 +284,7 @@
 }
 @media (max-width: 700px) {
   .page {
-    font-size: 14px;
+    font-size: 16px;
   }
   .page h1 {
     font-size: 22px;

@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db";
+import { readLabel } from "./reads";
+import { archiveDays, dateKey, liveDays, meeting, minuteVN } from "@/lib/class-sessions";
 import { classWebAllowsMode, effectiveClassWebMode } from "@/lib/class-web-mode";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -44,6 +46,9 @@ export async function listClasses(user: Actor) {
         active: true,
         observedAt: true,
         dataAt: true,
+        lastReadAt: true,
+        readIssue: true,
+        openedAt: true,
         issue: true,
       },
     }),
@@ -65,14 +70,25 @@ export async function listClasses(user: Actor) {
         staff: c.staff as Staff,
         roles: grants[user.id] || [],
         size: info.roster.length,
-        updatedAt: c.dataAt,
-        issue: c.issue,
+        updatedAt: c.dataAt ?? c.lastReadAt,
+        issue: c.issue ? "Lớp cần Học vụ kiểm tra." : null,
+        readProblem: !!c.readIssue,
+        ...meeting(info.schedule, dayVN(), minuteVN()),
       },
     ];
   });
   const unit = "D:" + dayVN(),
     ids = rows.map((r) => r.id);
-  // Project only today's status, never the complete class boards on a list request.
+  const reading = new Set(
+    (
+      await prisma.classSyncJob.findMany({
+        where: { classId: { in: ids }, state: "RUNNING", kind: "READ" },
+        select: { classId: true },
+      })
+    ).map((x) => x.classId),
+  );
+  const byClass = new Map(all.map((c) => [c.id, c]));
+  // Never send roster details or board contents on a list request.
   const progress = ids.length
     ? await prisma.$queryRaw<
         {
@@ -81,27 +97,53 @@ export async function listClasses(user: Actor) {
           members: string[];
           attended: string[];
           hasLesson: boolean;
+          excluded: number;
+          recent: string[];
         }[]
       >`
    SELECT a.id, s.locked, a.snapshot->'members' AS members,
+     jsonb_array_length(a.snapshot->'excluded') AS excluded,
+     ARRAY(SELECT DISTINCT split_part(k,':',2) FROM jsonb_each_text(a.snapshot->'values') AS d(k,v)
+       WHERE k LIKE 'D:%' AND btrim(v) <> '' AND btrim(v) !~ '^(#(REF!|N/A|VALUE!|ERROR!|DIV/0!|NUM!|NAME[?]|NULL!|SPILL!|CALC!)|[-–—]+)$'
+       AND (split_part(k,':',3) IN ('lesson','daily') OR
+         (split_part(k,':',3)='att' AND a.snapshot->'attendance' ? v))) AS recent,
      ARRAY(SELECT code FROM jsonb_array_elements_text(a.snapshot->'members') AS m(code)
        WHERE a.snapshot->'attendance' ? (a.snapshot->'values'->>(${unit + ":att:"} || code))) AS attended,
      EXISTS(SELECT FROM generate_series(0, ${lessonFields.length - 1}::int) AS i
        WHERE btrim(a.snapshot->'values'->>(${unit + ":lesson:"} || i::text)) <> '') AS "hasLesson"
    FROM "ClassAssignment" a LEFT JOIN "ClassSession" s ON s."classId"=a.id AND s.unit=${unit}
-   WHERE a.id IN (${Prisma.join(ids)}) AND a.snapshot IS NOT NULL AND a."dataAt" IS NOT NULL`
+   WHERE a.id IN (${Prisma.join(ids)}) AND a.snapshot IS NOT NULL AND COALESCE(a."dataAt",a."lastReadAt") IS NOT NULL`
     : [];
   const byId = new Map(progress.map((p) => [p.id, p]));
   return {
     admin: user.role === "ADMIN",
+    readOnly: !classWebAllowsMode("WRITE"),
+    validUntil: rows.length
+      ? Math.min(...rows.map((r) => byClass.get(r.id)!.observedAt.getTime() + 900000))
+      : null,
     manager: manages(user.role),
     rows: rows.map((r) => {
       const session = byId.get(r.id);
       const roster = new Set(masters.get(r.id)!.roster.map((s) => nameKey(s.code)));
       const members = session?.members.filter((code) => roster.has(code));
       const attended = new Set(session?.attended);
+      const lastDay =
+        session?.recent
+          .filter((d) => dateKey(d) && d <= dayVN())
+          .sort()
+          .at(-1) ?? null;
+      const readState = readLabel(byClass.get(r.id)!, reading.has(r.id));
       return {
         ...r,
+        lastDay,
+        readState,
+        needsCheck: !!(
+          r.issue ||
+          r.readProblem ||
+          !r.size ||
+          session?.excluded ||
+          (session && members?.length !== roster.size)
+        ),
         locked: session?.locked ?? false,
         started: session?.locked != null,
         pendingAttendance: members?.filter((code) => !attended.has(code)).length ?? null,
@@ -112,21 +154,36 @@ export async function listClasses(user: Actor) {
 }
 export async function detail(user: Actor, id: string) {
   const { c, master, roster, snapshot, current } = await access(prisma, id, user);
-  await prisma.classAssignment.update({ where: { id }, data: { openedAt: new Date() } });
+  const mode = effectiveClassWebMode(c.mode);
+  const readOnly = mode === "READ_ONLY";
   const [sessions, pending, jobs] = await Promise.all([
-    prisma.classSession.findMany({
-      where: { classId: id },
-      select: { unit: true, locked: true, edition: true },
-    }),
-    patches(prisma, id),
+    readOnly
+      ? []
+      : prisma.classSession.findMany({
+          where: { classId: id },
+          select: { unit: true, locked: true, edition: true },
+        }),
+    readOnly ? ({} as Awaited<ReturnType<typeof patches>>) : patches(prisma, id),
     prisma.classSyncJob.findMany({
-      where: { classId: id, state: { in: ["PENDING", "RUNNING", "REVIEW"] } },
+      where: { classId: id, state: { in: readOnly ? ["RUNNING"] : ["PENDING", "RUNNING", "REVIEW"] } },
       orderBy: { updatedAt: "desc" },
       select: { state: true, kind: true },
       take: 15,
     }),
+    !c.openedAt || Date.now() - c.openedAt.getTime() > 30000
+      ? prisma.classAssignment.update({
+          where: { id },
+          data: { openedAt: new Date() },
+          select: { id: true },
+        })
+      : null,
   ]);
-  const board = c.dataAt && snapshot ? visibleBoard(snapshot, roster) : null;
+  const cached = mode === "READ_ONLY" && c.lastReadAt && c.readIssue;
+  const board = (c.dataAt || cached) && snapshot ? visibleBoard(snapshot, roster) : null;
+  const readState = readLabel(
+    { ...c, openedAt: new Date() },
+    jobs.some((j) => j.kind === "READ" && j.state === "RUNNING"),
+  );
   const drafts = Object.entries(pending).flatMap(([key, p]) =>
     board &&
     p.cycle === board.cycle &&
@@ -148,25 +205,113 @@ export async function detail(user: Actor, id: string) {
     schedule: master.schedule,
     staff: c.staff as Staff,
     roles: c.grants[user.id] || [],
-    roster,
+    roster:
+      readOnly && !manages(user.role) ? roster.filter((r) => board?.members.includes(r.code)) : roster,
+    size: roster.length,
     manager: manages(user.role),
-    canPublish: classWebAllowsMode("SEND") && canChangeClass(current, "create"),
-    canEdit: classWebAllowsMode("WRITE") && canChangeClass(current, "update"),
-    canDiscard: classWebAllowsMode("WRITE") && canChangeClass(current, "delete"),
-    board,
-    drafts,
+    canPublish: mode === "SEND" && canChangeClass(current, "create"),
+    canEdit: mode !== "READ_ONLY" && canChangeClass(current, "update"),
+    canDiscard: mode !== "READ_ONLY" && canChangeClass(current, "delete"),
+    board: board && !manages(user.role) && mode === "READ_ONLY" ? { ...board, excluded: [] } : board,
+    verified: board?.members.length ?? null,
+    excluded: board
+      ? new Set([
+          ...board.excluded,
+          ...roster.filter((r) => !board.members.includes(r.code)).map((r) => r.code),
+        ]).size
+      : null,
+    days: board ? Object.keys(liveDays(board, roster)).sort() : [],
+    readState,
+    retryAt: c.retryReadAt,
+    readProblem: !!c.readIssue,
+    accessUntil: new Date(c.observedAt.getTime() + 900000),
+    drafts: mode === "READ_ONLY" ? [] : drafts,
     sessions,
-    jobs,
-    mode: effectiveClassWebMode(c.mode),
+    jobs: readOnly ? [] : jobs,
+    mode,
     issue:
-      drafts.length < Object.keys(pending).length
-        ? "Nháp cũ khác kỳ hoặc học viên đã chuyển. Nhờ Academic đối soát."
-        : c.issue,
-    updatedAt: c.dataAt,
+      mode === "READ_ONLY"
+        ? c.issue
+          ? "Học vụ cần kiểm tra dữ liệu lớp."
+          : null
+        : drafts.length < Object.keys(pending).length
+          ? "Nháp cũ khác kỳ hoặc học viên đã chuyển. Nhờ Academic đối soát."
+          : c.issue,
+    updatedAt: c.dataAt ?? (cached ? c.lastReadAt : null),
+  };
+}
+export async function calendar(user: Actor, id: string, p: URLSearchParams) {
+  const { c } = await access(prisma, id, user);
+  const day = p.get("day");
+  requireThat(
+    day === null || (day && dateKey(day) === day && day <= dayVN()),
+    "Ngày không hợp lệ.",
+    400,
+  );
+  const blocks = await prisma.weWinAcademicSnapshot.findMany({
+    where: {
+      branch: c.branch,
+      profileId: c.profileId,
+      section: { in: ["attendance", "daily", "lessons"] },
+      period: day ? { in: [day.slice(0, 7), "legacy"] } : { notIn: ["live", ""] },
+    },
+    select: { section: true, payload: true, status: true, period: true },
+    orderBy: { period: "desc" },
+  });
+  const dates = archiveDays(blocks.filter((b) => b.status === "ok"));
+  return {
+    dates: Object.keys(dates).sort(),
+    partial: blocks.some((b) => b.status !== "ok"),
+    session: day ? (dates[day] ?? null) : null,
   };
 }
 export async function history(user: Actor, id: string, p: URLSearchParams) {
   const { c } = await access(prisma, id, user);
+  if (p.get("section") === "feedback") {
+    const list = await prisma.classPublication.findMany({
+      where: { classId: id, unit: { startsWith: "T:" } },
+      select: { id: true, createdAt: true, edition: true },
+      orderBy: { createdAt: "desc" },
+    });
+    const selected =
+      !p.get("period") || p.get("period") === "legacy"
+        ? list[0]
+        : list.find((x) => x.id === p.get("period"));
+    const saved = selected
+      ? await prisma.classPublication.findFirst({
+          where: { classId: id, id: selected.id },
+          select: { snapshot: true },
+        })
+      : null;
+    const snap = saved?.snapshot as unknown as {
+      roster: { name: string; code: string }[];
+      values: Record<string, string>;
+      test?: { label: string };
+    };
+    const payload = snap
+      ? [
+          {
+            title: snap.test?.label || "Nhận xét đã lưu",
+            columns: ["Mã học viên", "Họ tên", "Hướng cải thiện", "Nhận xét tổng quan"],
+            rows: snap.roster.map((s) => [
+              s.code,
+              s.name,
+              snap.values["F:H:" + s.code] || "",
+              snap.values["F:I:" + s.code] || "",
+            ]),
+          },
+        ]
+      : [];
+    return {
+      periods: list.map((r) => r.id),
+      labels: list.map(
+        (r) =>
+          r.createdAt.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) +
+          (r.edition ? " · Đính chính" : ""),
+      ),
+      data: selected ? { status: "ok", payload, dataAt: selected.createdAt } : null,
+    };
+  }
   const section = sectionSchema.exclude(["feedback"]).parse(p.get("section") || "attendance");
 
   const chosen = periodSchema.parse(p.get("period") || "legacy");
@@ -229,15 +374,22 @@ const request = z
   })
   .strict();
 export async function change(user: Actor, id: string, action: string, data: unknown) {
-  requireThat(classWebAllowsMode(action === "preview" || action === "publish" ? "SEND" : "WRITE"),
-    "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
+  requireThat(
+    classWebAllowsMode(action === "preview" || action === "publish" ? "SEND" : "WRITE"),
+    "Class Web đang bị giới hạn chế độ trên máy chủ.",
+    403,
+  );
   const input = request.parse(data),
     { unit } = input;
   requireThat(/^(NTL|XVNT)-WW\d+$/.test(id), "Không tìm thấy lớp.", 404);
   return prisma.$transaction(async (tx) => {
     await lock(tx, id.split("-")[0]);
-    const permission = action === "discard" ? "delete" :
-      action === "preview" || action === "publish" ? "create" : "update";
+    const permission =
+      action === "discard"
+        ? "delete"
+        : action === "preview" || action === "publish"
+          ? "create"
+          : "update";
     const { c, roster, snapshot } = await access(tx, id, user, permission);
     const manager = manages(user.role);
     requireThat(snapshot && input.cycle === snapshot.cycle, "Kỳ học đã thay đổi. Hãy tải lại.");
@@ -337,7 +489,8 @@ export async function change(user: Actor, id: string, action: string, data: unkn
         update: { patches: stored },
       });
       if (!Object.keys(pending).length) {
-        if (running) await tx.classSyncJob.update({ where: { id: running.id }, data: { state: "DONE" } });
+        if (running)
+          await tx.classSyncJob.update({ where: { id: running.id }, data: { state: "DONE" } });
       } else if (
         !running &&
         Object.entries(pending).every(([k, p]) => p.base === (board.values[k] || ""))
@@ -361,12 +514,13 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           (k.includes(":lesson:") || summary.included.includes(k.split(":").at(-1)!)),
       ),
     );
-    const previous = session.edition && unit.startsWith("D:")
-      ? await tx.classPublication.findUnique({
-          where: { classId_unit_edition: { classId: id, unit, edition: session.edition - 1 } },
-          select: { snapshot: true },
-        })
-      : null;
+    const previous =
+      session.edition && unit.startsWith("D:")
+        ? await tx.classPublication.findUnique({
+            where: { classId_unit_edition: { classId: id, unit, edition: session.edition - 1 } },
+            select: { snapshot: true },
+          })
+        : null;
     const prior = previous?.snapshot as { values: Record<string, string> } | undefined;
     const clearedDaily: Record<string, string> = {};
     for (const code of summary.included) {
@@ -403,7 +557,13 @@ export async function change(user: Actor, id: string, action: string, data: unkn
     return { id: pub.id };
   });
 }
-function enqueue(tx: Db, c: { id: string; branch: string }, user: Actor, kind: string, payload: unknown) {
+function enqueue(
+  tx: Db,
+  c: { id: string; branch: string },
+  user: Actor,
+  kind: string,
+  payload: unknown,
+) {
   return tx.classSyncJob.create({
     data: { branch: c.branch, classId: c.id, actor: user.id, kind, payload: asJson(payload) },
   });

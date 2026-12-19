@@ -167,3 +167,5 @@ Chi tiết env theo feature: `.env.example`, [`SSO.md`](./SSO.md), docs trong `d
 Workspace cho mọi vai trò tạo dự án và công việc theo quyền CRUD trong `src/lib/page-access.ts`. Dịch vụ `src/lib/workspace/service.ts` lưu `createdById`, kiểm tra phạm vi sửa và tham chiếu dự án/công việc cha.
 
 Class Web giới hạn chế độ phía server qua `src/lib/class-web-mode.ts`, biến `CLASS_WEB_MAX_MODE` mặc định READ_ONLY. Guard được dùng ở dịch vụ lớp và Connector, độc lập với CRUD tài khoản.
+
+Trang Buổi học chỉ xem ở `src/components/class-web/reader.tsx`. Quy tắc buổi, lịch và bảng lưu ở `src/lib/class-sessions.ts`; ưu tiên đọc và thời gian thử lại ở `src/server/class-web/reads.ts`. Không import Prisma tại client.

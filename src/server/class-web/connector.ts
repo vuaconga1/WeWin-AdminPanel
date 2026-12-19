@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { classWebAllowsMode } from "@/lib/class-web-mode";
+import { pickRead, failedRead } from "./reads";
 import {
   boardSchema,
   staffSchema,
@@ -74,18 +75,28 @@ export function authenticate(req: Request, op: string, raw: string) {
   return { branch, nonce };
 }
 async function sync(tx: Db, branch: string, data: unknown, previous: Date | null, pilot: boolean) {
-  const v = z.object({
-    at: z.number().int(), mode: modes, classes: z.array(item).max(600),
-    scope: requestedScope,
-    bootstrap: z.boolean().optional(),
-  }).parse(data);
-  requireThat(pilot === !!v.scope && (!v.bootstrap || (pilot && v.mode === "READ_ONLY")), "Invalid scope");
+  const v = z
+    .object({
+      at: z.number().int(),
+      mode: modes,
+      classes: z.array(item).max(600),
+      scope: requestedScope,
+      bootstrap: z.boolean().optional(),
+    })
+    .parse(data);
+  requireThat(
+    pilot === !!v.scope && (!v.bootstrap || (pilot && v.mode === "READ_ONLY")),
+    "Invalid scope",
+  );
   const scope = v.scope?.map((code) => branch + "-" + code);
   if (scope) {
-    requireThat(new Set(scope).size === scope.length &&
-      v.classes.every((row) => scope.includes(branch + "-" + row.code)) &&
-      (!v.bootstrap || (scope.length === v.classes.length && v.classes.every((row) => row.staff.length))),
-      "Incomplete pilot");
+    requireThat(
+      new Set(scope).size === scope.length &&
+        v.classes.every((row) => scope.includes(branch + "-" + row.code)) &&
+        (!v.bootstrap ||
+          (scope.length === v.classes.length && v.classes.every((row) => row.staff.length))),
+      "Incomplete pilot",
+    );
   }
   requireThat(
     Math.abs(Date.now() - v.at) < 300000 && v.at > (previous?.getTime() || 0),
@@ -93,8 +104,10 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   );
   const masters = await directory(tx, branch),
     resolve = await resolveGrants(tx);
-  const ids = new Set<string>(), rejected = new Set<string>();
-  const codes = new Map<string, number>(), files = new Map<string, number>();
+  const ids = new Set<string>(),
+    rejected = new Set<string>();
+  const codes = new Map<string, number>(),
+    files = new Map<string, number>();
   for (const row of v.classes) {
     codes.set(row.code, (codes.get(row.code) ?? 0) + 1);
     files.set(row.profileId, (files.get(row.profileId) ?? 0) + 1);
@@ -104,7 +117,15 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   const interrupted = !previous || v.at - previous.getTime() > 900000;
   const prior = await tx.classAssignment.findMany({
     where: { branch },
-    select: { id: true, profileId: true, mode: true, active: true, staff: true, grants: true, observedAt: true },
+    select: {
+      id: true,
+      profileId: true,
+      mode: true,
+      active: true,
+      staff: true,
+      grants: true,
+      observedAt: true,
+    },
   });
   const changed = new Set<string>();
   const byId = new Map(prior.map((row) => [row.id, row]));
@@ -114,9 +135,13 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
       master = masters.get(id);
     const old = byId.get(id);
     const owner = owners.get(row.profileId);
-    if (codes.get(row.code) !== 1 || files.get(row.profileId) !== 1 ||
-        master?.profileId !== row.profileId || (old && old.profileId !== row.profileId) ||
-        (owner && owner !== id)) {
+    if (
+      codes.get(row.code) !== 1 ||
+      files.get(row.profileId) !== 1 ||
+      master?.profileId !== row.profileId ||
+      (old && old.profileId !== row.profileId) ||
+      (owner && owner !== id)
+    ) {
       // Bootstrap is atomic. Regular runs isolate ambiguous files without remapping old history.
       requireThat(!v.bootstrap, "Unverified class or file: " + id);
       rejected.add(row.code);
@@ -146,27 +171,52 @@ async function sync(tx: Db, branch: string, data: unknown, previous: Date | null
   });
   const paused = prior
     .filter((r) => !scope || scope.includes(r.id))
-    .filter((r) => interrupted || r.observedAt.getTime() !== previous?.getTime() ||
-      r.mode !== v.mode || !ids.has(r.id) || !r.active || changed.has(r.id))
+    .filter(
+      (r) =>
+        interrupted ||
+        r.observedAt.getTime() !== previous?.getTime() ||
+        r.mode !== v.mode ||
+        !ids.has(r.id) ||
+        !r.active ||
+        changed.has(r.id),
+    )
     .map((r) => r.id);
   await quarantine(tx, paused);
+  // Sync advances the branch generation. A read from a previous generation
+  // can no longer finish. Do not release a write or delivery on this path.
+  await tx.classSyncJob.updateMany({
+    where: { branch, kind: "READ", state: "RUNNING" },
+    data: { state: "DONE", lease: null },
+  });
   await tx.classWebRequest.update({ where: { branch }, data: { directoryAt: observedAt } });
   return { ok: true, active: ids.size, rejected: [...rejected] };
 }
 
 async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date | null) {
-  const {mode, scope} = z.object({mode: modes, scope: requestedScope}).parse(data);
+  const { mode, scope } = z.object({ mode: modes, scope: requestedScope }).parse(data);
   const now = new Date();
   if (!directoryAt || now.getTime() - directoryAt.getTime() > 900000) return { job: null };
   // Only rows accepted by the latest locked sync carry its strictly increasing timestamp.
   // A missing or wider client scope can never expand this server-side set.
   const rows = await tx.classAssignment.findMany({
-    where: { branch, active: true, observedAt: directoryAt, mode,
-      ...(scope ? {code:{in:scope}} : {}) },
-    select: {id:true},
+    where: {
+      branch,
+      active: true,
+      observedAt: directoryAt,
+      mode,
+      ...(scope ? { code: { in: scope } } : {}),
+    },
+    select: {
+      id: true,
+      profileId: true,
+      openedAt: true,
+      dataAt: true,
+      retryReadAt: true,
+      readFailures: true,
+    },
   });
-  if (!rows.length) return {job:null};
-  const inScope = {in: rows.map((row) => row.id)};
+  if (!rows.length) return { job: null };
+  const inScope = { in: rows.map((row) => row.id) };
   const busy = await tx.classSyncJob.findFirst({
     where: { branch, classId: inScope, state: "RUNNING", availableAt: { gt: now } },
     select: { id: true },
@@ -176,6 +226,12 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
     where: { branch, classId: inScope, state: "RUNNING", availableAt: { lte: now } },
   });
   for (const j of expired) {
+    if (j.kind === "READ") {
+      const row = rows.find((r) => r.id === j.classId)!;
+      const failure = failedRead(row.readFailures);
+      await tx.classAssignment.update({ where: { id: row.id }, data: failure });
+      row.retryReadAt = failure.retryReadAt;
+    }
     const uncertain = j.kind === "PUBLISH" || j.kind === "WRITE";
     await tx.classSyncJob.update({
       where: { id: j.id },
@@ -189,28 +245,44 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   }
   const kinds = mode === "SEND" ? ["PUBLISH", "WRITE", "VERIFY"] : mode === "WRITE" ? ["WRITE"] : [];
   let j = await tx.classSyncJob.findFirst({
-    where: { branch, classId: inScope, state: "PENDING", availableAt: { lte: now }, kind: { in: kinds } },
+    where: {
+      branch,
+      classId: inScope,
+      state: "PENDING",
+      availableAt: { lte: now },
+      kind: { in: kinds },
+    },
     orderBy: { createdAt: "asc" },
   });
+  const masters = await directory(tx, branch);
   if (!j) {
-    const c = await tx.classAssignment.findFirst({
-      where: {
-        branch,
-        active: true,
-        id: inScope,
-        openedAt: { gte: new Date(Date.now() - 240000) },
-        OR: [{ dataAt: null }, { dataAt: { lt: new Date(Date.now() - 55000) } }],
-      },
-      orderBy: { dataAt: { sort: "asc", nulls: "first" } },
-      select: { id: true },
-    });
+    // V2 has no tick ID. Its 170s claim loop fits within this conservative rolling cap.
+    const preload =
+      mode === "READ_ONLY" &&
+      process.env["CLASS_WEB_PRELOAD_" + branch] === "true" &&
+      (await tx.classSyncJob.count({
+        where: {
+          branch,
+          kind: "READ",
+          actor: "preload",
+          createdAt: { gte: new Date(now.getTime() - 180000) },
+        },
+      })) < 2;
+    const eligible = rows.filter((row) => masters.get(row.id)?.profileId === row.profileId);
+    const c = pickRead(eligible, (id) => masters.get(id)?.schedule, now, preload);
     if (!c) return { job: null };
     j = await tx.classSyncJob.create({
-      data: { classId: c.id, branch, actor: "connector", kind: "READ", payload: {} },
+      data: {
+        classId: c.id,
+        branch,
+        actor: c.background ? "preload" : "connector",
+        kind: "READ",
+        payload: {},
+      },
     });
   }
   const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
-  const master = (await directory(tx, branch)).get(c.id);
+  const master = masters.get(c.id);
   const pending = j.kind === "WRITE" ? await patches(tx, c.id) : {};
   const actorIds = [
     ...new Set(
@@ -231,8 +303,11 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
     (j.kind === "READ" || c.mode === mode);
   for (const who of actorIds) {
     const person = await userById(tx, who);
-    if (!person || !canOpen({ ...c, grants }, person) ||
-        !canChangeClass(person, j.kind === "WRITE" ? "update" : "create")) {
+    if (
+      !person ||
+      !canOpen({ ...c, grants }, person) ||
+      !canChangeClass(person, j.kind === "WRITE" ? "update" : "create")
+    ) {
       valid = false;
       break;
     }
@@ -330,11 +405,19 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   });
   requireThat(j, "Stale lease");
   requireThat(directoryAt && j.lease?.startsWith(directoryAt.getTime() + ":"), "Stale directory lease");
-  requireThat(classWebAllowsMode(j.kind === "READ" ? "READ_ONLY" : j.kind === "WRITE" ? "WRITE" : "SEND"),
-    "Class Web đang bị giới hạn chế độ trên máy chủ.", 403);
+  requireThat(
+    classWebAllowsMode(j.kind === "READ" ? "READ_ONLY" : j.kind === "WRITE" ? "WRITE" : "SEND"),
+    "Class Web đang bị giới hạn chế độ trên máy chủ.",
+    403,
+  );
   const c = await tx.classAssignment.findUniqueOrThrow({ where: { id: j.classId } });
-  requireThat(c.active && c.branch === branch && c.observedAt.getTime() === directoryAt.getTime() &&
-    (!v.scope || v.scope.includes(c.code)), "Assignment outside connector scope");
+  requireThat(
+    c.active &&
+      c.branch === branch &&
+      c.observedAt.getTime() === directoryAt.getTime() &&
+      (!v.scope || v.scope.includes(c.code)),
+    "Assignment outside connector scope",
+  );
   const pub = (j.payload as { publicationId?: string }).publicationId;
   requireThat(!v.more || j.kind === "PUBLISH", "Unexpected continuation");
   requireThat(!v.board || j.kind !== "VERIFY", "Unexpected board");
@@ -344,11 +427,17 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   if (v.invalidAssignment) {
     requireThat(issue && !v.board && !v.deliveries, "Invalid assignment report");
     updates.active = false;
+    updates.lastReadAt = null;
+    updates.openedAt = null;
     updates.dataAt = null;
   }
   if (v.board) {
-    updates.snapshot = asJson(v.board);
-    updates.dataAt = issue ? null : new Date();
+    if (!issue) {
+      updates.snapshot = asJson(v.board);
+      updates.lastReadAt = updates.dataAt = new Date();
+      updates.readIssue = updates.retryReadAt = null;
+      updates.readFailures = 0;
+    } else updates.dataAt = null;
     if (j.kind === "WRITE") {
       const pending = await patches(tx, c.id);
       for (const [k, p] of Object.entries(pending)) {
@@ -361,7 +450,7 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   } else if (!pub) {
     issue = issue || "Không đọc được dữ liệu lớp.";
     updates.dataAt = null;
-    updates.openedAt = null;
+    if (j.kind !== "READ") updates.openedAt = null;
   }
   if (pub) {
     const prior = await tx.classDelivery.findMany({
@@ -401,7 +490,9 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   const queued = records.some((d) => d.state === "QUEUED");
   if (v.more && j.attempts >= 100) issue = "Chưa hoàn tất phát hành. Cần đối soát.";
   const again =
-    !issue && !unknown && (v.more || (retry && j.attempts < 4) || (!retry && queued && j.attempts < 100));
+    !issue &&
+    !unknown &&
+    (v.more || (retry && j.attempts < 4) || (!retry && queued && j.attempts < 100));
   if (!again && queued && !issue) issue = "Chưa có biên nhận Zalo. Cần đối soát.";
   if (unknown) issue = "Chưa rõ kết quả gửi. Cần đối soát.";
   if (!again && retry) issue = "Một phần phát hành lỗi. Cần đối soát.";
@@ -415,7 +506,9 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
       availableAt: new Date(Date.now() + (v.more ? 0 : queued && !retry ? 600000 : 120000)),
     },
   });
-  if (j.kind !== "VERIFY" || issue) updates.issue = issue;
+  if (j.kind === "READ") {
+    if (issue && !v.invalidAssignment) Object.assign(updates, failedRead(c.readFailures));
+  } else if (j.kind !== "VERIFY" || issue) updates.issue = issue;
   if (Object.keys(updates).length)
     await tx.classAssignment.update({ where: { id: c.id }, data: updates });
   if (v.invalidAssignment) await quarantine(tx, [c.id]);
@@ -442,7 +535,8 @@ export async function connector(branch: string, nonce: string, op: string, data:
         create: { branch, nonces: fresh },
         update: { nonces: fresh },
       });
-      if (op === "sync" || op === "pilot") return sync(tx, branch, data, old?.directoryAt ?? null, op === "pilot");
+      if (op === "sync" || op === "pilot")
+        return sync(tx, branch, data, old?.directoryAt ?? null, op === "pilot");
       if (op === "claim") return claim(tx, branch, data, old?.directoryAt);
       if (op === "result") return finish(tx, branch, data, old?.directoryAt);
       throw new Error("Unknown operation");

@@ -4,6 +4,9 @@ import { dayVN, fieldError, lessonFields, review } from "@/lib/class-web";
 import type { detail, status, history } from "@/server/class-web/classes";
 import { roleLabels, StaffLine } from "./my-classes";
 import { request, clock } from "./request";
+import { lostAccess, readError } from "./request";
+import { Reader } from "./reader";
+import { Skeleton } from "./read-state";
 import s from "./style.module.css";
 
 type Detail = Awaited<ReturnType<typeof detail>>;
@@ -51,31 +54,39 @@ export function Editor({ id }: { id: string }) {
   const load = useCallback(async () => {
     const g = ++gen.current;
     try {
-      const [next, history] = await Promise.all([
-        request<Detail>(url),
-        request<DeliveryLog>(url + "/status"),
-      ]);
+      const next = await request<Detail>(url);
       if (g === gen.current && !Object.keys(local.current).length) {
         setData(next);
-        setLog(history);
+        if(next.mode!=="READ_ONLY") void request<DeliveryLog>(url+"/status").then(history=>{
+          if(g===gen.current)setLog(history);
+        }).catch(()=>{if(g===gen.current)setLog(undefined)});
         setError("");
         setFrozen(false);
         setChangedElsewhere(undefined);
       }
     } catch (e) {
       if (g === gen.current) {
-        setError((e as Error).message);
-        setData(undefined);
+        setError(readError(e));
+        setData(prev=>prev?.mode==="READ_ONLY" && !lostAccess(e) &&
+          new Date(prev.accessUntil).getTime()>Date.now()?prev:undefined);
         setPreview(undefined);
       }
     }
   }, [url]);
+  useEffect(()=>{
+    if(!data)return;
+    const t=setTimeout(()=>{setData(undefined);setLog(undefined);setError("Cần xác minh lại phân công. Vui lòng tải lại.")},
+      Math.max(0,new Date(data.accessUntil).getTime()-Date.now()));
+    return ()=>clearTimeout(t);
+  },[data]);
   useEffect(() => {
     void load();
-    const t = setInterval(() => {
+    const refresh = () => {
       if (!document.hidden && !Object.keys(local.current).length && !inFlight.current) void load();
-    }, 20000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(refresh, 20000);
+    document.addEventListener("visibilitychange",refresh);
+    return () => {clearInterval(t);document.removeEventListener("visibilitychange",refresh)};
   }, [load]);
   const board = data?.board,
     test = board?.tests.find((t) => t.id === testId) || board?.tests[0];
@@ -227,14 +238,17 @@ export function Editor({ id }: { id: string }) {
       inFlight.current = false;
     }
   }
+  if (!data && !error) return <Skeleton label="Đang mở lớp…"/>;
   if (!data)
     return (
       <p role="status" className={s.block}>
         {error || "Đang mở lớp…"} {error && <button onClick={load}>Tải lại</button>}
       </p>
     );
+  if(data.mode==="READ_ONLY" || (!data.canEdit && !data.canPublish))
+    return <Reader data={data} reload={load} error={error}/>;
   const stale = !data.updatedAt || Date.now() - new Date(data.updatedAt).getTime() > 300000;
-  const disabled = !data.canEdit || locked || data.mode === "READ_ONLY" || busy || !!preview || stale;
+  const disabled = !data.canEdit || locked || busy || !!preview || stale;
   const blocked = (key: string) => disabled || !board || !!fieldError(board, unit, key, "", override);
   const students = data.roster.filter((r) => board?.members.includes(r.code));
   const cols =
@@ -265,7 +279,6 @@ export function Editor({ id }: { id: string }) {
     !dirty &&
     !busy &&
     !data.issue &&
-    data.mode !== "READ_ONLY" &&
     !stale;
   const displayedLog = older || log;
   const displayUnit = (key: string) =>
@@ -617,9 +630,7 @@ export function Editor({ id }: { id: string }) {
           </section>
           <div className={s.tools}>
             <p role="status">
-              {data.mode === "READ_ONLY"
-                ? "Chỉ xem"
-                : locked
+              {locked
                   ? "Đã khóa"
                   : saving
                     ? "Đang lưu…"
@@ -630,7 +641,6 @@ export function Editor({ id }: { id: string }) {
                         : "Đã đọc Sheet: " + clock(data.updatedAt)}
             </p>
             {data.canEdit && data.manager &&
-              data.mode !== "READ_ONLY" &&
               (locked || (unit.startsWith("D:") && day < dayVN() && !override)) && (
                 <button disabled={busy || pending} onClick={() => act("unlock")}>
                   Mở khóa / sửa quá hạn

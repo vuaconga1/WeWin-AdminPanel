@@ -210,6 +210,10 @@ Long-running (AI grade, FFmpeg, sync nặng): **không** fire-and-forget trong r
 
 ### Class Web chỉ đọc phía server
 
+Migration bổ sung 20261218180000_class_read_cache: lastReadAt lưu mốc bản đọc tốt, readIssue/readFailures/retryReadAt tách lỗi đọc khỏi phát hành. Khi lỗi nguồn, chỉ READ_ONLY có thể hiển thị bản cũ sau khi kiểm tra lại quyền, mã lớp, file và roster. Không dùng bản cũ để ghi. Khi xác minh thất bại, ẩn lớp, xóa mốc đã xác minh và ngừng cấp quyền.
+
+GET /api/my-classes bổ sung rank, start, end, lastDay, needsCheck, readState, validUntil; chi tiết trả days, accessUntil, retryAt và số đã xác nhận. Trạng thái đọc suy ra từ lần đọc, lỗi và tác vụ đang chạy. GET /api/my-classes/:id/history?section=calendar trả các ngày có dữ liệu lưu, thêm day=YYYY-MM-DD để lấy điểm danh/Daily/báo bài và roster kỳ cũ. section=feedback dùng period là ID bản phát hành kiểm tra của đúng lớp; chỉ trả nhận xét H/I của bản đó. Không dùng Feedback hiện tại cho quá khứ. Mọi yêu cầu phải qua access, không cache chung.
+
 POST /api/internal/class-web/pilot: ký action pilot, gửi scope là danh sách mã lớp. Với bootstrap:true phải đủ lớp có phân công và READ_ONLY. Sai ID nguồn hủy giao dịch khởi động. Lượt định kỳ chỉ thu hồi lớp vắng hoặc không xác minh được trong scope. Action sync dành cho ALL, thay toàn cơ sở. Khi một lớp đổi file, server trả mã trong rejected, giữ ID cũ để đối soát và vẫn làm mới các lớp hợp lệ. Không nhận lô ALL không rỗng mà không xác minh được lớp nào.
 
 Pilot gửi scope trong claim và result. Server chỉ chọn lớp active có observedAt trùng directoryAt của lần đồng bộ thành công mới nhất dưới khóa cơ sở, đúng chế độ và trong phạm vi yêu cầu. Mã lease là chuỗi không trong suốt gắn với lần đồng bộ này: gửi lại nguyên vẹn. Phản hồi của lượt trước bị từ chối 409, không được tự phát lại thao tác ghi/gửi. Chờ hết tác vụ đang chạy trước khi chuyển cấu hình hoặc cập nhật server. Cập nhật server trước Connector; không thử lại bằng sync nếu pilot lỗi.

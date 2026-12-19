@@ -55,7 +55,12 @@ model ClassAssignment {
   openedAt DateTime?
   snapshot Json?
   issue String?
+  lastReadAt DateTime?
+  readFailures Int @default(0)
+  retryReadAt DateTime?
+  readIssue String?
   @@unique([branch,profileId])
+  @@index([branch,active,retryReadAt])
   @@index([branch,active,observedAt])
   @@index([active,openedAt])
 }
@@ -89,6 +94,8 @@ model ClassSyncJob {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([branch,state,availableAt])
+  @@index([branch,kind,actor,createdAt])
+  @@index([branch,kind,state])
   @@index([classId,state])
 }
 

@@ -10,7 +10,7 @@ export default async function Page({ params }: { params: Promise<{ path?: string
   const user = await requirePanelPage("/my-classes" + (path.length ? "/" + path[0] : ""));
   return (
     <AdminShell user={user} products={listProducts()} active="my-classes">
-      <MyClasses key={path[0] || "list"} id={path[0]} />
+      <MyClasses key={path[0] || "list"} id={path[0]} account={user.id} />
     </AdminShell>
   );
 }

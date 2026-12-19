@@ -1,6 +1,15 @@
 # Lớp của tôi: hướng dẫn bàn giao và chạy thử
 
-Nhánh **feat/teacher-class-profile** đã được tích hợp vào main. Đợt production đầu chỉ đọc dữ liệu thật. Không bật ghi hoặc gửi vì build thành công.
+## Cập nhật Buổi học chỉ xem — dành cho người triển khai web
+
+1. Review nhánh **feat/teacher-class-profile** và backup database. Bản nâng cấp này cần migration **20261218180000_class_read_cache** trước khi đưa mã mới vào sử dụng. Chạy Prisma generate, kiểm tra build trên DB thử riêng và dùng quy trình migrate deploy đã duyệt. Không chạy test-db trên dữ liệu thật.
+2. Giữ **CLASS_WEB_MAX_MODE=READ_ONLY**. Giữ nguyên Connector IT V2, trigger, danh mục ALL, quyền và WeWINLIB. Không chạy bootstrap pilot để thu hẹp lại. Không phát hành tin nhắn. Không cần chỉnh các file Google Sheet.
+3. Tải nền mặc định tắt. Bật CLASS_WEB_PRELOAD_NTL=true, nạp lại môi trường server. Sau khi kiểm tra thời gian chạy, số lượt và lỗi Apps Script mới bật CLASS_WEB_PRELOAD_XVNT=true. Đặt từng biến về false và nạp lại môi trường để dừng cấp việc nền; đọc theo yêu cầu vẫn chạy. Có thể quay lại bản web trước và giữ cột bổ sung, không cần xóa bảng/dữ liệu.
+4. Luôn nhận việc lớp đang mở trước. V2 không có mã lượt chạy, vì vậy giới hạn tối đa hai lượt đọc nền trên mỗi cửa sổ trượt 180 giây từng cơ sở, kể cả khi đổi phạm vi. Không tăng trigger. Chỉ dùng READ trong phạm vi đã xác minh. Lớp đang/sắp học và còn lịch hôm nay được ưu tiên khi bản đọc đã quá 30 phút, sau đó tới lớp trống và bản quá 24 giờ. Thử lại lỗi đọc sau 5, 15 rồi 60 phút. Khi đồng bộ mới, giải phóng READ cũ, không tự chạy lại ghi/gửi.
+5. Theo dõi ít nhất 48 giờ có giờ cao điểm. Đối chiếu ClassSyncJob (kind READ, actor preload hoặc connector, createdAt/updatedAt), ClassAssignment (lastReadAt, readFailures, retryReadAt), lịch sử thực thi của hai trigger. Đo P95 danh sách/chi tiết đã lưu <2 giây, độ trễ lớp mở 1–3 phút, tỷ lệ lớp chuẩn bị sẵn trước giờ học ≥95% sau lượt đầu. Nếu tải nền làm chậm đọc trực tiếp hoặc tăng lỗi, tắt theo cơ sở.
+6. Nhờ hai GV và một TA (ít nhất một người ít dùng công nghệ) tự tìm lớp, xem điểm danh gần nhất, báo bài 12/12, điểm một học viên, nhận xét rồi quay về đổi lớp. Không hướng dẫn vị trí nút. Ghi lại bước vướng. Chưa mở WRITE/SEND khi hoàn tất bài thử này; cần phê duyệt riêng.
+
+Kiểm thử bổ sung: `node --import tsx --test docs/class-web/test-reads.ts docs/class-web/test-view.ts`. Hướng dẫn dưới đây cho lần cài mới và các giai đoạn khác, không chạy lại khi đang dùng ALL.
 
 ## Production chỉ đọc
 

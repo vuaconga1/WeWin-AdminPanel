@@ -62,6 +62,7 @@ docs/
    - Never trust `userId` or `role` sent from client requests.
    - `TEACHER` / `TA` defaults: `/` (dashboard overview), `/my-classes` and assigned class pages, `/working-schedule`, `/tickets`. Explicit page grants can enable other pages, product APIs and SSO bridges. `requirePanelApi()` without a named page still rejects these roles unless `allowTeaching` is enabled. Workspace Dự án/Công việc are also default pages for every panel role. All panel accounts can create projects/tasks when the CRUD permission allows it, without being a team leader. Created records retain creator visibility and editing through createdById. Class assignments and data mutation guards remain separate from page access.
    - Class Web server ceiling `CLASS_WEB_MAX_MODE` defaults to READ_ONLY. Connector mode and account CRUD cannot override it. Production uses existing Academic snapshots, no sample directory seeds.
+   - Class Web background reads are opt-in per branch via `CLASS_WEB_PRELOAD_NTL` / `CLASS_WEB_PRELOAD_XVNT` (literal true). Keep foreground priority and branch/lease restrictions. See docs/class-web/README.md.
 2. **Server vs Client boundaries:**
    - Keep `"use client"` at interactive leaves. Never import DB (`@/lib/db`), secrets, or `server-only` modules into Client Components.
    - Keep root `src/app/layout.tsx` free of blocking DB/auth queries so navigation stays fast.

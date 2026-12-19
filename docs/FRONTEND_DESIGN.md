@@ -314,6 +314,8 @@ Khung nội dung chung dùng lề `clamp(10px, 1.8vw, 24px)`. Workspace và Zalo
 
 Ở Lớp của tôi, khi server đặt CLASS_WEB_MAX_MODE=READ_ONLY, giao diện dùng chế độ hiệu lực READ_ONLY và các cờ canEdit/canPublish/canDiscard từ server để khóa nhập, mở khóa, bỏ nháp và phát hành. Quyền checkbox của tài khoản không vượt giới hạn vận hành này.
 
+Chế độ xem dùng trang Buổi học, không dùng ô nhập bị vô hiệu hóa. Trên điện thoại có sáu lối tắt và bộ chọn mục thay cho thanh tab phải kéo ngang. Hiển thị cả chữ và biểu tượng cho trạng thái đọc. Đếm theo cơ sở và từ khóa; chỉ nhắc điểm danh khi có lịch phù hợp hoặc có dữ liệu thật trong ngày. Ngày buổi học tách biệt với thời điểm cập nhật.
+
 ## 11. File tham chiếu trong repo
 
 | File | Nội dung |
