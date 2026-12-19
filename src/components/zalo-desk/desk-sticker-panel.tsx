@@ -21,12 +21,20 @@ type StickerCategory = {
 type Props = {
   accountId: string;
   busy: boolean;
+  initialQuery?: string;
   onClose: () => void;
   onSend: (sticker: DeskSticker) => void;
   onSessionExpired: () => void;
 };
 
 const RECENT_LIMIT = 30;
+const catalogMemory = new Map<string, StickerCategory[]>();
+const packMemory = new Map<string, DeskSticker[]>();
+const catalogInflight = new Map<string, Promise<StickerCategory[]>>();
+
+function packMemoryKey(accountId: string, cateId: number): string {
+  return `${accountId}:${cateId}`;
+}
 
 function recentKey(accountId: string): string {
   return `wewin.zaloDesk.recentStickers.v1:${accountId}`;
@@ -105,6 +113,8 @@ function PackIcon({ url, name }: { url: string; name: string }) {
       alt=""
       className="h-7 w-7 object-contain"
       referrerPolicy="no-referrer"
+      loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
     />
   );
@@ -113,11 +123,12 @@ function PackIcon({ url, name }: { url: string; name: string }) {
 export function DeskStickerPanel({
   accountId,
   busy,
+  initialQuery = "",
   onClose,
   onSend,
   onSessionExpired,
 }: Props) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [categories, setCategories] = useState<StickerCategory[]>([]);
   const [activeCateId, setActiveCateId] = useState<number | "recent" | null>(null);
   const [stickers, setStickers] = useState<DeskSticker[]>([]);
@@ -129,9 +140,10 @@ export function DeskStickerPanel({
   const packCache = useRef(new Map<number, DeskSticker[]>());
   const packRequest = useRef(0);
   const searchRequest = useRef(0);
+  const searchAbort = useRef<AbortController | null>(null);
 
-  async function fetchJson(url: string): Promise<Record<string, unknown>> {
-    const res = await fetch(url, { credentials: "include" });
+  async function fetchJson(url: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const res = await fetch(url, { credentials: "include", signal });
     const data = (await res.json()) as Record<string, unknown>;
     if (data.code === "ZALO_SESSION_EXPIRED") {
       onSessionExpired();
@@ -147,9 +159,39 @@ export function DeskStickerPanel({
     return data;
   }
 
+  function rememberPack(cateId: number, rows: DeskSticker[]) {
+    packCache.current.set(cateId, rows);
+    packMemory.set(packMemoryKey(accountId, cateId), rows);
+  }
+
+  function cachedPack(cateId: number): DeskSticker[] | undefined {
+    return packCache.current.get(cateId) ?? packMemory.get(packMemoryKey(accountId, cateId));
+  }
+
+  async function loadCatalog(): Promise<StickerCategory[]> {
+    const cached = catalogMemory.get(accountId);
+    if (cached) return cached;
+    const pending = catalogInflight.get(accountId);
+    if (pending) return pending;
+    const job = fetchJson(
+      `/api/zalo-desk/stickers?accountId=${encodeURIComponent(accountId)}`,
+    )
+      .then((data) => {
+        const rows = readCategories(data.categories);
+        catalogMemory.set(accountId, rows);
+        return rows;
+      })
+      .finally(() => {
+        if (catalogInflight.get(accountId) === job) catalogInflight.delete(accountId);
+      });
+    catalogInflight.set(accountId, job);
+    return job;
+  }
+
   async function loadPack(cateId: number, token: number) {
-    const cached = packCache.current.get(cateId);
+    const cached = cachedPack(cateId);
     if (cached) {
+      rememberPack(cateId, cached);
       if (token === packRequest.current) {
         setStickers(cached);
         setLoading(false);
@@ -160,7 +202,7 @@ export function DeskStickerPanel({
       `/api/zalo-desk/stickers?accountId=${encodeURIComponent(accountId)}&cateId=${cateId}`,
     );
     const rows = readStickers(data.stickers);
-    packCache.current.set(cateId, rows);
+    rememberPack(cateId, rows);
     if (token !== packRequest.current) return;
     setStickers(rows);
     setLoading(false);
@@ -170,32 +212,43 @@ export function DeskStickerPanel({
     let cancelled = false;
     packCache.current = new Map();
     setRecents(readRecents(accountId));
-    setQuery("");
+    setQuery(initialQuery);
     setSearchHits([]);
     setSearching(false);
     setError(null);
-    setLoading(true);
     const token = ++packRequest.current;
+    const cachedCatalog = catalogMemory.get(accountId);
+    if (cachedCatalog) {
+      setCategories(cachedCatalog);
+      const first = cachedCatalog[0]?.id ?? null;
+      setActiveCateId(first ?? (readRecents(accountId).length > 0 ? "recent" : null));
+      const cachedFirst = first != null ? cachedPack(first) : undefined;
+      if (cachedFirst) {
+        setStickers(cachedFirst);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+    } else {
+      setLoading(true);
+    }
 
     void (async () => {
       try {
-        const data = await fetchJson(
-          `/api/zalo-desk/stickers?accountId=${encodeURIComponent(accountId)}`,
-        );
+        const rows = await loadCatalog();
         if (cancelled) return;
-        const rows = readCategories(data.categories);
         setCategories(rows);
         const first = rows[0]?.id ?? null;
         setActiveCateId(first ?? (readRecents(accountId).length > 0 ? "recent" : null));
         if (first != null) {
           await loadPack(first, token);
           const neighbor = rows[1]?.id;
-          if (neighbor != null && !packCache.current.has(neighbor)) {
+          if (neighbor != null && !cachedPack(neighbor)) {
             void fetchJson(
               `/api/zalo-desk/stickers?accountId=${encodeURIComponent(accountId)}&cateId=${neighbor}`,
             )
               .then((pack) => {
-                packCache.current.set(neighbor, readStickers(pack.stickers));
+                rememberPack(neighbor, readStickers(pack.stickers));
               })
               .catch(() => undefined);
           }
@@ -229,8 +282,11 @@ export function DeskStickerPanel({
     const timer = window.setTimeout(() => {
       const token = ++searchRequest.current;
       setSearching(true);
+      const controller = new AbortController();
+      searchAbort.current = controller;
       void fetchJson(
         `/api/zalo-desk/stickers?accountId=${encodeURIComponent(accountId)}&q=${encodeURIComponent(q)}&take=48`,
+        controller.signal,
       )
         .then((data) => {
           if (token !== searchRequest.current) return;
@@ -239,7 +295,7 @@ export function DeskStickerPanel({
         })
         .catch((err: unknown) => {
           if (token !== searchRequest.current) return;
-          if (err instanceof Error && err.message === "SESSION") return;
+          if (err instanceof Error && (err.message === "SESSION" || err.name === "AbortError")) return;
           setSearchHits([]);
           setError(err instanceof Error ? err.message : "Không tải được sticker");
         })
@@ -247,7 +303,10 @@ export function DeskStickerPanel({
           if (token === searchRequest.current) setSearching(false);
         });
     }, 350);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      searchAbort.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, accountId]);
 
@@ -263,8 +322,9 @@ export function DeskStickerPanel({
       return;
     }
     const token = ++packRequest.current;
-    const cached = packCache.current.get(cateId);
+    const cached = cachedPack(cateId);
     if (cached) {
+      rememberPack(cateId, cached);
       setStickers(cached);
       setLoading(false);
     } else {
@@ -292,7 +352,7 @@ export function DeskStickerPanel({
       : activeCategory?.name || "Sticker";
 
   return (
-    <div className="absolute bottom-full left-2 right-2 z-20 mb-2 flex h-[min(380px,52vh)] flex-col overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white shadow-xl">
+    <div className="absolute bottom-full left-0 right-0 z-20 flex h-[min(340px,48vh)] flex-col overflow-hidden border-t border-[#e6e8eb] bg-white shadow-[0_-6px_18px_rgba(15,23,42,0.08)]">
       <div className="flex items-center gap-2 border-b border-[#eef0f2] px-3 py-2">
         <Search className="h-4 w-4 shrink-0 text-zinc-400" />
         <input
@@ -348,6 +408,7 @@ export function DeskStickerPanel({
                   className="h-14 w-14 object-contain"
                   referrerPolicy="no-referrer"
                   loading="lazy"
+                  decoding="async"
                 />
               </button>
             ))}

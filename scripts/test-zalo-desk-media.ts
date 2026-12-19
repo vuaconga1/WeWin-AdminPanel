@@ -139,6 +139,10 @@ const namedFile = parseDeskMessageContent({
 });
 assert.deepEqual(splitDeskFileBody(namedFile.body), { name: "Hướng dẫn.pdf", caption });
 assert.deepEqual(splitDeskFileBody("Tệp cũ.pdf"), { name: "Tệp cũ.pdf", caption: "" });
+assert.deepEqual(
+  splitDeskFileBody("zalo-desk-befd24be-0f32-4626-be37-362e8449abcd-STARTERS.xlsx"),
+  { name: "STARTERS.xlsx", caption: "" },
+);
 
 const sentAt = new Date();
 const raw = { id: "11", type: "photo", client_msg_id: "1234567890123", src_url: image,

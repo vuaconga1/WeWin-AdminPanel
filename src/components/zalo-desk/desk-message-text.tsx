@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { splitMentions } from "@/lib/zalo-desk/mentions";
 import { deskLinkCaption, isGenericLinkThumb, type DeskLinkMeta } from "@/lib/zalo-desk/message-meta";
+import { deskStyleClassName, sliceDeskStyledText, type DeskStyleRange } from "@/lib/zalo-desk/text-styles";
 import { DeskImage } from "./desk-media";
 
 const linkPattern = /(https?:\/\/[^\s<>"']+)/gi;
@@ -16,36 +17,42 @@ function webUrl(value: string) {
   }
 }
 
-function renderPlain(text: string, names: string[]) {
-  return text.split(linkPattern).map((part, index) => {
-    const url = index % 2 ? part.replace(/[.,;!]+$/, "") : "";
-    if (webUrl(url)) {
-      return (
-        <span key={index}>
-          <a href={url} target="_blank" rel="noopener noreferrer"
-            className="text-[#0068ff] [overflow-wrap:anywhere] hover:underline">{url}</a>
-          {part.slice(url.length)}
-        </span>
-      );
-    }
-    return <span key={index}>{splitMentions(part, names).map((piece, i) =>
-      i % 2 ? <span className="text-[#0068ff]" key={i}>{piece}</span> : piece
-    )}</span>;
-  });
+function renderPlain(text: string, names: string[], styles: DeskStyleRange[] = []) {
+  const slices = sliceDeskStyledText(text, styles);
+  return slices.map((slice, sliceIndex) => (
+    <span key={sliceIndex} className={deskStyleClassName(slice.styles) || undefined}>
+      {slice.text.split(linkPattern).map((part, index) => {
+        const url = index % 2 ? part.replace(/[.,;!]+$/, "") : "";
+        if (webUrl(url)) {
+          return (
+            <span key={index}>
+              <a href={url} target="_blank" rel="noopener noreferrer"
+                className="text-[#0068ff] [overflow-wrap:anywhere] hover:underline">{url}</a>
+              {part.slice(url.length)}
+            </span>
+          );
+        }
+        return <span key={index}>{splitMentions(part, names).map((piece, i) =>
+          i % 2 ? <span className="text-[#0068ff]" key={i}>{piece}</span> : piece
+        )}</span>;
+      })}
+    </span>
+  ));
 }
 
-export function DeskMessageText({ text, names, link, image, preview }: {
+export function DeskMessageText({ text, names, link, image, preview, styles }: {
   text: string;
   names: string[];
   link?: string | null;
   image?: string | null;
   preview?: DeskLinkMeta | null;
+  styles?: DeskStyleRange[] | null;
 }) {
   const [imageBroken, setImageBroken] = useState(false);
   const parts = text.split(linkPattern);
   const target = link || (parts.length === 3 && !parts[0] && !parts[2] ? parts[1] : "");
   const page = webUrl(target);
-  if (!page) return <>{renderPlain(text, names)}</>;
+  if (!page) return <>{renderPlain(text, names, styles ?? [])}</>;
 
   const host = preview?.src?.replace(/^www\./, "") || page.hostname.replace(/^www\./, "");
   const title = preview?.title?.trim() || "";

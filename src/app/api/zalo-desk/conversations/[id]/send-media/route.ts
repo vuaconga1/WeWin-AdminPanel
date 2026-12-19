@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
-import { Readable } from "node:stream";
+import { deskUploadFileName } from "@/lib/zalo-desk/message-body";
 import { sendTextBodySchema } from "@/lib/zalo-desk/schemas";
 import { NextResponse } from "next/server";
 import { ThreadType } from "zca-js";
@@ -56,7 +54,7 @@ function classifyMedia(file: File): {
   return {
     mediaType: "file",
     maxBytes: ZALO_DESK_MAX_MEDIA_BYTES,
-    bodyFallback: `[File] ${(file.name || "upload.bin").slice(0, 80)}`,
+    bodyFallback: `[File] ${deskUploadFileName(file.name || "upload.bin").slice(0, 80)}`,
   };
 }
 
@@ -118,14 +116,14 @@ export async function POST(request: Request, ctx: Ctx) {
   }
   if (!api) return jsonError("ACCOUNT_NOT_CONNECTED", 409);
 
-  const safeName = (file.name || "upload.bin")
-    .replace(/[^\w.\-]+/g, "_")
-    .slice(0, 80);
-  const tmpPath = path.join(tmpdir(), `zalo-desk-${randomUUID()}-${safeName}`);
+  const safeName = deskUploadFileName(file.name || "upload.bin");
+  const tmpDir = path.join(tmpdir(), `zalo-desk-${randomUUID()}`);
+  const tmpPath = path.join(tmpDir, safeName);
 
   try {
+    await mkdir(tmpDir, { recursive: true });
     const buf = Buffer.from(await file.arrayBuffer());
-    await pipeline(Readable.from(buf), createWriteStream(tmpPath));
+    await writeFile(tmpPath, buf);
 
     const threadType =
       conversation.threadType === ZaloDeskThreadType.GROUP
@@ -173,6 +171,6 @@ export async function POST(request: Request, ctx: Ctx) {
     const message = err instanceof Error ? err.message : "SEND_MEDIA_FAILED";
     return jsonError("SEND_MEDIA_FAILED", 502, { message });
   } finally {
-    await unlink(tmpPath).catch(() => undefined);
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

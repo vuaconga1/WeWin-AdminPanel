@@ -11,6 +11,10 @@ import { withSyncTimeout } from "@/lib/zalo-desk/sync-timeout";
 import { messageActionBodySchema } from "@/lib/zalo-desk/schemas";
 import { retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { markDeskMessageRecalled, saveDeskOwnReaction } from "@/lib/zalo-desk/message-sync";
+import {
+  forwardDeskMediaMessage,
+  isDeskForwardMedia,
+} from "@/lib/zalo-desk/forward-media";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -168,8 +172,39 @@ export async function POST(request: Request, ctx: Ctx) {
         });
         if (targets.length === 0) return jsonError("NO_TARGETS", 400);
 
+        const source = await prisma.zaloDeskMessage.findFirst({
+          where: { id: action.messageId, conversationId: conversation.id },
+          select: { body: true, mediaType: true, mediaUrl: true },
+        });
+        if (!source) return jsonError("MESSAGE_NOT_FOUND", 404);
+
         const text = action.body.slice(0, 4000);
         const results: { type: string; success: number; fail: number }[] = [];
+
+        if (isDeskForwardMedia(source.mediaType, source.body)) {
+          if (!source.mediaUrl) {
+            return jsonError("MEDIA_UNAVAILABLE", 409, {
+              message: "Desk chưa lấy được ảnh hoặc tệp gốc để chuyển tiếp.",
+            });
+          }
+          const forwarded = await forwardDeskMediaMessage({
+            api,
+            mediaType: source.mediaType,
+            mediaUrl: source.mediaUrl,
+            body: source.body,
+            targets,
+          });
+          if (forwarded.success === 0) {
+            return jsonError("FORWARD_FAILED", 502, {
+              message: "Không chuyển tiếp được ảnh hoặc tệp.",
+            });
+          }
+          results.push({ type: "MEDIA", ...forwarded });
+          return NextResponse.json(
+            { ok: true, results, targetCount: targets.length },
+            { headers: NO_STORE },
+          );
+        }
 
         if (ids.ok) {
           const byType = new Map<ThreadType, string[]>();

@@ -3,6 +3,12 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { editMentions, readableName, type DeskMember, type DeskMention } from "@/lib/zalo-desk/mentions";
 
+export type DeskComposerCaret = {
+  focus: () => void;
+  setSelectionRange: (start: number, end: number) => void;
+  replaceRange?: (start: number, end: number, insert: string) => void;
+};
+
 function searchKey(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
 }
@@ -11,7 +17,7 @@ export function useDeskMentions(
   groupId: string | null,
   text: string,
   setText: (value: string) => void,
-  composer: RefObject<HTMLTextAreaElement | null>,
+  composer: RefObject<DeskComposerCaret | HTMLTextAreaElement | null>,
   needMemberNames: boolean,
 ) {
   const [members, setMembers] = useState<DeskMember[]>([]);
@@ -80,8 +86,12 @@ export function useDeskMentions(
     setText(next);
     setCursor(-1);
     requestAnimationFrame(() => {
-      composer.current?.focus();
-      composer.current?.setSelectionRange(end, end);
+      const input = composer.current;
+      input?.focus();
+      if (input && "replaceRange" in input && typeof input.replaceRange === "function") {
+        input.replaceRange(pos, cursor, `${label} `);
+      }
+      input?.setSelectionRange(end, end);
     });
   }
 

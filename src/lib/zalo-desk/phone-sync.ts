@@ -46,7 +46,11 @@ declare global {
 const PC_NAME = "WeWIN";
 const CONFIRM_TIMEOUT_MS = 120_000;
 const DEFAULT_COOLDOWN_MIN = 30;
-const DEFAULT_MAX_MB = 80;
+const DEFAULT_MAX_MB = 500;
+const MAX_ALLOWED_MB = 500;
+const DOWNLOAD_TIMEOUT_MS = 600_000;
+const PACKAGING_TIMEOUT_MS = 600_000;
+const IMPORT_TIMEOUT_MS = 25 * 60_000;
 
 function phoneSyncEnabled(): boolean {
   return process.env.ZALO_DESK_PHONE_SYNC !== "0";
@@ -63,7 +67,7 @@ function cooldownMs(): number {
 function maxCryptBytes(): number {
   const n = Number(process.env.ZALO_DESK_PHONE_SYNC_MAX_MB || DEFAULT_MAX_MB);
   if (!Number.isFinite(n) || n < 8) return DEFAULT_MAX_MB * 1024 * 1024;
-  return Math.min(Math.floor(n), 200) * 1024 * 1024;
+  return Math.min(Math.floor(n), MAX_ALLOWED_MB) * 1024 * 1024;
 }
 
 function runtimes(): Map<string, Runtime> {
@@ -213,14 +217,14 @@ function armTransferTimeout(accountId: string, rt: Runtime): void {
       console.warn("[zalo-desk] phone timeout", accountId, { phase, elapsedMs: Date.now() - (rt.requestedAt ?? Date.now()) });
       rt.phase = "error";
       rt.detail = phase === "packaging"
-        ? "Sau 5 phút Desk vẫn chưa nhận được bản sao lưu. Giữ Zalo mở trên điện thoại rồi thử lại."
+        ? "Sau 10 phút Desk vẫn chưa nhận được bản sao lưu. Giữ Zalo mở trên điện thoại rồi thử lại."
         : "Hết thời gian xác nhận. Mở Zalo trên điện thoại rồi bấm Đồng bộ lại.";
       if (phase === "packaging") fallbackToWeb(accountId, rt);
       rt.privateKey = "";
       void rt.api?.cancelPullMobile({ public_key: key, pc_name: rt.pcName }).catch(() => undefined);
       await publishPhoneState(accountId);
     }).catch(() => undefined);
-  }, phase === "packaging" ? 300_000 : CONFIRM_TIMEOUT_MS);
+  }, phase === "packaging" ? PACKAGING_TIMEOUT_MS : CONFIRM_TIMEOUT_MS);
 }
 
 async function beginPull(
@@ -326,7 +330,7 @@ async function runImport(accountId: string, rt: Runtime, backup: Backup, allowRe
   rt.detail = "Đang chờ nhập bản sao lưu…";
   await publishPhoneState(accountId).catch(() => undefined);
   await previous;
-  const timer = AbortSignal.timeout(15 * 60_000);
+  const timer = AbortSignal.timeout(IMPORT_TIMEOUT_MS);
   const importSignal = AbortSignal.any([signal, timer]);
   try {
     if (signal.aborted) return;
@@ -471,7 +475,7 @@ async function importFromEvent(
     signal.addEventListener("abort", stopReading, { once: true });
     const chunks: Uint8Array[] = [];
     const target = Number.isSafeInteger(fileSize) && fileSize > 0 ? Buffer.allocUnsafe(fileSize) : null;
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + DOWNLOAD_TIMEOUT_MS;
     try {
       while (!signal.aborted) {
         if (Date.now() >= deadline) throw new Error("SYNC_TIMEOUT");

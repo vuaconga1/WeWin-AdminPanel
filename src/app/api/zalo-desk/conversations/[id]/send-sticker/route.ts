@@ -63,17 +63,7 @@ export async function POST(request: Request, ctx: Ctx) {
       threadType,
     );
 
-    let mediaUrl = stickerCdnUrl(parsed.data.id);
-    try {
-      const details = await api.getStickersDetail(parsed.data.id);
-      const detail = details?.[0];
-      const better =
-        (detail?.stickerWebpUrl || detail?.stickerUrl || "").trim() || null;
-      if (better) mediaUrl = better;
-    } catch {
-      /* CDN fallback */
-    }
-
+    const mediaUrl = stickerCdnUrl(parsed.data.id);
     const ownId = api.getOwnId() ?? "self";
     const recorded = await recordOutboundMessage({
       conversationId: conversation.id,

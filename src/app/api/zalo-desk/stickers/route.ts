@@ -5,6 +5,7 @@ import { stickersQuerySchema } from "@/lib/zalo-desk/schemas";
 import {
   loadStickerCatalog,
   loadStickerPack,
+  loadStickerSuggestKeywords,
   searchDeskStickers,
 } from "@/lib/zalo-desk/sticker-catalog";
 import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
@@ -21,6 +22,7 @@ export async function GET(request: Request) {
     q: url.searchParams.get("q") || undefined,
     cateId: url.searchParams.get("cateId") || undefined,
     take: url.searchParams.get("take") || undefined,
+    keywords: url.searchParams.get("keywords") || undefined,
   });
   if (!parsed.success) return jsonError("INVALID_QUERY", 400);
 
@@ -38,8 +40,17 @@ export async function GET(request: Request) {
   if (!api) return jsonError("ACCOUNT_NOT_CONNECTED", 409);
 
   try {
+    if (parsed.data.keywords) {
+      const keywords = await loadStickerSuggestKeywords(accountId, api);
+      return NextResponse.json({ ok: true, keywords }, { headers: NO_STORE });
+    }
     if (parsed.data.q) {
-      const stickers = await searchDeskStickers(api, parsed.data.q, parsed.data.take);
+      const stickers = await searchDeskStickers(
+        api,
+        parsed.data.q,
+        parsed.data.take,
+        accountId,
+      );
       return NextResponse.json({ ok: true, stickers }, { headers: NO_STORE });
     }
     if (parsed.data.cateId) {

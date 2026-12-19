@@ -9,7 +9,7 @@ module.exports = {
         PORT: "3002",
         HOSTNAME: "0.0.0.0",
       },
-      max_memory_restart: "800M",
+      max_memory_restart: "1536M",
       time: true,
     },
   ],

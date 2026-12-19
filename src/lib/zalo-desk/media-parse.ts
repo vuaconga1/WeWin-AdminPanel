@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  deskOriginalFileName,
   extractCallInfo,
   formatDeskMessageBody,
   looksLikeProtocolGarbage,
@@ -11,6 +12,7 @@ import {
   type DeskQuoteMeta,
 } from "@/lib/zalo-desk/message-meta";
 import { stickerCdnUrl } from "@/lib/zalo-desk/sticker-url";
+import { parseZaloMessageStyles } from "@/lib/zalo-desk/text-styles";
 
 export type ParsedDeskMedia = {
   body: string;
@@ -558,11 +560,18 @@ export function parseDeskInbound(data: {
   msgType?: string;
   content?: unknown;
   quote?: unknown;
+  propertyExt?: unknown;
+  textProperties?: unknown;
 }): ParsedDeskMedia {
   const parsed = parseDeskMessageContent(data);
   const quote = parseDeskQuote(data.quote);
-  if (!quote) return parsed;
-  return { ...parsed, meta: mergeDeskMessageMeta(parsed.meta, { quote }) ?? parsed.meta };
+  const styles = parseZaloMessageStyles(data, parsed.body.length);
+  const extra = {
+    ...(quote ? { quote } : {}),
+    ...(styles.length > 0 ? { styles } : {}),
+  };
+  if (!quote && styles.length === 0) return parsed;
+  return { ...parsed, meta: mergeDeskMessageMeta(parsed.meta, extra) ?? parsed.meta };
 }
 
 /**
@@ -692,8 +701,9 @@ export function parseDeskMessageContent(data: {
 
   if (msgType === "share.file" || msgType === "chat.file") {
     const mediaUrl = pickAttachmentUrl(obj, false) || direct;
-    const name = fieldText(obj?.fileName, fields?.fileName, obj?.file_name, fields?.file_name,
+    const rawName = fieldText(obj?.fileName, fields?.fileName, obj?.file_name, fields?.file_name,
       obj?.name, fields?.name, obj?.title, fields?.title);
+    const name = rawName ? deskOriginalFileName(rawName) : "";
     const note = fieldText(outer?.caption, outer?.msg, outer?.text, fields?.caption, fields?.msg);
     const label = name || (note ? "[File]" : caption || "[File]");
     const body = note && note !== label ? label + "\n" + note : label;

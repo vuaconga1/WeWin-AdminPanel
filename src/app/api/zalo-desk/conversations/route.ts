@@ -11,9 +11,15 @@ import {
   scheduleDeskAvatarBackfill,
 } from "@/lib/zalo-desk/profile";
 import { conversationsQuerySchema } from "@/lib/zalo-desk/schemas";
+import { ensureLiveApi } from "@/lib/zalo-desk/conversation-live";
+import { deskPhoneDigits } from "@/lib/zalo-desk/phone-query";
 import { getLiveApi, hasRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { toConversationDto } from "@/lib/zalo-desk/store";
 import { fetchPinnedThreadIdSet } from "@/lib/zalo-desk/thread-prefs";
+import {
+  deskPhonesByThreadId,
+  findDeskConversationsByPhone,
+} from "@/lib/zalo-desk/phone-search";
 import type { API } from "zca-js";
 
 export const runtime = "nodejs";
@@ -77,9 +83,12 @@ export async function GET(request: Request) {
     scheduleDirectorySync(parsed.data.accountId);
   }
 
-  const api = getLiveApi(parsed.data.accountId);
-  if (api && !parsed.data.q) void syncDeskAliases(parsed.data.accountId, api);
   const q = parsed.data.q?.trim();
+  let api = getLiveApi(parsed.data.accountId);
+  if (q && !api && deskPhoneDigits(q)) {
+    api = await ensureLiveApi(parsed.data.accountId);
+  }
+  if (api && !q) void syncDeskAliases(parsed.data.accountId, api);
   const since =
     !q && parsed.data.since ? new Date(parsed.data.since) : null;
   const watermark = new Date();
@@ -110,6 +119,23 @@ export async function GET(request: Request) {
 
   let rows = await rowsPromise;
   const pinnedIds = await pinnedPromise;
+
+  if (q) {
+    const phoneRows = await findDeskConversationsByPhone({
+      accountId: parsed.data.accountId,
+      query: q,
+      api,
+    });
+    if (phoneRows.length > 0) {
+      const seen = new Set(rows.map((row) => row.id));
+      for (const row of phoneRows) {
+        if (!seen.has(row.id)) {
+          rows.push(row);
+          seen.add(row.id);
+        }
+      }
+    }
+  }
 
   if (!since) {
     const titleCounts = new Map<string, number>();
@@ -153,11 +179,17 @@ export async function GET(request: Request) {
     }
   }
 
+  const phones = q
+    ? await deskPhonesByThreadId(rows.map((row) => row.threadId))
+    : new Map<string, string>();
+
   const conversations = rows.map((row) => {
     const dto = toConversationDto(row);
-    if (pinnedIds == null) return dto;
-    if (pinnedIds === "timeout") return { ...dto, pinned: false };
-    return { ...dto, pinned: pinnedIds.has(row.threadId) };
+    const phone = phones.get(row.threadId) ?? null;
+    const withPhone = phone ? { ...dto, phone } : dto;
+    if (pinnedIds == null) return withPhone;
+    if (pinnedIds === "timeout") return { ...withPhone, pinned: false };
+    return { ...withPhone, pinned: pinnedIds.has(row.threadId) };
   });
 
   if (!since) {

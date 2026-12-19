@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  DESK_TEXT_MAX_STYLES,
+  DESK_TEXT_TOTAL_LIMIT,
+} from "@/lib/zalo-desk/split-text";
 
 export const zaloDeskAccountIdSchema = z.string().cuid();
 
@@ -37,18 +41,47 @@ const sendQuoteSchema = z.object({
   sentAt: z.string().datetime(),
 });
 
+const deskTextStyleSchema = z.enum([
+  "b",
+  "i",
+  "u",
+  "s",
+  "c_db342e",
+  "c_f27806",
+  "c_f7b503",
+  "c_15a85f",
+  "f_13",
+  "f_18",
+  "lst_1",
+  "lst_2",
+  "ind_$",
+]);
+
+export const sendTextStyleSchema = z.object({
+  start: z.number().int().nonnegative(),
+  len: z.number().int().positive().max(DESK_TEXT_TOTAL_LIMIT),
+  st: deskTextStyleSchema,
+  indentSize: z.number().int().min(1).max(8).optional(),
+});
+
 export const sendTextBodySchema = z.object({
-  text: z.string().trim().min(1).max(4000),
+  // Keep interior spaces so chunk offsets, styles, and mentions stay aligned.
+  text: z.string().min(1).max(DESK_TEXT_TOTAL_LIMIT).refine((value) => value.trim().length > 0),
   mentions: z.array(z.object({
     uid: z.string().regex(/^[1-9]\d{0,19}$/),
     pos: z.number().int().nonnegative(),
     len: z.number().int().min(2).max(121),
   })).max(50).optional(),
+  styles: z.array(sendTextStyleSchema).max(DESK_TEXT_MAX_STYLES).optional(),
   quote: sendQuoteSchema.optional(),
 }).refine(({ text, mentions }) => mentions?.every(({ pos, len }, index) =>
   text[pos] === "@" && pos + len <= text.length &&
   (index === 0 || pos >= mentions[index - 1].pos + mentions[index - 1].len)
-) ?? true);
+) ?? true).refine(({ text, styles }) =>
+  styles?.every(({ start, len, st, indentSize }) =>
+    start + len <= text.length && (st !== "ind_$" || indentSize == null || indentSize >= 1)
+  ) ?? true,
+);
 
 const messageActionBaseSchema = z.object({
   messageId: z.string().cuid(),
@@ -94,6 +127,7 @@ export const stickersQuerySchema = z.object({
   q: z.string().trim().min(1).max(40).optional(),
   cateId: z.coerce.number().int().positive().max(2_000_000_000).optional(),
   take: z.coerce.number().int().min(1).max(48).optional().default(24),
+  keywords: z.enum(["1"]).optional(),
 });
 
 export const contactsQuerySchema = z.object({

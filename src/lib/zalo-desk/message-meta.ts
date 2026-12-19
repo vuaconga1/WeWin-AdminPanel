@@ -1,5 +1,7 @@
 /** Client-safe structured payload stored on ZaloDeskMessage.meta. */
 
+import { parseDeskStyleRanges, type DeskStyleRange } from "@/lib/zalo-desk/text-styles";
+
 export type DeskQuoteMeta = {
   zaloMsgId?: string;
   cliMsgId?: string;
@@ -99,6 +101,7 @@ export type DeskMessageMeta = {
   bank?: DeskBankMeta;
   oa?: { items: DeskOaItemMeta[] };
   link?: DeskLinkMeta;
+  styles?: DeskStyleRange[];
 };
 
 /** Zalo parseLink often returns a generic chain-icon PNG instead of a page image. */
@@ -234,6 +237,8 @@ export function parseDeskMessageMeta(value: unknown): DeskMessageMeta | null {
       }),
     };
   }
+  const styles = parseDeskStyleRanges(raw.styles, 4000);
+  if (styles.length > 0) meta.styles = styles;
   return Object.keys(meta).length ? meta : null;
 }
 

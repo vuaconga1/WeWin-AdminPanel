@@ -5,12 +5,29 @@ import { formatDeskMessageBody } from "../src/lib/zalo-desk/message-body";
 import { editMentions, readableName, splitMentions } from "../src/lib/zalo-desk/mentions";
 import { isDeskSessionExpired } from "../src/lib/zalo-desk/session-error";
 import { sendTextBodySchema, stickersQuerySchema } from "../src/lib/zalo-desk/schemas";
+import {
+  DESK_TEXT_CHUNK_LIMIT,
+  DESK_TEXT_TOTAL_LIMIT,
+  splitDeskTextMessage,
+  trimDeskSendPayload,
+} from "../src/lib/zalo-desk/split-text";
 import { formatZaloDayLabel, zaloCalendarDayKey } from "../src/lib/zalo/day-label";
 import {
+  parseAllCateCategories,
   parseOwnedCategoryIds,
   parseStickerCategories,
   parseStickerDetails,
+  parseStickerSuggestKeywords,
+  safeStickerCatalogUrl,
 } from "../src/lib/zalo-desk/sticker-catalog";
+import { deskStickerKeywordCandidate } from "../src/lib/zalo-desk/sticker-suggest";
+import {
+  parseZaloMessageStyles,
+  sliceDeskStyledText,
+  trimDeskTextPayload,
+} from "../src/lib/zalo-desk/text-styles";
+import { parseDeskInbound } from "../src/lib/zalo-desk/media-parse";
+import { parseDeskMessageMeta } from "../src/lib/zalo-desk/message-meta";
 
 assert.equal(formatDeskMessageBody("1:7", "phone-sync").display, "Cuộc gọi Zalo · 1:07");
 assert.equal(formatDeskMessageBody("0:19", "phone-sync").display, "Cuộc gọi Zalo · 0:19");
@@ -76,6 +93,11 @@ assert.equal(categories[0]?.id, 10601);
 assert.equal(categories[0]?.name, "Hello");
 assert.equal(categories[0]?.total, 8);
 assert.deepEqual(parseOwnedCategoryIds({ list: [10601, { cateId: 12 }, { cateId: 10601 }] }), [10601, 12]);
+assert.deepEqual(parseOwnedCategoryIds({ sticker_cates: [12057, 12003, 0] }), [12057, 12003]);
+assert.deepEqual(
+  parseStickerCategories({ data: [], exCateIds: [10792, 10838] }).map((row) => row.id),
+  [10792, 10838],
+);
 const stickers = parseStickerDetails(
   [{ id: 25594, cate_id: 10601, type: 7, sticker_webp_url: "https://zalo.me/25594.webp" }],
   10601,
@@ -86,5 +108,98 @@ assert.match(parseStickerDetails([25594], 3)[0]?.thumbUrl ?? "", /eid=25594/);
 assert.equal(stickersQuerySchema.safeParse({}).success, true);
 assert.equal(stickersQuerySchema.safeParse({ cateId: 10601 }).success, true);
 assert.equal(stickersQuerySchema.safeParse({ q: "" }).success, false);
+assert.equal(stickersQuerySchema.safeParse({ keywords: "1" }).success, true);
+
+assert.equal(
+  safeStickerCatalogUrl("http://zalo-api.zadn.vn/api/emoticon/pcweb/getAllCate?cs=abc"),
+  "https://zalo-api.zadn.vn/api/emoticon/pcweb/getAllCate?cs=abc",
+);
+assert.equal(safeStickerCatalogUrl("https://evil.example/api/emoticon/pcweb/getAllCate"), null);
+assert.deepEqual(
+  parseAllCateCategories(
+    [
+      { id: 10111, name: "Ninja Bear 2", iconUrl: "https://zalo.me/a.png", is_hidden: 0, status: 0 },
+      { id: 12057, name: "Hidden owned", iconUrl: "https://zalo.me/b.png", is_hidden: 5, status: 0 },
+      { id: 9, name: "Gone", iconUrl: "https://zalo.me/c.png", is_hidden: 0, status: 2 },
+    ],
+    [12057],
+  ).map((row) => row.id),
+  [10111, 12057],
+);
+assert.deepEqual(parseStickerSuggestKeywords({ keywords: ["huhu", "Hello", "huhu"] }), ["huhu", "Hello"]);
+assert.equal(deskStickerKeywordCandidate("huhu", ["huhu", "hello"]), "huhu");
+assert.equal(deskStickerKeywordCandidate("xin chào huhu", ["huhu"]), "huhu");
+assert.equal(deskStickerKeywordCandidate("huhu bạn ơi hôm nay thế nào", ["huhu"]), null);
+assert.equal(deskStickerKeywordCandidate("fdfd", ["huhu", "hello"]), null);
+assert.equal(deskStickerKeywordCandidate("huhu", []), "huhu");
+assert.equal(deskStickerKeywordCandidate("xin chao", []), null);
+
+const styled = trimDeskTextPayload("  Hi  ", [{ start: 2, len: 2, st: "b" }]);
+assert.equal(styled.text, "Hi");
+assert.deepEqual(styled.styles, [{ start: 0, len: 2, st: "b" }]);
+assert.equal(sliceDeskStyledText("Hi", [{ start: 0, len: 2, st: "i" }])[0]?.styles[0]?.st, "i");
+assert.deepEqual(
+  parseZaloMessageStyles(
+    { propertyExt: { ext: JSON.stringify({ styles: [{ start: 0, len: 2, st: "b" }], ver: 0 }) } },
+    2,
+  ),
+  [{ start: 0, len: 2, st: "b" }],
+);
+assert.deepEqual(
+  parseDeskInbound({
+    msgType: "webchat",
+    content: "Hi",
+    propertyExt: { ext: '{"styles":[{"start":0,"len":2,"st":"u"}],"ver":0}' },
+  }).meta?.styles,
+  [{ start: 0, len: 2, st: "u" }],
+);
+assert.deepEqual(parseDeskMessageMeta({ styles: [{ start: 0, len: 1, st: "b" }] })?.styles, [
+  { start: 0, len: 1, st: "b" },
+]);
+assert.ok(sendTextBodySchema.safeParse({ text: "Hi", styles: [{ start: 0, len: 2, st: "b" }] }).success);
+assert.equal(
+  sendTextBodySchema.safeParse({ text: "Hi", styles: [{ start: 0, len: 3, st: "b" }] }).success,
+  false,
+);
+assert.equal(
+  sendTextBodySchema.safeParse({ text: "Hi", styles: [{ start: 0, len: 2, st: "blink" }] }).success,
+  false,
+);
+
+const longPlain = "d".repeat(DESK_TEXT_CHUNK_LIMIT + 25);
+const plainChunks = splitDeskTextMessage(longPlain);
+assert.equal(plainChunks.length, 2);
+assert.equal(plainChunks.map((chunk) => chunk.text).join(""), longPlain);
+assert.ok(plainChunks.every((chunk) => chunk.text.length <= DESK_TEXT_CHUNK_LIMIT));
+
+const paragraph = `${"a".repeat(2200)}\n\n${"b".repeat(2200)}`;
+const paragraphChunks = splitDeskTextMessage(paragraph);
+assert.equal(paragraphChunks.length, 2);
+assert.equal(paragraphChunks[0]?.text.endsWith("\n\n"), true);
+assert.equal(paragraphChunks.map((chunk) => chunk.text).join(""), paragraph);
+
+const styledChunks = splitDeskTextMessage("d".repeat(DESK_TEXT_CHUNK_LIMIT + 10), [
+  { start: 10, len: DESK_TEXT_CHUNK_LIMIT + 10 - 10, st: "b" },
+]);
+assert.equal(styledChunks[0]?.styles[0]?.start, 10);
+assert.equal(styledChunks[0]?.styles[0]?.len, DESK_TEXT_CHUNK_LIMIT - 10);
+assert.equal(styledChunks[1]?.styles[0]?.start, 0);
+assert.equal(styledChunks[1]?.styles[0]?.len, 10);
+
+const mentionText = `${"x".repeat(DESK_TEXT_CHUNK_LIMIT - 2)}@An${"y".repeat(20)}`;
+const mentionChunks = splitDeskTextMessage(mentionText, [], [
+  { uid: "123", pos: DESK_TEXT_CHUNK_LIMIT - 2, len: 3 },
+]);
+assert.equal(mentionChunks[0]?.text.endsWith("x"), true);
+assert.deepEqual(mentionChunks[1]?.mentions, [{ uid: "123", pos: 0, len: 3 }]);
+assert.equal(mentionChunks.map((chunk) => chunk.text).join(""), mentionText);
+
+const prepared = trimDeskSendPayload("  @An xin chào  ", [], [{ uid: "123", pos: 2, len: 3 }]);
+assert.equal(prepared.text, "@An xin chào");
+assert.deepEqual(prepared.mentions, [{ uid: "123", pos: 0, len: 3 }]);
+
+assert.equal(sendTextBodySchema.safeParse({ text: "d".repeat(5000) }).success, true);
+assert.equal(sendTextBodySchema.safeParse({ text: "d".repeat(DESK_TEXT_TOTAL_LIMIT + 1) }).success, false);
+assert.throws(() => splitDeskTextMessage("d".repeat(DESK_TEXT_TOTAL_LIMIT + 1)), /TEXT_TOO_LONG/);
 
 console.log("Zalo Desk chat checks passed");

@@ -216,11 +216,27 @@ export function isWeakOrGarbageDeskBody(body: string): boolean {
 }
 
 
+const DESK_TEMP_FILE_PREFIX =
+  /^zalo-desk-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i;
+
+/** Drop the temporary upload prefix Desk used to leak into Zalo file names. */
+export function deskOriginalFileName(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(DESK_TEMP_FILE_PREFIX, "").trim();
+  return stripped || trimmed || "Tệp";
+}
+
+/** Keep the sender's original file name, minus path separators. */
+export function deskUploadFileName(name: string): string {
+  const base = name.replace(/^.*[\\/]/, "").replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_").trim();
+  return (base || "upload.bin").slice(0, 180);
+}
+
 export function splitDeskFileBody(body: string) {
   const newline = body.indexOf("\n");
   const label = newline < 0 ? body : body.slice(0, newline);
   return {
-    name: label.replace(/^\[File\]\s*/i, "").trim() || "Tệp",
+    name: deskOriginalFileName(label.replace(/^\[File\]\s*/i, "").trim() || "Tệp"),
     caption: newline < 0 ? "" : body.slice(newline + 1),
   };
 }

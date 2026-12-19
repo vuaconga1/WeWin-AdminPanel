@@ -91,6 +91,8 @@ export type ZaloDeskConversationDto = {
   memberAvatarSample?: string[];
   peerSeenMsgId?: string | null;
   peerDeliveredMsgId?: string | null;
+  /** Contact phone when Desk already knows it. Used by conversation search. */
+  phone?: string | null;
 };
 
 export type ZaloDeskMessageDto = {
