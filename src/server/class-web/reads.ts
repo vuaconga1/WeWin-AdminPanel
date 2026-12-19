@@ -7,6 +7,7 @@ type Reader = {
   dataAt: Date | null;
   retryReadAt: Date | null;
   readFailures: number;
+  readIssue?: string | null;
 };
 
 export function pickRead(
@@ -24,19 +25,39 @@ export function pickRead(
     if (age < 55000) return [];
     const timetable = schedule(c.id);
     if (timetable === undefined) return [];
-    // A requested retry outlives the four-minute foreground window.
-    const foreground = !!c.openedAt && (ms - c.openedAt.getTime() <= 240000 || !!c.retryReadAt);
-    let rank = foreground ? (c.dataAt ? 1 : 0) : 6;
-    if (!foreground && preload) {
+    // Only an actual recent open is foreground. A due recovery is mandatory,
+    // not speculative preload: an inactive RECHECK class cannot be opened.
+    const foreground = !!c.openedAt && ms - c.openedAt.getTime() <= 240000;
+    const recovery = c.readIssue === "RECHECK" || (!!c.openedAt && !!c.retryReadAt);
+    let rank = foreground ? (c.dataAt ? 1 : 0) : recovery ? 2 : 7;
+    if (rank === 7 && preload) {
       const slot = meeting(timetable, today, time);
       const until = Date.parse(today + "T" + slot.start + ":00+07:00") - ms;
-      if (slot.rank <= 1 && age >= 1800000) rank = until <= 3600000 ? 2 : 3;
-      else if (!c.dataAt) rank = 4;
-      else if (age >= 86400000) rank = 5;
+      if (slot.rank <= 1 && age >= 1800000) rank = until <= 3600000 ? 3 : 4;
+      else if (!c.dataAt) rank = 5;
+      else if (age >= 86400000) rank = 6;
     }
-    return rank < 6 ? [{ id: c.id, rank, age, background: !foreground }] : [];
+    return rank < 7
+      ? [
+          {
+            id: c.id,
+            rank,
+            age,
+            background: rank > 2,
+            opened: foreground ? c.openedAt!.getTime() : 0,
+            due: c.retryReadAt?.getTime() ?? 0,
+          },
+        ]
+      : [];
   });
-  return choices.sort((a, b) => a.rank - b.rank || b.age - a.age || a.id.localeCompare(b.id))[0];
+  return choices.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      a.due - b.due ||
+      b.age - a.age ||
+      b.opened - a.opened ||
+      a.id.localeCompare(b.id),
+  )[0];
 }
 export function failedRead(count: number, now = Date.now(), readIssue = "SOURCE") {
   return {

@@ -25,6 +25,15 @@ test("backoff grows to one hour; opening a class cannot bypass it", () => {
   }
 });
 
+test("a fresh open outranks a due demand retry even when its id sorts last", () => {
+  const retry = { ...failedRead(0, ago(300000).getTime()), id: "A", openedAt: ago(300000) };
+  const open = { ...blank, id: "Z", openedAt: now };
+  for (const preload of [false, true]) {
+    assert.equal(pickRead([retry, open], () => "", now, preload)?.id, open.id);
+    assert.equal(pickRead([retry], () => "", now, preload)?.id, retry.id);
+  }
+});
+
 test("foreground outranks imminent classes, then cold and day-old classes", () => {
   const schedules = new Map([
     ["soon", "T5 17:30"],

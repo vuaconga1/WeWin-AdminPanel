@@ -543,8 +543,11 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
     reload,
   );
   const included = roster.filter((r) => board?.members.includes(r.code));
-  const session = historic
-    ? combineDay(live[day], past.value?.session)
+  // Don't flash today's roster while the archive is still loading.
+  const datedOnly = historic || day < today;
+  const unknownSize = datedOnly && !past.value?.session?.roster.length;
+  const session = datedOnly
+    ? combineDay(live[day], past.value?.session ?? emptyDay())
     : live[day] || emptyDay(included);
   const hours = slots(data.schedule, day);
   const open = (i: number) => {
@@ -561,7 +564,7 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
   const loadingArchive = tab <= 3 && !chosen && !todayHasClass && !data.days.length && !archived.value;
   const waiting = historic && !live[day] ? past.notice : loadingArchive ? archived.notice : null;
   const checkingSaved = historic && live[day] && tab <= 3 && !past.value;
-  const missing = (!historic && !live[day]) || (historic && !attending);
+  const missing = (!historic && !live[day]) || (datedOnly && !attending);
   useEffect(() => {
     if (!chosen && board && archived.value) setDay(day);
   }, [chosen, board, archived.value, day]);
@@ -659,7 +662,7 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
               ))}
             {closest && <small>Buổi gần nhất có dữ liệu</small>}
             {historic && (
-              <small>{live[day] ? "Buổi học có dữ liệu lưu" : "Danh sách tại thời điểm lưu"}</small>
+              <small>{live[day] ? "Buổi học có dữ liệu lưu" : "Dữ liệu tại thời điểm lưu"}</small>
             )}
           </div>
           <div className={v.actions}>
@@ -745,6 +748,12 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
           <>{waiting || "Không có dữ liệu buổi học."}</>
         ) : (
           <>
+            {unknownSize && tab !== 3 && (
+              <p className={v.notice}>
+                Chưa có danh sách đầy đủ của buổi này. Chỉ hiển thị học viên có điểm hoặc điểm danh trong
+                ngày.
+              </p>
+            )}
             {tab === 0 && (
               <div className={v.summary}>
                 {[
@@ -754,7 +763,9 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
                       ? "Chưa có danh sách"
                       : missing
                         ? "Chưa có dữ liệu"
-                        : attending + "/" + count + " học viên",
+                        : unknownSize
+                          ? attending + " học viên đã điểm danh"
+                          : attending + "/" + count + " học viên",
                     "Xem điểm danh",
                   ],
                   [
@@ -763,7 +774,9 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
                       ? "Chưa có danh sách"
                       : !scored
                         ? "Chưa có dữ liệu"
-                        : scored + "/" + count + " đã có điểm",
+                        : unknownSize
+                          ? scored + " học viên có điểm"
+                          : scored + "/" + count + " đã có điểm",
                     "Xem điểm",
                   ],
                   [
@@ -790,7 +803,9 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
             )}
             {tab === 0 && (
               <>
-                <h3>Danh sách học viên ({count})</h3>
+                <h3>
+                  {unknownSize ? "Học viên có dữ liệu" : "Danh sách học viên"} ({count})
+                </h3>
                 {board && !historic && (
                   <p>
                     {board.zalo

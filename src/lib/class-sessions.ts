@@ -71,7 +71,7 @@ export function combineDay(live?: DayData, saved?: DayData | null): DayData | un
   const roster = new Map(saved.roster.map((student) => [student.code, student]));
   for (const student of live.roster) {
     const code = student.code;
-    if (!roster.has(code) && (!saved.roster.length || live.marks[code] || live.daily[code]))
+    if (!roster.has(code) && (meaningful(live.marks[code]) || meaningful(live.daily[code])))
       roster.set(code, student);
   }
   // The dated maps only contain validated, non-empty values. Lesson columns

@@ -51,6 +51,21 @@ test("Daily alone cannot hide an archived roster, attendance or lesson on the sa
   assert.equal(combineDay(current, null), current);
 });
 
+test("lesson-only archive cannot borrow today's 12 students when only one has a dated score", () => {
+  const live = emptyDay(Array.from({ length: 12 }, (_, i) => ({ code: "HV" + i, name: "An" })));
+  const saved = emptyDay();
+  saved.lesson = ["Unit 1"];
+  live.lesson = ["Unit 2"];
+  assert.deepEqual(combineDay(live, saved)?.roster, []);
+  live.daily.HV5 = "0/10";
+  live.daily.HV2 = "#REF!";
+  const merged = combineDay(live, saved)!;
+  assert.deepEqual(merged.roster, [live.roster[5]]);
+  assert.equal(merged.daily.HV5, "0/10");
+  assert.equal(merged.lesson[0], "Unit 2");
+  assert.equal(live.roster.length, 12);
+});
+
 test("lesson placeholders and formula errors are not lesson content", () => {
   const fields = [" #REF! ", "—", "-", "#N/A", "\t", "#DIV/0!"];
   assert.equal(fields.some(meaningful), false);

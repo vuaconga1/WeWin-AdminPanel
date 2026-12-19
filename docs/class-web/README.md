@@ -13,6 +13,9 @@ Kiểm thử bổ sung: `node --import tsx --test docs/class-web/test-reads.ts d
 
 ### Kiểm tra bản sửa sau review 50ca97a
 
+- Khi tắt preload, một lớp bị ẩn vì lỗi xác minh vẫn được đọc xác minh lại sau khi danh mục nguồn khớp và đến hạn. Thao tác này không mở quyền xem trước khi thành công. Lớp vừa mở được ưu tiên hơn retry của lớp không còn người xem.
+- Buổi trước không có danh sách lưu: chỉ hiện học viên có bản ghi đúng ngày, không suy diễn sĩ số từ danh sách hiện tại. Khi có danh sách lưu, giữ danh sách đó và bổ sung mã có bằng chứng trong ngày.
+
 - Khi cùng ngày có Daily hiện tại và điểm danh/báo bài trong kỳ lưu, mở **Buổi học** và so với **Lịch sử**. Ghép theo ngày và mã học viên, ưu tiên ô hiện tại hợp lệ, không đưa cả danh sách hôm nay vào buổi cũ. Ô trống, dấu gạch và lỗi công thức như #REF! không được tính là báo bài.
 - Tắt cả hai công tắc tải trước khi kiểm tra retry theo yêu cầu. Tác vụ đọc do mở lớp vẫn được thử lại sau 5, 15 rồi 60 phút kể cả khi đã qua cửa sổ mở lớp 4 phút. Nếu mất phản hồi, ghi nhận lỗi khi phát hiện hết hạn hoặc khi lượt đồng bộ kế tiếp hủy tác vụ cũ. Không ép chạy lại ngay.
 - V2 có thể trả invalidAssignment cho cả lỗi mở file tạm thời. Luôn chặn lớp ngay; chỉ sau khi xác minh lại đúng mã, file, cơ sở và quyền qua đồng bộ mới được xem bản lưu cũ ở READ_ONLY. Nếu xác minh thực sự thất bại thì không dùng lại bản cũ. Không sửa Apps Script V2, không thêm migration ngoài 20261218180000_class_read_cache.

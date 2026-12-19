@@ -480,6 +480,45 @@ async function check() {
   const afterBootstrap = await due();
   await route("result", { job: afterBootstrap.job, lease: afterBootstrap.lease, board });
   console.log("PASS: V2 transient open, lost result, inactive hard failures and demand retry");
+  // Simulate a new preload budget window without waiting three minutes.
+  await prisma.classSyncJob.updateMany({
+    where: { branch: "NTL", kind: "READ", actor: "preload" },
+    data: { createdAt: new Date(0) },
+  });
+  await prisma.classAssignment.update({
+    where: { id },
+    data: { openedAt: null, dataAt: null },
+  });
+  process.env.CLASS_WEB_PRELOAD_NTL = "true";
+  const background = await route("claim", ro);
+  assert.equal(background.code, first.code);
+  assert.equal(
+    (await prisma.classSyncJob.findUniqueOrThrow({ where: { id: background.job } })).actor,
+    "preload",
+  );
+  await route("result", {
+    job: background.job,
+    lease: background.lease,
+    invalidAssignment: true,
+    error: "Archived",
+  });
+  delete process.env.CLASS_WEB_PRELOAD_NTL;
+  await route("sync", { ...ro, at: ++stamp, classes: [first, second] });
+  const pendingCheck = await prisma.classAssignment.findUniqueOrThrow({ where: { id } });
+  assert.equal(pendingCheck.openedAt, null);
+  assert.equal(pendingCheck.active, false);
+  assert.equal(pendingCheck.readIssue, "RECHECK");
+  assert.ok(pendingCheck.retryReadAt && pendingCheck.retryReadAt.getTime() > Date.now());
+  assert.equal((await route("claim", ro)).job, null, "RECHECK must respect backoff");
+  await prisma.classAssignment.update({ where: { id }, data: { retryReadAt: new Date(0) } });
+  const recheck = await route("claim", ro);
+  assert.equal(recheck.kind, "READ", "verification cannot depend on preload or user access");
+  assert.equal(recheck.code, first.code);
+  assert.equal(recheck.profileId, first.profileId);
+  await assert.rejects(detail(teacher, id), { status: 403 });
+  await route("result", { job: recheck.job, lease: recheck.lease, board });
+  assert.equal((await detail(teacher, id)).readState, "ready");
+  console.log("PASS: background failure rechecked after backoff with preload disabled");
   const archivedDay = new URLSearchParams({ day: "2025-04-03" });
   const record = {
     branch: "NTL",
