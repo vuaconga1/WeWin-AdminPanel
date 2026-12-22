@@ -28,6 +28,7 @@ import {
   patches,
   requireThat,
   resolveGrants,
+  syncClassIssue,
   visibleBoard,
   type Actor,
   type Db,
@@ -422,13 +423,7 @@ export async function change(user: Actor, id: string, action: string, data: unkn
         where: { classId: id, kind: "WRITE", state: "REVIEW" },
         data: { state: "DONE", lease: null },
       });
-      const publishReview = await tx.classSyncJob.findFirst({
-        where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
-        select: { id: true },
-      });
-      if (!publishReview) {
-        await tx.classAssignment.update({ where: { id }, data: { issue: null } });
-      }
+      await syncClassIssue(tx, id);
       return { ok: true };
     }
     if (action === "unlock") {
@@ -536,13 +531,7 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           where: { classId: id, kind: "WRITE", state: "REVIEW" },
           data: { state: "DONE", lease: null },
         });
-        const publishReview = await tx.classSyncJob.findFirst({
-          where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
-          select: { id: true },
-        });
-        if (!publishReview) {
-          await tx.classAssignment.update({ where: { id }, data: { issue: null } });
-        }
+        await syncClassIssue(tx, id);
       } else if (
         !running &&
         Object.entries(pending).every(([k, p]) => p.base === (board.values[k] || ""))
@@ -551,13 +540,7 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           where: { classId: id, kind: "WRITE", state: "REVIEW" },
           data: { state: "DONE", lease: null },
         });
-        const publishReview = await tx.classSyncJob.findFirst({
-          where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
-          select: { id: true },
-        });
-        if (!publishReview) {
-          await tx.classAssignment.update({ where: { id }, data: { issue: null } });
-        }
+        await syncClassIssue(tx, id);
         await enqueue(tx, c, user, "WRITE", { cycle: board.cycle });
       }
       await audit(tx, id, user.id, "DRAFT", { unit, changes: input.changes });

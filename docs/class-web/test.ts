@@ -8,6 +8,7 @@ import {
   grantsFor,
   fieldError,
   fraction,
+  parseClipboardGrid,
   review,
   scheduleTime,
   type Board,
@@ -638,6 +639,22 @@ test("describeCellKey formats all five cell types in plain Vietnamese", () => {
     describeCellKey("F:H:HV1", board, roster),
     "Nguyễn An (HV1) · Nhận xét · Tiêu chí",
   );
+});
+
+test("parseClipboardGrid keeps quoted multiline cells on the same student row and rejects malformed quotes", () => {
+  const sheetsCopy =
+    '"Dòng 1\nDòng 2"\t"Ô 2"\r\n"HV2 dòng 1\n""trích dẫn""\ndòng 2"\tÔ 2 HV2\r\n';
+  assert.deepEqual(parseClipboardGrid(sheetsCopy), [
+    ["Dòng 1\nDòng 2", "Ô 2"],
+    ['HV2 dòng 1\n"trích dẫn"\ndòng 2', "Ô 2 HV2"],
+  ]);
+  assert.deepEqual(parseClipboardGrid('"Một ô\nhai dòng"'), [["Một ô\nhai dòng"]]);
+  assert.deepEqual(parseClipboardGrid("8/10\t9/10\n7/10\t8,5/10\n"), [
+    ["8/10", "9/10"],
+    ["7/10", "8,5/10"],
+  ]);
+  assert.equal(parseClipboardGrid('"Chưa đóng ngoặc\nDòng 2\tCột 2'), null);
+  assert.equal(parseClipboardGrid('"Sai"ngoặc\tCột 2'), null);
 });
 
 test("cwWrite_ refuses allocating a new column for previous-month or archived dates, allows existing column", () => {

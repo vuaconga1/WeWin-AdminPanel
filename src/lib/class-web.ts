@@ -123,6 +123,55 @@ export function describeCellKey(key: string, board: Board | null | undefined, ro
   }
   return key;
 }
+/** RFC-4180 TSV parser for Google Sheets / Excel clipboard ranges (preserves newlines inside quoted cells). */
+export function parseClipboardGrid(raw: string): string[][] | null {
+  const text = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  if (!text) return [];
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+  let atCellStart = true;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else if (i + 1 === text.length || text[i + 1] === "\t" || text[i + 1] === "\n") {
+          inQuotes = false;
+        } else {
+          return null;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (atCellStart && ch === '"') {
+      inQuotes = true;
+      atCellStart = false;
+    } else if (ch === "\t") {
+      row.push(cell);
+      cell = "";
+      atCellStart = true;
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      atCellStart = true;
+    } else {
+      cell += ch;
+      atCellStart = false;
+    }
+  }
+  if (inQuotes) return null;
+  if (!(row.length === 0 && cell === "" && rows.length > 0 && text.endsWith("\n"))) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
 export function fieldError(
   board: Board,
   unit: string,

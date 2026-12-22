@@ -16,7 +16,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { dayVN, describeCellKey, fieldError, lessonFields, review } from "@/lib/class-web";
+import { dayVN, describeCellKey, fieldError, lessonFields, parseClipboardGrid, review } from "@/lib/class-web";
 import type { detail, status } from "@/server/class-web/classes";
 import { roleLabels, StaffLine } from "./my-classes";
 import { ClassRequestError, request, clock, lostAccess, readError } from "./request";
@@ -595,12 +595,38 @@ export function Editor({ id }: { id: string }) {
     setDialog(null);
   }
 
-  function paste(e: React.ClipboardEvent, i: number, j: number) {
-    const raw = e.clipboardData.getData("text").replace(/\r/g, "").replace(/\n$/, "");
+  function paste(e: React.ClipboardEvent, i: number, j: number, isMultilineField = false) {
+    const raw = e.clipboardData.getData("text");
+    const html = e.clipboardData.getData("text/html") || "";
+    const fromSheetTable = /<table\b/i.test(html);
     if (!raw.includes("\t") && !raw.includes("\n")) return;
+    if (isMultilineField && !raw.includes("\t") && !fromSheetTable) return;
+    const rows = parseClipboardGrid(raw);
+    if (!rows) {
+      e.preventDefault();
+      setError("Nội dung dán có định dạng không hợp lệ. Vui lòng dán từng ô hoặc kiểm tra lại vùng sao chép.");
+      return;
+    }
+    if (!rows.length) return;
+    if (rows.length === 1 && rows[0].length === 1) {
+      if (isMultilineField && !fromSheetTable) return;
+      e.preventDefault();
+      const k = keyFor(i, j);
+      if (blocked(k)) {
+        setError("Ô đang bị khóa.");
+        return;
+      }
+      edit(k, rows[0][0]);
+      return;
+    }
+    const width = rows[0].length;
+    if (rows.some((row) => row.length !== width)) {
+      e.preventDefault();
+      setError("Số cột trong vùng dán không đồng đều. Vui lòng kiểm tra lại vùng sao chép trước khi dán.");
+      return;
+    }
     e.preventDefault();
     const next = { ...local.current };
-    const rows = raw.split("\n").map((row) => row.split("\t"));
     for (const [r, row] of rows.entries()) {
       for (const [c, val] of row.entries()) {
         if (!students[i + r] || !cols[j + c] || blocked(keyFor(i + r, j + c))) {
@@ -1285,14 +1311,12 @@ export function Editor({ id }: { id: string }) {
                                     <textarea
                                       rows={3}
                                       {...props}
-                                      onPaste={(e) => {
-                                        if (e.clipboardData.getData("text").includes("\t")) paste(e, i, j);
-                                      }}
+                                      onPaste={(e) => paste(e, i, j, true)}
                                     />
                                   ) : (
                                     <input
                                       {...props}
-                                      onPaste={(e) => paste(e, i, j)}
+                                      onPaste={(e) => paste(e, i, j, false)}
                                       placeholder={tab === 4 ? "VD: 4,5/9" : "Điểm hoặc nhận xét…"}
                                     />
                                   )}

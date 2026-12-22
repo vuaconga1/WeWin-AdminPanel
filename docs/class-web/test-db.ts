@@ -226,16 +226,29 @@ async function check() {
   assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,null);
   assert.equal(await prisma.classSyncJob.count({where:{classId:id,kind:"WRITE",state:"REVIEW"}}),0);
   const pubReview=await prisma.classSyncJob.create({
-    data:{branch:"NTL",classId:id,actor:teacher.id,kind:"PUBLISH",state:"REVIEW",payload:{}},
+    data:{branch:"NTL",classId:id,actor:teacher.id,kind:"PUBLISH",state:"REVIEW",payload:{issue:"Cần đối soát lượt phát hành"}},
   });
   await prisma.classAssignment.update({where:{id},data:{issue:"Cần đối soát lượt phát hành"}});
-  await change(admin,id,"discard",{cycle:board.cycle,unit,reason:"Bỏ nháp nhưng giữ lỗi phát hành"});
+  // Regression: when PUBLISH is in REVIEW, a failed WRITE and subsequent discard must NEVER overwrite the PUBLISH message with the old WRITE error.
+  await change(teacher,id,"draft",{cycle:board.cycle,unit,changes:[{key:unit+":lesson:4",base:"",value:"Tài liệu lỗi"}]});
+  const failedWrite=await call("claim",{mode:"WRITE"});
+  assert.equal(failedWrite.kind,"WRITE");
+  await finish(failedWrite,{board:(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).snapshot as typeof board,error:"Sheet đã thay đổi, cần đối chiếu."});
+  const combinedIssue=(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue||"";
+  assert.match(combinedIssue,/Cần đối soát lượt phát hành/);
+  assert.match(combinedIssue,/Sheet đã thay đổi/);
+  await change(admin,id,"discard",{cycle:board.cycle,unit,reason:"Bỏ nháp lỗi WRITE, giữ nguyên thông báo PUBLISH"});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
+  // Fresh READ after failed WRITE restores dataAt without clearing the open PUBLISH REVIEW issue.
+  const reread=await call("claim",{mode:"WRITE"});
+  assert.equal(reread.kind,"READ");
+  const curSnap=(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).snapshot as typeof board;
+  await finish(reread,{board:curSnap});
   assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
   // Even a subsequent successful WRITE must not wipe an open PUBLISH REVIEW issue.
   await change(teacher,id,"draft",{cycle:board.cycle,unit,changes:[{key:unit+":lesson:5",base:"",value:"Ghi chú"}]});
   const writeDuringPubReview=await call("claim",{mode:"WRITE"});
   assert.equal(writeDuringPubReview.kind,"WRITE");
-  const curSnap=(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).snapshot as typeof board;
   await finish(writeDuringPubReview,{board:{...curSnap,values:{...curSnap.values,[unit+":lesson:5"]:"Ghi chú"}}});
   assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
   await prisma.classSyncJob.update({where:{id:pubReview.id},data:{state:"DONE"}});

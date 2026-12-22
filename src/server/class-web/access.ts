@@ -180,6 +180,51 @@ export async function patches(tx: Db, classId: string) {
   return (row?.patches ?? {}) as unknown as Patches;
 }
 
+export function jobIssue(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const issue = (payload as { issue?: unknown }).issue;
+  return typeof issue === "string" && issue.trim() ? issue.trim() : null;
+}
+export function withJobIssue(payload: unknown, issue: string | null): Prisma.InputJsonValue {
+  const base =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>) }
+      : {};
+  if (issue) base.issue = issue;
+  else delete base.issue;
+  return asJson(base);
+}
+export async function syncClassIssue(tx: Db, classId: string) {
+  const reviews = await tx.classSyncJob.findMany({
+    where: { classId, state: "REVIEW", kind: { in: ["PUBLISH", "VERIFY", "WRITE"] } },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true, kind: true, payload: true },
+  });
+  const publishJob = reviews.find((j) => j.kind === "PUBLISH" || j.kind === "VERIFY");
+  const writeJob = reviews.find((j) => j.kind === "WRITE");
+  let publishMsg = publishJob ? jobIssue(publishJob.payload) : null;
+  const writeMsg = writeJob ? jobIssue(writeJob.payload) : null;
+  let next: string | null = null;
+  if (publishJob) {
+    if (!publishMsg) {
+      const existing =
+        (await tx.classAssignment.findUnique({ where: { id: classId }, select: { issue: true } }))
+          ?.issue ?? null;
+      publishMsg =
+        existing?.split(" · Ghi nháp: ")[0].trim() || "Có lượt phát hành cần đối soát.";
+      await tx.classSyncJob.update({
+        where: { id: publishJob.id },
+        data: { payload: withJobIssue(publishJob.payload, publishMsg) },
+      });
+    }
+    next = writeMsg && writeMsg !== publishMsg ? `${publishMsg} · Ghi nháp: ${writeMsg}` : publishMsg;
+  } else if (writeJob) {
+    next = writeMsg || "Có nháp ghi cần đối soát.";
+  }
+  await tx.classAssignment.update({ where: { id: classId }, data: { issue: next } });
+  return next;
+}
+
 // Caller holds the branch lock. Never resume mutations after an assignment gap.
 export async function quarantine(tx: Db, classIds: string[]) {
   if (!classIds.length) return;
@@ -189,15 +234,17 @@ export async function quarantine(tx: Db, classIds: string[]) {
       state: { in: ["RUNNING", "PENDING"] },
       kind: { in: ["WRITE", "PUBLISH"] },
     },
-    select: { id: true, classId: true },
+    select: { id: true, classId: true, payload: true },
   });
   if (!jobs.length) return;
-  await tx.classSyncJob.updateMany({
-    where: { id: { in: jobs.map((j) => j.id) } },
-    data: { state: "REVIEW", lease: null },
-  });
-  await tx.classAssignment.updateMany({
-    where: { id: { in: jobs.map((j) => j.classId) } },
-    data: { issue: "Tác vụ trước khi tạm dừng cần được đối soát." },
-  });
+  const message = "Tác vụ trước khi tạm dừng cần được đối soát.";
+  for (const job of jobs) {
+    await tx.classSyncJob.update({
+      where: { id: job.id },
+      data: { state: "REVIEW", lease: null, payload: withJobIssue(job.payload, message) },
+    });
+  }
+  for (const classId of new Set(jobs.map((j) => j.classId))) {
+    await syncClassIssue(tx, classId);
+  }
 }
