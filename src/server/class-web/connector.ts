@@ -289,7 +289,6 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   if (!j) {
     // V2 has no tick ID. Its 170s claim loop fits within this conservative rolling cap.
     const preload =
-      mode === "READ_ONLY" &&
       process.env["CLASS_WEB_PRELOAD_" + branch] === "true" &&
       (await tx.classSyncJob.count({
         where: {
@@ -551,7 +550,19 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
   if (j.kind === "READ") {
     if (issue && !v.invalidAssignment)
       Object.assign(updates, failedRead(c.readFailures, Date.now(), c.readIssue ?? "SOURCE"));
-  } else if (j.kind !== "VERIFY" || issue) updates.issue = issue;
+  } else if (j.kind !== "VERIFY" || issue) {
+    if (issue) {
+      updates.issue = issue;
+    } else if (j.kind === "WRITE") {
+      const publishReview = await tx.classSyncJob.findFirst({
+        where: { classId: c.id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
+        select: { id: true },
+      });
+      if (!publishReview) updates.issue = null;
+    } else {
+      updates.issue = null;
+    }
+  }
   if (Object.keys(updates).length)
     await tx.classAssignment.update({ where: { id: c.id }, data: updates });
   if (v.invalidAssignment) await quarantine(tx, [c.id]);

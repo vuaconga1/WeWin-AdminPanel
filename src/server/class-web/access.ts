@@ -22,12 +22,18 @@ export class Problem extends Error {
   constructor(
     message: string,
     readonly status = 409,
+    readonly retryable = false,
   ) {
     super(message);
   }
 }
-export function requireThat(condition: unknown, message: string, status = 409): asserts condition {
-  if (!condition) throw new Problem(message, status);
+export function requireThat(
+  condition: unknown,
+  message: string,
+  status = 409,
+  retryable = false,
+): asserts condition {
+  if (!condition) throw new Problem(message, status, retryable);
 }
 export function reply(body: unknown, status = 200) {
   return Response.json(body, {
@@ -39,7 +45,8 @@ export async function respond(work: () => Promise<unknown>) {
   try {
     return reply(await work());
   } catch (e) {
-    if (e instanceof Problem) return reply({ error: e.message }, e.status);
+    if (e instanceof Problem)
+      return reply(e.retryable ? { error: e.message, retryable: true } : { error: e.message }, e.status);
     if (e instanceof ZodError || e instanceof SyntaxError)
       return reply({ error: "Dữ liệu không hợp lệ." }, 400);
     if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(e.code))
@@ -49,11 +56,13 @@ export async function respond(work: () => Promise<unknown>) {
 }
 export async function actor(req: Request) {
   if (req.method !== "GET") {
+    const origin = req.headers.get("origin");
+    const configuredOrigin = process.env.NEXT_PUBLIC_ADMIN_ORIGIN?.trim().replace(/\/+$/, "");
     requireThat(
       req.headers.get("content-type")?.startsWith("application/json") &&
-        (!req.headers.has("origin") ||
-          req.headers.get("origin") === new URL(req.url).origin ||
-          req.headers.get("origin") === process.env.NEXT_PUBLIC_ADMIN_ORIGIN),
+        (!origin ||
+          origin === new URL(req.url).origin ||
+          (!!configuredOrigin && origin === configuredOrigin)),
       "Yêu cầu không hợp lệ.",
       403,
     );
@@ -140,7 +149,7 @@ export async function access(tx: Db, id: string, user: Actor, action?: WriteActi
   ]);
   if (action) requireThat(canChangeClass(current, action), "Không có quyền thao tác trên lớp.", 403);
   const c = row && { ...row, grants: grants(row) };
-  requireThat(c && canOpen(c, user), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
+  requireThat(c && canOpen(c, current), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
   const master = (await directory(tx, c.branch)).get(id);
   requireThat(master && master.profileId === c.profileId, "Hồ sơ lớp đã thay đổi. Chờ đồng bộ.");
   const roster = master.roster.map((s) => ({ ...s, code: nameKey(s.code) }));

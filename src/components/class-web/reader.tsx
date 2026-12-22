@@ -11,6 +11,7 @@ import {
   MessageSquareText,
   NotebookPen,
   LockKeyhole,
+  PencilLine,
   ArrowRight,
 } from "lucide-react";
 import { dayVN, lessonFields, type Board, type Roster } from "@/lib/class-web";
@@ -261,7 +262,7 @@ function DailySection({
   );
 }
 
-function Tests({ board, students }: { board: Board; students: Roster }) {
+function Tests({ board, students, enter }: { board: Board; students: Roster; enter?:(id:string)=>void }) {
   const [id, choose] = useState("");
   const test = board.tests.find((t) => t.id === id) ?? board.tests.at(-1);
   if (!test)
@@ -278,6 +279,7 @@ function Tests({ board, students }: { board: Board; students: Roster }) {
           ))}
         </select>
       </label>
+      {enter && <button className={s.primary} onClick={()=>enter(test.id)}>Mở bài kiểm tra · {test.label}</button>}
       <People
         students={students}
         columns={test.skills.map((x) => skills[x] || x)}
@@ -461,7 +463,7 @@ function SavedRecords({ url, reload }: { url: string; reload: () => void }) {
   );
 }
 
-function Archive({
+export function Archive({
   url,
   dates,
   initial,
@@ -523,7 +525,28 @@ function Archive({
   );
 }
 
-export function Reader({ data, reload, error }: { data: Detail; reload: () => void; error: string }) {
+export function ClassArchive({
+  url,
+  initial,
+  reload,
+}: {
+  url: string;
+  initial: string;
+  reload: () => void;
+}) {
+  const archived = usePart<Calendar>(url + "?section=calendar", reload);
+  return (
+    <>
+      {archived.notice}
+      <Archive url={url} dates={archived.value?.dates || []} initial={initial} reload={reload} />
+    </>
+  );
+}
+
+export function Reader({ data, reload, error, startEntry }: {
+  data: Detail; reload: () => void; error: string;
+  startEntry?: (tab: number, day: string, testId?:string) => void;
+}) {
   const [tab, change] = useState(0),
     [chosen, setDay] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -581,13 +604,18 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
           </p>
           <p>{data.schedule || "Chưa có lịch học"}</p>
         </div>
-        <span className={v.readonly}>
-          <LockKeyhole size={15} aria-hidden />
-          Chỉ xem
-        </span>
+        {startEntry ? (
+          <button type="button" onClick={() => startEntry(1, today)}>
+            <PencilLine size={17} aria-hidden /> {data.canEdit ? "Nhập liệu hôm nay" : "Kiểm tra và gửi"}
+          </button>
+        ) : <span className={v.readonly}><LockKeyhole size={15} aria-hidden />Chỉ xem</span>}
       </div>
       <div className={v.between} role="status">
-        <p>Bạn đang xem dữ liệu lớp. Việc nhập liệu vẫn thực hiện trên Google Sheets.</p>
+        <p>{startEntry
+          ? data.drafts.length ? "Có dữ liệu đang chờ ghi vào Google Sheets. Mở phần nhập liệu để kiểm tra."
+            : data.canPublish ? "Kiểm tra nội dung và người nhận trước khi gửi. Chỉ gửi ở một nơi."
+            : "Bạn có thể nhập trên web. Gửi báo bài và Zalo vẫn thực hiện trên Google Sheets."
+          : "Bạn đang xem dữ liệu lớp. Việc nhập liệu vẫn thực hiện trên Google Sheets."}</p>
         <div className={v.actions}>
           <ReadState state={data.readState} />
           <small>{updated(data.updatedAt)}</small>
@@ -719,6 +747,21 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
         <h2 ref={heading} tabIndex={-1}>
           {tab === 0 ? "Tình hình buổi học" : titles[tab]}
         </h2>
+        {startEntry && tab === 5 && board?.tests.length && data.canEdit ?
+          <button onClick={()=>startEntry(5,today)}>Nhập nhận xét</button>:null}
+        {startEntry &&
+          tab <= 3 &&
+          (data.manager || Date.now() < Date.parse(day + "T16:00:00Z") + 86400000) &&
+          (!!live[day] || (day.slice(0, 7) === today.slice(0, 7) && !historic)) && (
+          <div className={v.actions}>
+            {(tab===0 || tab===1) && day===today && data.canEdit &&
+              <button className={s.primary} onClick={()=>startEntry(1,day)}>Điểm danh hôm nay</button>}
+            {(tab===0 || tab===2) && data.canEdit &&
+              <button onClick={()=>startEntry(2,day)}>Nhập điểm · {asDate(day)}</button>}
+            {(tab===0 || tab===3 || data.canPublish) &&
+              <button onClick={()=>startEntry(3,day)}>{data.canPublish?"Kiểm tra báo bài":"Nhập báo bài"} · {asDate(day)}</button>}
+          </div>
+        )}
         {tab === 0 && (
           <p>
             <StaffLine staff={data.staff} />
@@ -741,7 +784,7 @@ export function Reader({ data, reload, error }: { data: Detail; reload: () => vo
             <button onClick={reload}>Kiểm tra lại</button>
           </div>
         ) : tab === 4 && board ? (
-          <Tests board={board} students={included} />
+          <Tests board={board} students={included} enter={startEntry?(id)=>startEntry(4,today,id):undefined} />
         ) : tab === 5 && board ? (
           <Feedback board={board} students={included} />
         ) : waiting || !session ? (

@@ -82,6 +82,47 @@ export function fraction(v: string) {
     .match(/^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
   return !!m && Number.isFinite(+m[2]) && +m[2] > 0 && +m[1] <= +m[2];
 }
+export const formulaError = (value: string) =>
+  /^#(?:N\/A|REF!|VALUE!|DIV\/0!|ERROR!|NAME\?|NUM!|NULL!|SPILL!|CALC!)$/i.test(value.trim());
+export const meaningful = (v?: string) => !!v?.trim() && !/^[-–—]+$/.test(v.trim()) && !formulaError(v);
+const skillNames: Record<string, string> = {
+  L: "Nghe",
+  R: "Đọc",
+  W: "Viết",
+  S: "Nói",
+  "R&W": "Đọc và viết",
+};
+export function describeCellKey(key: string, board: Board | null | undefined, roster: Roster) {
+  const parts = key.split(":");
+  const studentLabel = (code: string) => {
+    const found = roster.find((r) => r.code === code);
+    return found ? `${found.name} (${code})` : code;
+  };
+  if (parts[0] === "D" && parts.length === 4) {
+    const [, day, field, code] = parts;
+    const date = day.split("-").reverse().join("/");
+    if (field === "lesson") {
+      const label = lessonFields[Number(code)] || `Mục ${Number(code) + 1}`;
+      return `Báo bài · ${label} (${date})`;
+    }
+    if (field === "att") return `${studentLabel(code)} · Điểm danh (${date})`;
+    if (field === "daily") return `${studentLabel(code)} · Điểm buổi học (${date})`;
+  }
+  if (parts[0] === "T" && parts.length === 4) {
+    const [, testId, skillIdx, code] = parts;
+    const test = board?.tests.find((t) => t.id === testId);
+    const rawSkill = test?.skills[Number(skillIdx)] || "";
+    const skill = skillNames[rawSkill] || rawSkill || `Kỹ năng ${Number(skillIdx) + 1}`;
+    return `${studentLabel(code)} · ${test?.label || "Bài kiểm tra"} · ${skill}`;
+  }
+  if (parts[0] === "F" && parts.length === 3) {
+    const [, col, code] = parts;
+    const idx = col.charCodeAt(0) - 67;
+    const label = (idx >= 0 && board?.feedback[idx]) || `Tiêu chí ${col}`;
+    return `${studentLabel(code)} · Nhận xét · ${label}`;
+  }
+  return key;
+}
 export function fieldError(
   board: Board,
   unit: string,
@@ -91,6 +132,7 @@ export function fieldError(
   now = Date.now(),
 ) {
   if (v.length > 8000 || /^\s*=/.test(v)) return "Không nhập công thức hoặc nội dung quá dài.";
+  if (formulaError(v)) return "Ô có lỗi công thức. Kiểm tra lại nội dung trước khi lưu.";
   if (!k.startsWith(unit + ":") && !(unit.startsWith("T:") && k.startsWith("F:")))
     return "Sai buổi hoặc bài.";
   const [field, code, ...rest] = k.startsWith("F:")
@@ -124,7 +166,9 @@ export function review(board: Board, unit: string, roster: Roster, admin: boolea
   if (unit.startsWith("D:")) {
     if (fieldError(board, unit, unit + ":lesson:0", "", admin, now))
       problems.push("Buổi học ngoài thời hạn gửi.");
-    if (!lessonFields.some((_, i) => v(unit + ":lesson:" + i))) problems.push("Chưa nhập báo bài.");
+    const fields = lessonFields.map((_, i) => v(unit + ":lesson:" + i));
+    if (!fields.some(meaningful)) problems.push("Chưa nhập báo bài.");
+    if (fields.some(formulaError)) problems.push("Báo bài có ô lỗi công thức. Vui lòng kiểm tra lại.");
   } else if (!test) problems.push("Không tìm thấy bài kiểm tra.");
   for (const { code, name } of roster) {
     if (!board.members.includes(code)) {
@@ -138,11 +182,15 @@ export function review(board: Board, unit: string, roster: Roster, admin: boolea
         continue;
       }
       if (marks.some((m) => m && !fraction(m))) problems.push(name + ": điểm không hợp lệ.");
-      if (!v("F:H:" + code) || !v("F:I:" + code))
+      if (!meaningful(v("F:H:" + code)) || !meaningful(v("F:I:" + code)))
         problems.push(name + ": thiếu hướng cải thiện hoặc tổng quan (H/I).");
+      if (Array.from("CDEFGHI").some((key) => formulaError(v("F:" + key + ":" + code))))
+        problems.push(name + ": nhận xét có ô lỗi công thức.");
     } else {
       if (!board.attendance.includes(v(unit + ":att:" + code))) problems.push(name + ": chưa điểm danh.");
-      if (board.dailyRequired && !v(unit + ":daily:" + code)) problems.push(name + ": chưa nhập Daily.");
+      const daily = v(unit + ":daily:" + code);
+      if (formulaError(daily)) problems.push(name + ": điểm buổi học có lỗi công thức.");
+      else if (board.dailyRequired && !meaningful(daily)) problems.push(name + ": chưa nhập Daily.");
     }
     included.push(code);
   }

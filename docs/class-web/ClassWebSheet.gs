@@ -187,6 +187,15 @@ function cwOpenCell_(cell, base) {
     "Ô bị khóa, có công thức hoặc vừa thay đổi.",
   );
 }
+function cwArchivedDate_(book, field, id) {
+  const name = { att: "History-DiemDanh", daily: "History dailydata", lesson: "History-TKB" }[field];
+  const sheet = name && book.getSheetByName(name);
+  if (!sheet || sheet.getLastRow() < 1) return false;
+  return sheet
+    .getDataRange()
+    .getValues()
+    .some((row) => row.slice(field === "lesson" ? 0 : 2).some((cell) => cwDate_(cell) === id));
+}
 function cwWrite_(book, state, job) {
   const { board, tests, fb, mini, tabs } = state;
   cwCheck_(board.cycle === job.payload.cycle, "Kỳ dữ liệu đã thay đổi.");
@@ -213,6 +222,10 @@ function cwWrite_(book, state, job) {
       if (!col) {
         const name = field + ":" + id;
         if (!headers.has(name)) {
+          cwCheck_(
+            id.slice(0, 7) === cwDay_().slice(0, 7) && !cwArchivedDate_(book, field, id),
+            "Ngày đã lưu trữ hoặc khác tháng hiện tại. Kiểm tra trên Google Sheets.",
+          );
           const max = Math.min(tab.sheet.getMaxColumns(), 32);
           let found = 0;
           for (let j = 3; j <= max; j++) {

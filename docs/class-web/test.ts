@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 import { createHmac, createHash } from "node:crypto";
 import {
+  describeCellKey,
   grantsFor,
   fieldError,
   fraction,
@@ -12,7 +13,7 @@ import {
   type Board,
   type Staff,
 } from "../../src/lib/class-web";
-import { canOpen } from "../../src/server/class-web/access";
+import { actor, canOpen } from "../../src/server/class-web/access";
 import { authenticate } from "../../src/server/class-web/connector";
 
 const staff: Staff = [
@@ -613,4 +614,163 @@ test("Mini/Mock uses manual feedback, supports partial scores and flags small-cl
   f.values["T:t:1:HV1"] = "2/3";
   f.values["T:t:2:HV1"] = "2/3";
   assert.throws(run);
+});
+
+test("describeCellKey formats all five cell types in plain Vietnamese", () => {
+  const roster = [{ code: "HV1", name: "Nguyễn An" }];
+  assert.equal(
+    describeCellKey("D:2026-12-22:att:HV1", board, roster),
+    "Nguyễn An (HV1) · Điểm danh (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("D:2026-12-22:daily:HV1", board, roster),
+    "Nguyễn An (HV1) · Điểm buổi học (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("D:2026-12-22:lesson:3", board, roster),
+    "Báo bài · Bài tập về nhà (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("T:t:0:HV1", board, roster),
+    "Nguyễn An (HV1) · Test · Nghe",
+  );
+  assert.equal(
+    describeCellKey("F:H:HV1", board, roster),
+    "Nguyễn An (HV1) · Nhận xét · Tiêu chí",
+  );
+});
+
+test("cwWrite_ refuses allocating a new column for previous-month or archived dates, allows existing column", () => {
+  const cx = vm.createContext({
+    Utilities: {
+      formatDate: (d: Date) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10),
+    },
+  });
+  vm.runInContext(source, cx);
+  cx.cwDay_ = () => "2027-01-01";
+  const makeSheet = (grid: unknown[][]) => ({
+    getMaxColumns: () => 10,
+    getLastRow: () => grid.length,
+    getDataRange: () => ({ getValues: () => grid, getDisplayValues: () => grid.map((r) => r.map(String)) }),
+    getRange: (r: number, c: number) => ({
+      canEdit: () => true,
+      getFormula: () => "",
+      getValue: () => grid[r - 1]?.[c - 1] ?? "",
+      getDisplayValue: () => String(grid[r - 1]?.[c - 1] ?? ""),
+      setValue: (v: unknown) => {
+        grid[r - 1][c - 1] = v;
+      },
+    }),
+  });
+  const historyRows = [
+    ["LỊCH SỬ", "", ""],
+    ["Mã", "Tên", "01/01/2027"],
+  ];
+  const book = {
+    getSheetByName: (name: string) =>
+      name === "History-DiemDanh" ? makeSheet(historyRows) : null,
+  };
+  const liveRows = [
+    ["", "", "", ""],
+    ["Mã", "Tên", "31/12/2026", ""],
+    ["HV1", "An", "", ""],
+  ];
+  const attSheet = makeSheet(liveRows);
+  const state = {
+    board: { ...board, values: {} },
+    tests: [],
+    fb: { index: new Map() },
+    mini: { index: new Map() },
+    tabs: {
+      att: {
+        sheet: attSheet,
+        rows: liveRows.map((r) => r.map(String)),
+        index: new Map([["HV1", 3]]),
+        header: 2,
+        dates: new Map([["2026-12-31", 3]]),
+      },
+      daily: {
+        sheet: makeSheet([["", "", ""], ["Mã", "Tên", ""], ["HV1", "An", ""]]),
+        rows: [["", "", ""], ["Mã", "Tên", ""], ["HV1", "An", ""]],
+        index: new Map([["HV1", 3]]),
+        header: 2,
+        dates: new Map(),
+      },
+      lesson: {
+        sheet: makeSheet([["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]]),
+        rows: Array.from({ length: 7 }, () => ["", "", ""]),
+        index: new Map(),
+        header: 1,
+        dates: new Map(),
+      },
+    },
+  };
+  // 1. Existing column from previous month is ALLOWED.
+  cx.cwWrite_(book, state, {
+    payload: { cycle: board.cycle },
+    patches: {
+      "D:2026-12-31:att:HV1": { cycle: board.cycle, unit: "D:2026-12-31", base: "", value: "Đúng giờ" },
+    },
+  });
+  assert.equal(liveRows[2][2], "'Đúng giờ");
+  // 2. Missing column from previous month is REJECTED.
+  assert.throws(
+    () =>
+      cx.cwWrite_(book, state, {
+        payload: { cycle: board.cycle },
+        patches: {
+          "D:2026-12-30:daily:HV1": { cycle: board.cycle, unit: "D:2026-12-30", base: "", value: "8/10" },
+        },
+      }),
+    /Ngày đã lưu trữ hoặc khác tháng hiện tại/,
+  );
+  // 3. Missing column in current month that is ALREADY in History-DiemDanh is REJECTED.
+  assert.throws(
+    () =>
+      cx.cwWrite_(book, state, {
+        payload: { cycle: board.cycle },
+        patches: {
+          "D:2027-01-01:att:HV1": { cycle: board.cycle, unit: "D:2027-01-01", base: "", value: "Vắng" },
+        },
+      }),
+    /Ngày đã lưu trữ hoặc khác tháng hiện tại/,
+  );
+});
+
+test("actor enforces JSON content-type and normalized NEXT_PUBLIC_ADMIN_ORIGIN on mutations", async () => {
+  const prev = process.env.NEXT_PUBLIC_ADMIN_ORIGIN;
+  try {
+    process.env.NEXT_PUBLIC_ADMIN_ORIGIN = "https://admin.wewin.edu.vn/";
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "text/plain", origin: "https://admin.wewin.edu.vn" },
+        }),
+      ),
+      { status: 403 },
+    );
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "application/json", origin: "https://evil.example" },
+        }),
+      ),
+      { status: 403 },
+    );
+    // Valid proxied origin (even with trailing slash in env) passes the 403 origin check and reaches Next.js session cookies().
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "application/json", origin: "https://admin.wewin.edu.vn" },
+        }),
+      ),
+      (err: Error & { status?: number }) => err.status !== 403 && /cookies/i.test(err.message),
+    );
+  } finally {
+    if (prev === undefined) delete process.env.NEXT_PUBLIC_ADMIN_ORIGIN;
+    else process.env.NEXT_PUBLIC_ADMIN_ORIGIN = prev;
+  }
 });

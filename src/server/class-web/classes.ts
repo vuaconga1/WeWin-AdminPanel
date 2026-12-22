@@ -206,13 +206,13 @@ export async function detail(user: Actor, id: string) {
     staff: c.staff as Staff,
     roles: c.grants[user.id] || [],
     roster:
-      readOnly && !manages(user.role) ? roster.filter((r) => board?.members.includes(r.code)) : roster,
+      !manages(user.role) ? roster.filter((r) => board?.members.includes(r.code)) : roster,
     size: roster.length,
     manager: manages(user.role),
     canPublish: mode === "SEND" && canChangeClass(current, "create"),
     canEdit: mode !== "READ_ONLY" && canChangeClass(current, "update"),
     canDiscard: mode !== "READ_ONLY" && canChangeClass(current, "delete"),
-    board: board && !manages(user.role) && mode === "READ_ONLY" ? { ...board, excluded: [] } : board,
+    board: board && !manages(user.role) ? { ...board, excluded: [] } : board,
     verified: board?.members.length ?? null,
     excluded: board
       ? new Set([
@@ -391,6 +391,10 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           ? "create"
           : "update";
     const { c, roster, snapshot } = await access(tx, id, user, permission);
+    const mode = effectiveClassWebMode(c.mode);
+    requireThat(mode !== "READ_ONLY", "Lớp đang ở chế độ chỉ xem.", 403);
+    if (action === "preview" || action === "publish")
+      requireThat(mode === "SEND", "Cơ sở chưa bật gửi từ web.", 403);
     const manager = manages(user.role);
     requireThat(snapshot && input.cycle === snapshot.cycle, "Kỳ học đã thay đổi. Hãy tải lại.");
     const board = visibleBoard(snapshot, roster);
@@ -414,11 +418,21 @@ export async function change(user: Actor, id: string, action: string, data: unkn
       );
       await audit(tx, id, user.id, "DISCARD", { reason: input.reason, pending });
       await tx.classDraft.deleteMany({ where: { classId: id } });
+      await tx.classSyncJob.updateMany({
+        where: { classId: id, kind: "WRITE", state: "REVIEW" },
+        data: { state: "DONE", lease: null },
+      });
+      const publishReview = await tx.classSyncJob.findFirst({
+        where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
+        select: { id: true },
+      });
+      if (!publishReview) {
+        await tx.classAssignment.update({ where: { id }, data: { issue: null } });
+      }
       return { ok: true };
     }
     if (action === "unlock") {
       requireThat(manager && input.reason, "Chỉ Admin/ACA được mở khóa và phải ghi lý do.", 403);
-      requireThat(c.mode !== "READ_ONLY", "Lớp đang ở chế độ chỉ xem.", 403);
       requireThat(!running && !Object.keys(pending).length, "Đang xử lý lượt trước.");
       requireThat(
         session.locked || (!session.edition && unit.startsWith("D:") && unit.slice(2) < dayVN()),
@@ -449,9 +463,9 @@ export async function change(user: Actor, id: string, action: string, data: unkn
     }
     requireThat(!session.locked, "Buổi hoặc bài đã khóa.");
     requireThat(!session.edition || manager, "Chỉ quản lý được xử lý đính chính.", 403);
-    requireThat(c.mode !== "READ_ONLY", "Lớp đang ở chế độ chỉ xem.", 403);
     const override = manager && !!session.reason;
     if (action === "draft") {
+      requireThat(board.members.length, "Chưa xác minh được học viên. Vui lòng liên hệ Học vụ.");
       requireThat(
         Object.values(pending).every((p) => p.cycle === board.cycle),
         "Nháp cũ đã khác kỳ. Liên hệ Academic.",
@@ -459,8 +473,35 @@ export async function change(user: Actor, id: string, action: string, data: unkn
       requireThat(input.changes?.length, "Không có thay đổi.", 400);
       requireThat(
         !running || (running.kind === "WRITE" && running.state === "PENDING"),
-        "Đang ghi vào Sheet. Vui lòng thử lại.",
+        "Đang ghi vào Sheet. Nháp của bạn vẫn được giữ và sẽ tự thử lưu lại.",
+        409,
+        running?.kind === "WRITE" && running.state === "RUNNING",
       );
+      if (unit.startsWith("D:")) {
+        const day = unit.slice(2);
+        const hasLiveDay = Object.keys(board.values).some((k) => k.startsWith(unit + ":"));
+        if (!hasLiveDay) {
+          const sameMonth = day.slice(0, 7) === dayVN().slice(0, 7);
+          let archivedDay = false;
+          if (sameMonth) {
+            const archivedBlocks = await tx.weWinAcademicSnapshot.findMany({
+              where: {
+                branch: c.branch,
+                profileId: c.profileId,
+                section: { in: ["attendance", "daily", "lessons"] },
+                period: { in: [day.slice(0, 7), "legacy"] },
+                status: "ok",
+              },
+              select: { section: true, payload: true },
+            });
+            archivedDay = Boolean(archiveDays(archivedBlocks)[day]);
+          }
+          requireThat(
+            sameMonth && !archivedDay,
+            "Buổi học này đã lưu trữ hoặc thuộc tháng trước. Vui lòng kiểm tra trên Google Sheets hoặc liên hệ Học vụ.",
+          );
+        }
+      }
       if (!running && Object.keys(pending).length)
         requireThat(
           input.changes.every(
@@ -491,10 +532,32 @@ export async function change(user: Actor, id: string, action: string, data: unkn
       if (!Object.keys(pending).length) {
         if (running)
           await tx.classSyncJob.update({ where: { id: running.id }, data: { state: "DONE" } });
+        await tx.classSyncJob.updateMany({
+          where: { classId: id, kind: "WRITE", state: "REVIEW" },
+          data: { state: "DONE", lease: null },
+        });
+        const publishReview = await tx.classSyncJob.findFirst({
+          where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
+          select: { id: true },
+        });
+        if (!publishReview) {
+          await tx.classAssignment.update({ where: { id }, data: { issue: null } });
+        }
       } else if (
         !running &&
         Object.entries(pending).every(([k, p]) => p.base === (board.values[k] || ""))
       ) {
+        await tx.classSyncJob.updateMany({
+          where: { classId: id, kind: "WRITE", state: "REVIEW" },
+          data: { state: "DONE", lease: null },
+        });
+        const publishReview = await tx.classSyncJob.findFirst({
+          where: { classId: id, kind: { in: ["PUBLISH", "VERIFY"] }, state: "REVIEW" },
+          select: { id: true },
+        });
+        if (!publishReview) {
+          await tx.classAssignment.update({ where: { id }, data: { issue: null } });
+        }
         await enqueue(tx, c, user, "WRITE", { cycle: board.cycle });
       }
       await audit(tx, id, user.id, "DRAFT", { unit, changes: input.changes });
@@ -540,7 +603,6 @@ export async function change(user: Actor, id: string, action: string, data: unkn
     };
     const token = digest([id, user.id, c.profileId, c.staff, c.mode, frozen]);
     if (action === "preview") return { token, ...summary, values: selected };
-    requireThat(c.mode === "SEND", "Chưa cho phép phát hành.", 403);
     requireThat(
       !summary.problems.length && input.token === token,
       "Nội dung hoặc người nhận đã thay đổi. Xem trước lại.",
