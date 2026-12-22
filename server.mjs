@@ -80,7 +80,9 @@ function socketCanSee(account, key) {
   if (!PANEL_ROLES.has(account.role) || account.hiddenPages.includes(key)) return false;
   if (account.grantedPages.includes(key)) return true;
   if (key.startsWith("tickets.")) return account.role !== "ACCOUNTANT";
-  if (key === "zalo.oa") return account.role === "ADMIN" || account.role === "OFFICE";
+  if (key === "zalo.oa" || key === "zalo.personal" || key === "zalo.messenger") {
+    return account.role === "ADMIN" || account.role === "OFFICE";
+  }
   return account.role === "ADMIN" || (account.role === "OFFICE" &&
     key === "zalo." + account.campus?.toLowerCase());
 }
@@ -109,7 +111,7 @@ function attachAuth(io, page) {
         return;
       }
       Object.assign(user, account);
-      const desk = ["zalo.xvnt", "zalo.ntl"].some(key => socketCanSee(account, key));
+      const desk = ["zalo.xvnt", "zalo.ntl", "zalo.personal"].some(key => socketCanSee(account, key));
       if ((page === "zalo.oa" && !socketCanSee(account, page)) ||
           (page === "zalo.desk" && !desk)) {
         nextAuth(new Error("FORBIDDEN"));

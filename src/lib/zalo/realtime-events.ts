@@ -12,6 +12,7 @@ export function zaloConversationRoom(id: string): string {
 export const ZALO_SOCKET_EVENTS = {
   conversationUpsert: "conversation:upsert",
   messageNew: "message:new",
+  messageUpdated: "message:updated",
   profileUpdated: "profile:updated",
   joinConversation: "conversation:join",
   leaveConversation: "conversation:leave",
@@ -28,6 +29,12 @@ export type ZaloConversationListItemDto = {
   unread: number;
 };
 
+export type ZaloReactionDto = {
+  icon: string;
+  from: string;
+  at: string;
+};
+
 export type ZaloThreadMessageDto = {
   id: string;
   role: "customer" | "agent" | "system";
@@ -36,12 +43,26 @@ export type ZaloThreadMessageDto = {
   agentName?: string;
   mediaType?: string | null;
   mediaUrl?: string | null;
+  mediaName?: string | null;
+  mediaSize?: number | null;
+  zaloMsgId?: string | null;
+  quoteZaloMsgId?: string | null;
+  quotePreview?: string | null;
+  reactions?: ZaloReactionDto[];
+  payload?: Record<string, unknown> | null;
+  deliveredAt?: string | null;
+  seenAt?: string | null;
 };
 
 export type ZaloMessageNewPayload = {
   conversationId: string;
   message: ZaloThreadMessageDto;
   conversation: ZaloConversationListItemDto;
+};
+
+export type ZaloMessageUpdatedPayload = {
+  conversationId: string;
+  message: ZaloThreadMessageDto;
 };
 
 export type ZaloProfileUpdatedPayload = {

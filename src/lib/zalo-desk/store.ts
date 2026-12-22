@@ -175,7 +175,9 @@ export async function listAccountsForAccess(
   const { isHistorySyncRunning } = await import("@/lib/zalo-desk/history-sync");
   const { phoneSyncExtras } = await import("@/lib/zalo-desk/phone-sync");
   const rows = await prisma.zaloDeskAccount.findMany({
-    where: access === "all" ? undefined : { id: { in: access } },
+    where: access === "all"
+      ? { label: { in: ["NTL", "XVNT"] } }
+      : { id: { in: access } },
     select: leanAccountSelect,
     orderBy: { updatedAt: "desc" },
     take: 100,

@@ -1,11 +1,10 @@
 "use client";
 
 import nextDynamic from "next/dynamic";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
+import { useZaloHubTab } from "@/hooks/use-zalo-hub-tab";
 import {
-  parseZaloHubTab,
   type ZaloDeskBranchSlot,
   type ZaloHubTab,
 } from "@/lib/zalo-desk/branch-slot";
@@ -27,7 +26,23 @@ const ZaloDeskApp = nextDynamic(
     import("@/components/zalo-desk/zalo-desk-app").then((m) => ({
       default: m.ZaloDeskApp,
     })),
-  { loading: () => <PanelLoadingFallback label="Đang tải Zalo Desk…" /> },
+  { loading: () => <PanelLoadingFallback label="Đang tải Zalo…" /> },
+);
+
+const MessengerApp = nextDynamic(
+  () =>
+    import("@/components/messenger/messenger-app").then((m) => ({
+      default: m.MessengerApp,
+    })),
+  { loading: () => <PanelLoadingFallback label="Đang tải Messenger…" /> },
+);
+
+const FastbotsChats = nextDynamic(
+  () =>
+    import("@/components/fastbots-chats").then((m) => ({
+      default: m.FastbotsChats,
+    })),
+  { loading: () => <PanelLoadingFallback label="Đang tải Chat history…" /> },
 );
 
 type Props = {
@@ -38,6 +53,8 @@ type Props = {
   canCampus: boolean;
   campus?: "NTL" | "XVNT" | null;
   canPersonalDesk: boolean;
+  canMessenger: boolean;
+  canHistory: boolean;
   userRole: string;
   initialTab?: ZaloHubTab;
 };
@@ -69,24 +86,21 @@ export function ZaloHub({
   canCampus,
   campus,
   canPersonalDesk,
+  canMessenger,
+  canHistory,
   userRole,
   initialTab,
 }: Props) {
-  const searchParams = useSearchParams();
-  const defaultTab: ZaloHubTab = canCampus
-    ? "xvnt"
-    : canPersonalDesk
-      ? "oa"
-      : "oa";
-  const tab = useMemo(
-    () =>
-      parseZaloHubTab(searchParams.get("tab") ?? initialTab ?? defaultTab, {
-        canOa,
-        canCampus,
-        campus,
-        canPersonalDesk,
-      }),
-    [searchParams, initialTab, canOa, canCampus, campus, canPersonalDesk, defaultTab],
+  const tab = useZaloHubTab(
+    {
+      canOa,
+      canCampus,
+      campus,
+      canPersonalDesk,
+      canMessenger,
+      canHistory,
+    },
+    initialTab,
   );
 
   const [visited, setVisited] = useState<ZaloHubTab[]>(() => [tab]);
@@ -99,7 +113,9 @@ export function ZaloHub({
     if (canCampus || canPersonalDesk) {
       void import("@/components/zalo-desk/zalo-desk-app");
     }
-  }, [canOa, canCampus, canPersonalDesk]);
+    if (canMessenger) void import("@/components/messenger/messenger-app");
+    if (canHistory) void import("@/components/fastbots-chats");
+  }, [canOa, canCampus, canPersonalDesk, canMessenger, canHistory]);
 
   const canWriteTab = (hubTab: ZaloHubTab, action: WriteAction) =>
     writes.includes(writeKey("zalo." + hubTab, action));
@@ -140,9 +156,32 @@ export function ZaloHub({
             </HubPane>
           ) : null,
         )}
-        {canPersonalDesk && (visited.includes("desk") || tab === "desk") ? (
-          <HubPane active={tab === "desk"}>
-            <ZaloDeskApp userRole={userRole} active={tab === "desk"} />
+        {canPersonalDesk && (visited.includes("personal") || visited.includes("desk") || tab === "personal") ? (
+          <HubPane active={tab === "personal"}>
+            <ZaloDeskApp
+              canCreate={canWriteTab("personal", "create")}
+              canEdit={canWriteTab("personal", "update")}
+              canDelete={canWriteTab("personal", "delete")}
+              userRole={userRole}
+              personal
+              active={tab === "personal"}
+            />
+          </HubPane>
+        ) : null}
+        {canMessenger && (visited.includes("messenger") || tab === "messenger") ? (
+          <HubPane active={tab === "messenger"}>
+            <MessengerApp
+              active={tab === "messenger"}
+              canConnect={canWriteTab("messenger", "create")}
+              canSend={canWriteTab("messenger", "create")}
+            />
+          </HubPane>
+        ) : null}
+        {canHistory && (visited.includes("history") || tab === "history") ? (
+          <HubPane active={tab === "history"}>
+            <div className="h-full overflow-y-auto bg-wewin-bg p-4 sm:p-5">
+              <FastbotsChats hideHero />
+            </div>
           </HubPane>
         ) : null}
       </div>

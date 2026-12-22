@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
+import { NO_STORE, requireZaloApi, zaloSendErrorStatus } from "@/lib/zalo/http";
 import {
   zaloConversationIdSchema,
   zaloReplyBodySchema,
@@ -49,6 +49,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const result = await sendZaloReply({
       conversationId: idParsed.data,
       text: parsed.data.text,
+      quoteMessageId: parsed.data.quoteMessageId,
       agentUserId: auth.user.id,
       agentName:
         auth.user.fullName || auth.user.username || auth.user.email || "Admin",
@@ -59,14 +60,9 @@ export async function POST(request: Request, ctx: Ctx) {
     );
   } catch (err) {
     const code = err instanceof Error ? err.message : "SEND_FAILED";
-    const status =
-      code === "CONVERSATION_NOT_FOUND"
-        ? 404
-        : code === "ZALO_NOT_AUTHORIZED"
-          ? 503
-          : code === "EMPTY_TEXT" || code === "TEXT_TOO_LONG"
-            ? 400
-            : 502;
-    return NextResponse.json({ code }, { status, headers: NO_STORE });
+    return NextResponse.json(
+      { code },
+      { status: zaloSendErrorStatus(code), headers: NO_STORE },
+    );
   }
 }

@@ -17,12 +17,11 @@ export function canAccessZaloCampusSlots(
   return role === "ADMIN" || role === "OFFICE";
 }
 
-/** Personal Desk tabs are retired in favor of shared campus accounts. */
+/** Personal Zalo nicks: ADMIN and OFFICE by default; extra grants still apply via page access. */
 export function canAccessZaloPersonalDesk(
   role: string | null | undefined,
 ): boolean {
-  void role;
-  return false;
+  return canAccessZalo(role);
 }
 
 export function canManageZaloDeskGrants(role: string | null | undefined): boolean {

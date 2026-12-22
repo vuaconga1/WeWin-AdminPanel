@@ -9,7 +9,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: Params) {
-  const auth = await requirePanelApi({ page: "home.chats" });
+  const auth = await requirePanelApi({ page: "zalo.history" });
   if (!auth.ok) {
     return NextResponse.json(
       { code: auth.code },

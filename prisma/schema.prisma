@@ -180,6 +180,8 @@ model AdminUser {
   updatedAt       DateTime  @updatedAt
   authEvents      AdminAuthEvent[]
   zaloDeskGrants  ZaloDeskAccountGrant[]
+  zaloDeskOwnedAccounts ZaloDeskAccount[] @relation("ZaloDeskAccountOwner")
+  messengerPages  MessengerPage[]
 
   @@index([email])
   @@index([username])
@@ -611,6 +613,10 @@ model ZaloOaCredential {
   refreshTokenEncrypted String   @db.Text
   accessTokenExpiresAt  DateTime
   scope                 String?
+  /// First successful full Official-API history pull.
+  historySyncedAt       DateTime?
+  lastHistorySyncAt     DateTime?
+  lastHistorySyncInserted Int    @default(0)
   updatedAt             DateTime @updatedAt
   createdAt             DateTime @default(now())
 
@@ -657,6 +663,21 @@ model ZaloConversation {
   lastMessagePreview String        @db.VarChar(500)
   lastMessageAt      DateTime
   unreadCount        Int           @default(0)
+  /// Last inbound user message — CS 48h window.
+  lastInboundAt      DateTime?
+  isFollower         Boolean?
+  userAlias          String?
+  userExternalId     String?
+  sharedName         String?
+  phone              String?
+  address            String?
+  city               String?
+  district           String?
+  userDob            String?
+  tags               String[]      @default([])
+  notes              String?       @db.VarChar(2000)
+  /// Extra Official profile flags (isSensitive, lastInteractionDate). Not selected on list.
+  profileJson        Json?
   /// Last successful profile enrich (name/avatar).
   profileFetchedAt   DateTime?
   createdAt          DateTime      @default(now())
@@ -666,6 +687,7 @@ model ZaloConversation {
   @@unique([oaId, userId])
   @@index([oaId, lastMessageAt(sort: Desc)])
   @@index([lastMessageAt(sort: Desc)])
+  @@index([oaId, lastInboundAt])
 }
 
 /// Messages in an OA conversation (inbound webhook + outbound agent replies).
@@ -673,14 +695,23 @@ model ZaloMessage {
   id             String           @id @default(cuid())
   conversationId String
   conversation   ZaloConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  /// inbound | outbound
+  /// inbound | outbound | system
   direction      String
   text           String           @db.Text
-  /// sticker | image | null
+  /// image | gif | sticker | file | voice | video | link | location | business_card | template | null
   mediaType      String?
   mediaUrl       String?
+  mediaName      String?
+  mediaSize      Int?
   /// Zalo message id when known (webhook or send API).
   zaloMsgId      String?
+  quoteZaloMsgId String?
+  quotePreview   String?          @db.VarChar(500)
+  /// [{ icon, from, at }]
+  reactions      Json?
+  payload        Json?
+  deliveredAt    DateTime?
+  seenAt         DateTime?
   sentAt         DateTime
   agentUserId    String?
   agentName      String?
@@ -754,6 +785,9 @@ model ZaloDeskAccount {
   /// Safe lower bound from the last completely imported mobile transfer.
   phoneSyncFromSeqId BigInt?
   createdById   String?
+  /// Personal nicks belong to one panel account. Campus nicks stay null.
+  ownerUserId   String?
+  owner         AdminUser?            @relation("ZaloDeskAccountOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
   grants        ZaloDeskAccountGrant[]
@@ -761,6 +795,7 @@ model ZaloDeskAccount {
   contacts      ZaloDeskContact[]     @relation("ContactPrimaryAccount")
 
   @@index([label, id])
+  @@index([ownerUserId, label])
   @@index([status])
   @@index([zaloOwnId])
   @@index([updatedAt])
@@ -867,4 +902,60 @@ model ZaloDeskReaction {
 
   @@unique([messageId, fromId])
   @@index([messageId])
+}
+
+enum MessengerMsgDirection {
+  IN
+  OUT
+}
+
+/// Facebook Page connected for Messenger inbox.
+model MessengerPage {
+  id          String   @id @default(cuid())
+  pageId      String   @unique
+  name        String
+  /// AES-GCM page access token — never expose to client.
+  tokenCipher String   @db.Text
+  createdById String?
+  createdBy   AdminUser? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  conversations MessengerConversation[]
+
+  @@index([createdById])
+  @@index([updatedAt])
+}
+
+model MessengerConversation {
+  id            String   @id @default(cuid())
+  pageId        String
+  page          MessengerPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  psid          String
+  displayName   String
+  avatarUrl     String?
+  lastMessageAt DateTime
+  lastPreview   String   @db.VarChar(500)
+  unreadCount   Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  messages      MessengerMessage[]
+
+  @@unique([pageId, psid])
+  @@index([pageId, lastMessageAt])
+  @@index([lastMessageAt])
+}
+
+model MessengerMessage {
+  id             String                 @id @default(cuid())
+  conversationId String
+  conversation   MessengerConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  mid            String?
+  direction      MessengerMsgDirection
+  body           String                 @db.VarChar(4000)
+  sentAt         DateTime
+  createdAt      DateTime               @default(now())
+
+  @@unique([conversationId, mid])
+  @@index([conversationId, sentAt])
+  @@index([sentAt])
 }

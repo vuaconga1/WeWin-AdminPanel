@@ -27,6 +27,15 @@ export type ZaloMessage = {
   agentName?: string;
   mediaType?: string | null;
   mediaUrl?: string | null;
+  mediaName?: string | null;
+  mediaSize?: number | null;
+  zaloMsgId?: string | null;
+  quoteZaloMsgId?: string | null;
+  quotePreview?: string | null;
+  reactions?: { icon: string; from: string; at: string }[];
+  payload?: Record<string, unknown> | null;
+  deliveredAt?: string | null;
+  seenAt?: string | null;
 };
 
 export type ZaloConversation = {

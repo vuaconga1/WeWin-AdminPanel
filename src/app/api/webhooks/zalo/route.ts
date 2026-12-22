@@ -12,31 +12,24 @@ import {
   requestClientIp,
 } from "@/lib/simple-rate-limit";
 import { zaloWebhookUrl } from "@/lib/zalo/oauth";
-import { ingestInboundZaloMessage } from "@/lib/zalo/store";
+import {
+  applyOaChatNow,
+  applyOaFollow,
+  applyOaMessageReceipt,
+  applyOaReaction,
+  applyOaSubmitInfo,
+  ingestInboundZaloMessage,
+} from "@/lib/zalo/store";
+import {
+  parseOaWebhook,
+  type OaWebhookPayload,
+} from "@/lib/zalo/oa-webhook";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
 const MAX_BODY = 256_000;
-
-type Attachment = {
-  type?: string;
-  payload?: { url?: string; id?: string };
-};
-
-type ZaloWebhookPayload = {
-  app_id?: string;
-  event_name?: string;
-  timestamp?: string;
-  sender?: { id?: string };
-  recipient?: { id?: string };
-  message?: {
-    msg_id?: string;
-    text?: string;
-    attachments?: Attachment[];
-  };
-};
 
 function ipHash(ip: string): string {
   return createHash("sha256").update(ip).digest("hex").slice(0, 16);
@@ -66,105 +59,6 @@ async function record(opts: {
   } catch {
     /* audit must not break webhook ack */
   }
-}
-
-function firstAttachment(
-  attachments: Attachment[] | undefined,
-  type: string,
-): Attachment | null {
-  if (!Array.isArray(attachments)) return null;
-  return attachments.find((a) => (a.type || "").toLowerCase() === type) || null;
-}
-
-function resolveIngest(payload: ZaloWebhookPayload, cfgOaId: string): {
-  oaId: string;
-  userId: string;
-  text: string;
-  direction: "inbound" | "outbound";
-  mediaType: string | null;
-  mediaUrl: string | null;
-} | null {
-  const eventName = (payload.event_name || "").trim();
-  const msg = payload.message;
-  if (!msg) return null;
-
-  const sticker = firstAttachment(msg.attachments, "sticker");
-  const image = firstAttachment(msg.attachments, "image");
-  const stickerUrl = (sticker?.payload?.url || "").trim();
-  const imageUrl = (image?.payload?.url || "").trim();
-
-  if (eventName === "user_send_text" || eventName === "oa_send_text") {
-    const text = (msg.text || "").trim();
-    if (!text) return null;
-    if (eventName === "user_send_text") {
-      const userId = (payload.sender?.id || "").trim();
-      const oaId = (payload.recipient?.id || cfgOaId || "").trim();
-      if (!userId || !oaId) return null;
-      return {
-        oaId,
-        userId,
-        text,
-        direction: "inbound",
-        mediaType: null,
-        mediaUrl: null,
-      };
-    }
-    const userId = (payload.recipient?.id || "").trim();
-    const oaId = (payload.sender?.id || cfgOaId || "").trim();
-    if (!userId || !oaId) return null;
-    return {
-      oaId,
-      userId,
-      text,
-      direction: "outbound",
-      mediaType: null,
-      mediaUrl: null,
-    };
-  }
-
-  if (eventName === "user_send_sticker" || eventName === "oa_send_sticker") {
-    const inbound = eventName === "user_send_sticker";
-    const userId = (
-      (inbound ? payload.sender?.id : payload.recipient?.id) || ""
-    ).trim();
-    const oaId = (
-      (inbound ? payload.recipient?.id : payload.sender?.id) ||
-      cfgOaId ||
-      ""
-    ).trim();
-    if (!userId || !oaId) return null;
-    return {
-      oaId,
-      userId,
-      text: "đã gửi sticker",
-      direction: inbound ? "inbound" : "outbound",
-      mediaType: "sticker",
-      mediaUrl: stickerUrl || null,
-    };
-  }
-
-  if (eventName === "user_send_image" || eventName === "oa_send_image") {
-    const inbound = eventName === "user_send_image";
-    const userId = (
-      (inbound ? payload.sender?.id : payload.recipient?.id) || ""
-    ).trim();
-    const oaId = (
-      (inbound ? payload.recipient?.id : payload.sender?.id) ||
-      cfgOaId ||
-      ""
-    ).trim();
-    if (!userId || !oaId) return null;
-    return {
-      oaId,
-      userId,
-      text: "đã gửi ảnh",
-      direction: inbound ? "inbound" : "outbound",
-      mediaType: "image",
-      mediaUrl: imageUrl || null,
-    };
-  }
-
-  return null;
 }
 
 /** Health / readiness for Zalo console URL checks. */
@@ -227,9 +121,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let payload: ZaloWebhookPayload;
+  let payload: OaWebhookPayload;
   try {
-    payload = JSON.parse(rawBody.toString("utf8")) as ZaloWebhookPayload;
+    payload = JSON.parse(rawBody.toString("utf8")) as OaWebhookPayload;
   } catch {
     await record({
       outcome: "INVALID_JSON",
@@ -282,41 +176,80 @@ export async function POST(request: Request) {
 
   const eventName = payload.event_name || null;
   const msgId = payload.message?.msg_id || null;
-  const ingest = resolveIngest(payload, cfg.oaId);
+  const action = parseOaWebhook(payload, cfg.oaId);
+  let oaId: string | null = payload.recipient?.id || payload.oa_id || null;
+  let senderId: string | null = payload.sender?.id || payload.follower?.id || null;
 
-  if (ingest) {
-    try {
+  try {
+    if (action.kind === "ingest") {
+      oaId = action.draft.oaId;
+      senderId = action.draft.userId;
       await ingestInboundZaloMessage({
-        oaId: ingest.oaId,
-        userId: ingest.userId,
-        text: ingest.text,
+        oaId: action.draft.oaId,
+        userId: action.draft.userId,
+        text: action.draft.text,
         zaloMsgId: msgId,
         timestamp: String(payload.timestamp || timestamp || ""),
         eventName,
-        direction: ingest.direction,
-        mediaType: ingest.mediaType,
-        mediaUrl: ingest.mediaUrl,
-        agentName: ingest.direction === "outbound" ? "OA" : null,
+        direction: action.draft.direction,
+        mediaType: action.draft.mediaType,
+        mediaUrl: action.draft.mediaUrl,
+        mediaName: action.draft.mediaName,
+        mediaSize: action.draft.mediaSize,
+        quoteZaloMsgId: action.draft.quoteZaloMsgId,
+        payload: action.draft.payload,
+        agentName: action.draft.direction === "outbound" ? "OA" : null,
       });
-    } catch {
-      await record({
-        outcome: "INGEST_FAILED",
-        eventName,
-        oaId: ingest.oaId,
-        senderId: ingest.userId,
-        msgId,
-        bodyBytes: rawBody.byteLength,
-        clientIp,
+    } else if (action.kind === "seen" || action.kind === "delivered") {
+      oaId = action.oaId;
+      senderId = action.userId;
+      await applyOaMessageReceipt({
+        oaId: action.oaId,
+        userId: action.userId,
+        msgIds: action.msgIds,
+        kind: action.kind,
       });
-      return NextResponse.json({ ok: true }, { headers: NO_STORE });
+    } else if (action.kind === "react") {
+      oaId = action.oaId;
+      senderId = action.userId;
+      await applyOaReaction({
+        oaId: action.oaId,
+        userId: action.userId,
+        msgId: action.msgId,
+        icon: action.icon,
+        from: action.from,
+      });
+    } else if (action.kind === "follow") {
+      oaId = action.oaId;
+      senderId = action.userId;
+      await applyOaFollow(action);
+    } else if (action.kind === "chatnow") {
+      oaId = action.oaId;
+      senderId = action.userId;
+      await applyOaChatNow(action);
+    } else if (action.kind === "submit_info") {
+      oaId = action.oaId;
+      senderId = action.userId;
+      await applyOaSubmitInfo(action);
     }
+  } catch {
+    await record({
+      outcome: "INGEST_FAILED",
+      eventName,
+      oaId,
+      senderId,
+      msgId,
+      bodyBytes: rawBody.byteLength,
+      clientIp,
+    });
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
   }
 
   await record({
     outcome: "ACCEPTED",
     eventName,
-    oaId: ingest?.oaId || payload.recipient?.id || null,
-    senderId: ingest?.userId || payload.sender?.id || null,
+    oaId,
+    senderId,
     msgId,
     bodyBytes: rawBody.byteLength,
     clientIp,

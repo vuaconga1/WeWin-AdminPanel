@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { completeOAuth, zaloOAuthCallbackUrl } from "@/lib/zalo/oauth";
+import { scheduleOaHistorySync } from "@/lib/zalo/history-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -78,6 +79,7 @@ export async function GET(request: Request) {
       state,
       oaIdFromQuery: oaId,
     });
+    scheduleOaHistorySync("oauth");
     return new NextResponse(
       htmlPage(
         "Ủy quyền Zalo OA thành công",

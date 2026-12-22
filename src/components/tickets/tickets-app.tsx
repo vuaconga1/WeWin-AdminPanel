@@ -13,7 +13,10 @@ import {
 import {
   BUG_PAGE_SIZE,
   PRIORITY_LABEL,
+  PRIORITY_ROW_TONE,
+  PRIORITY_SWATCH,
   STATUS_LABEL,
+  TICKET_PRIORITIES,
   TICKET_STATUSES,
   TICKET_TEAMS,
   ticketErrorMessage,
@@ -432,6 +435,20 @@ export function TicketsApp({ allowed, canReport, canTriage, canPost, canEdit, ca
                 <p className="mt-1 text-xs text-zinc-500">
                   Theo tháng tiếp nhận · bấm ngày báo hoặc «Xem» để mở ticket
                 </p>
+                <ul
+                  className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600"
+                  aria-label="Chú thích màu theo mức độ ưu tiên"
+                >
+                  {TICKET_PRIORITIES.map((priority) => (
+                    <li key={priority} className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`h-2.5 w-2.5 rounded-sm ${PRIORITY_SWATCH[priority]}`}
+                        aria-hidden
+                      />
+                      {PRIORITY_LABEL[priority]}
+                    </li>
+                  ))}
+                </ul>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-wewin-accent-blue-bg px-3 py-1 text-xs font-semibold text-wewin-navy">
@@ -467,7 +484,10 @@ export function TicketsApp({ allowed, canReport, canTriage, canPost, canEdit, ca
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {bugs?.items.map((b) => (
-                    <tr key={b.id} className="align-top hover:bg-zinc-50/70">
+                    <tr
+                      key={b.id}
+                      className={`align-top ${PRIORITY_ROW_TONE[b.priority]}`}
+                    >
                       <td className="px-4 py-3">
                         <button
                           type="button"
@@ -481,7 +501,7 @@ export function TicketsApp({ allowed, canReport, canTriage, canPost, canEdit, ca
                       </td>
                       <td className="px-4 py-3">
                         <strong className="text-zinc-900">{b.title}</strong>
-                        <span className="mt-1 block text-xs text-zinc-500">
+                        <span className="mt-1 block text-xs text-zinc-600">
                           {b.system} · {PRIORITY_LABEL[b.priority]}
                         </span>
                       </td>

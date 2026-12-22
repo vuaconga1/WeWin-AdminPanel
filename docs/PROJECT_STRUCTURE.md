@@ -130,13 +130,13 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 | Hub home / products | `hub-home`, `*-panel`, `p/[product]` | `/api/dashboard`, `/api/placement`, `*-attempts`, `dailytalk-admin` |
 | Tickets | `components/tickets/` | `src/lib/tickets/*`, `/api/tickets/**`, cron cleanup Drive |
 | Workspace / HR | `components/workspace/` | `src/lib/workspace/*`, `/api/workspace/**` |
-| FastBots | `fastbots-chats` | `src/lib/fastbots/*`, webhook + admin hub routes |
+| FastBots Chat History | `fastbots-chats` on `/zalo?tab=history` | `src/lib/fastbots/*`, webhook + admin hub routes |
 | Academic | admin academic view | `src/server/academic/*`, `/api/admin/academic`, internal sync |
 | Teaching | `HubHome teachingOnly`, `/my-classes`, `/working-schedule` | `src/server/class-web`, `docs/class-web`, connector độc lập |
 | Sale pipeline | admin sale-pipeline view | `sale-pipeline-server.mjs`, internal sync |
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |
-| Zalo OA / Desk (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa` · ADMIN `xvnt|ntl` · OFFICE tab theo campus (NTL/XVNT) | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` (`/zalo-desk` redirects by role) |
+| Chat / Zalo OA / Desk / Messenger (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa\|xvnt\|ntl\|personal\|messenger\|history` | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` · Messenger: `src/lib/messenger/*`, `/api/messenger/**`, webhook `/api/webhooks/messenger` |
 | Hiển thị nhân viên trả lời Zalo Desk | `components/zalo-desk/desk-operator-profile-dialog.tsx` | `/api/zalo-desk/operator-profile`, `lib/zalo-desk/operator-profile.ts` |
 | Thẻ tin Zalo Desk (thiệp, vị trí, danh thiếp, OA) | `components/zalo-desk/desk-special-card.tsx` | `lib/zalo-desk/media-parse.ts`, `message-meta.ts`, `message-sync.ts` |
 

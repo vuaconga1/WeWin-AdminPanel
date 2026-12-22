@@ -10,6 +10,10 @@ import {
   canAccessZaloPersonalDesk,
   canManageZaloDeskGrants,
 } from "@/lib/zalo-desk/access-client";
+import {
+  isZaloDeskCampusLabel,
+  PERSONAL_DESK_LABEL,
+} from "@/lib/zalo-desk/branch-slot";
 
 export {
   canAccessZalo,
@@ -35,8 +39,11 @@ export async function getZaloDeskCampus(user: SessionUser): Promise<"NTL" | "XVN
     ? row.campus : null;
 }
 
-/** Campus grants open every nick labeled with that campus (NTL / XVNT). */
-export async function listAccessibleAccountIds(user: SessionUser): Promise<string[] | "all"> {
+function viewerPages(user: SessionUser) {
+  return { pages: user.pages ?? effectivePages({ ...user, campus: user.campus }) };
+}
+
+async function listCampusAccountIds(user: SessionUser): Promise<string[] | "all"> {
   const campus = user.pages ? user.campus : await getZaloDeskCampus(user);
   const viewer = { pages: user.pages ?? effectivePages({ ...user, campus }) };
   if (isAdminRole(user.role) && canSee(viewer, "zalo.ntl") && canSee(viewer, "zalo.xvnt")) return "all";
@@ -49,6 +56,32 @@ export async function listAccessibleAccountIds(user: SessionUser): Promise<strin
     take: 100,
   });
   return accounts.map((account) => account.id);
+}
+
+async function listPersonalAccountIds(user: SessionUser): Promise<string[]> {
+  if (!canSee(viewerPages(user), "zalo.personal")) return [];
+  const accounts = await prisma.zaloDeskAccount.findMany({
+    where: { ownerUserId: user.id, label: PERSONAL_DESK_LABEL },
+    select: { id: true },
+    orderBy: { id: "asc" },
+    take: 20,
+  });
+  return accounts.map((account) => account.id);
+}
+
+/** Campus grants open every nick labeled with that campus (NTL / XVNT). Personal nicks stay with the owner. */
+export async function listAccessibleAccountIds(user: SessionUser): Promise<string[] | "all"> {
+  const campus = await listCampusAccountIds(user);
+  const personal = await listPersonalAccountIds(user);
+  if (campus === "all") {
+    const campusAccounts = await prisma.zaloDeskAccount.findMany({
+      where: { label: { in: ["NTL", "XVNT"] } },
+      select: { id: true },
+      take: 100,
+    });
+    return [...campusAccounts.map((account) => account.id), ...personal];
+  }
+  return [...campus, ...personal];
 }
 
 export async function assertAccountAccess(
@@ -64,7 +97,10 @@ export async function assertAccountAccess(
 export async function listDeskAccountUserIds(accountId: string, userIds: string[]): Promise<string[]> {
   if (!userIds.length) return [];
   const [account, users] = await Promise.all([
-    prisma.zaloDeskAccount.findUnique({ where: { id: accountId }, select: { label: true } }),
+    prisma.zaloDeskAccount.findUnique({
+      where: { id: accountId },
+      select: { label: true, ownerUserId: true },
+    }),
     prisma.adminUser.findMany({
       where: { id: { in: userIds } },
       select: { id: true, role: true, campus: true, hiddenPages: true, grantedPages: true },
@@ -72,7 +108,15 @@ export async function listDeskAccountUserIds(accountId: string, userIds: string[
     }),
   ]);
   if (!account) return [];
-  const campus = account.label === "NTL" || account.label === "XVNT" ? account.label : null;
+  if (account.ownerUserId) {
+    return users.filter((user) => {
+      if (user.id !== account.ownerUserId) return false;
+      return canSee({ pages: effectivePages(user) }, "zalo.personal");
+    }).map((user) => user.id);
+  }
+  const campus = isZaloDeskCampusLabel(account.label)
+    ? (account.label.toUpperCase() as "NTL" | "XVNT")
+    : null;
   return users.filter(user => {
     const viewer = { pages: effectivePages(user) };
     if (isAdminRole(user.role) && canSee(viewer, "zalo.ntl") && canSee(viewer, "zalo.xvnt")) return true;

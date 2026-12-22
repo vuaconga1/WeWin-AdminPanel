@@ -21,14 +21,15 @@ async function main() {
     XVNT: [{ id: "nick-XVNT", label: "XVNT" }],
   };
   const campusLabel = (id: string) => id.includes("NTL") ? "NTL" : id.includes("XVNT") ? "XVNT" : id.replace("nick-", "");
-  prisma.zaloDeskAccount.findUnique = (async ({ where }: { where: { id: string } }) => ({ label: campusLabel(where.id) })) as typeof originalAccount;
+  prisma.zaloDeskAccount.findUnique = (async ({ where }: { where: { id: string } }) => ({ label: campusLabel(where.id), ownerUserId: null })) as typeof originalAccount;
   prisma.zaloDeskAccount.findFirst = (async ({ where }: { where: { label: string } }) => campusNicks[where.label]?.[0] ?? null) as typeof originalCanonical;
   prisma.adminUser.findMany = (async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({
     id, role: id === "admin" ? "ADMIN" : id === "guest" ? "MARKETING" : "OFFICE",
     campus: campuses.get(id), hiddenPages: [], grantedPages: grants.get(id) ?? [],
   }))) as typeof originalUsers;
   prisma.adminUser.findUnique = (async ({ where }: { where: { id: string } }) => ({ role: "OFFICE", campus: campuses.get(where.id) ?? null })) as typeof originalUser;
-  prisma.zaloDeskAccount.findMany = (async ({ where }: { where?: { label?: string | { in: string[] } } }) => {
+  prisma.zaloDeskAccount.findMany = (async ({ where }: { where?: { label?: string | { in: string[] }; ownerUserId?: string } }) => {
+    if (where?.ownerUserId) return [];
     const labels = typeof where?.label === "string"
       ? [where.label]
       : where?.label?.in ?? ["NTL", "XVNT"];
@@ -47,7 +48,7 @@ async function main() {
       assert.deepEqual(await listAccessibleAccountIds(user("tan", role)), []);
       assert.equal((await assertAccountAccess(user("tan", role), "nick-NTL")).ok, false);
     }
-    assert.equal(await listAccessibleAccountIds(user("admin", "ADMIN")), "all");
+    assert.deepEqual(await listAccessibleAccountIds(user("admin", "ADMIN")), ["nick-NTL", "nick-NTL-2", "nick-XVNT"]);
     assert.deepEqual(await listAccessibleAccountIds({ ...user("tan"), pages: ["zalo.ntl", "zalo.xvnt"] }), ["nick-NTL", "nick-NTL-2", "nick-XVNT"]);
     assert.deepEqual(await listAccessibleAccountIds({ ...user("guest", "MARKETING"), pages: ["zalo.xvnt"] }), ["nick-XVNT"]);
     assert.equal((await assertAccountAccess({ ...user("guest", "MARKETING"), pages: ["zalo.xvnt"] }, "nick-NTL")).ok, false);
@@ -58,6 +59,9 @@ async function main() {
       assert.equal(parseZaloHubTab(raw, { canCampus: true, campus: "XVNT", canPersonalDesk: false }), "xvnt");
     }
     assert.equal(parseZaloHubTab("desk", { canCampus: false, canPersonalDesk: false }), "oa");
+    assert.equal(parseZaloHubTab("personal", { canCampus: false, canPersonalDesk: true }), "personal");
+    assert.equal(parseZaloHubTab("messenger", { canCampus: true, campus: "NTL", canPersonalDesk: true, canMessenger: true }), "messenger");
+    assert.equal(parseZaloHubTab("history", { canCampus: true, canPersonalDesk: false, canHistory: true }), "history");
     assert.equal(parseZaloHubTab("oa", { canCampus: true, campus: "NTL", canPersonalDesk: false }), "oa");
     const account = (id: string, label: string) => ({ id, label, status: "CONNECTED", displayName: null });
     assert.equal(matchDeskAccountForBranch([account("b", "NTL"), account("a", "NTL")], "NTL")?.id, "a");

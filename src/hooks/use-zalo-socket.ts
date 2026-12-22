@@ -7,6 +7,7 @@ import {
   ZALO_SOCKET_PATH,
   type ZaloConversationListItemDto,
   type ZaloMessageNewPayload,
+  type ZaloMessageUpdatedPayload,
   type ZaloProfileUpdatedPayload,
 } from "@/lib/zalo/realtime-events";
 
@@ -15,6 +16,7 @@ export type ZaloSocketStatus = "connecting" | "live" | "offline";
 type Handlers = {
   onConversationUpsert?: (row: ZaloConversationListItemDto) => void;
   onMessageNew?: (payload: ZaloMessageNewPayload) => void;
+  onMessageUpdated?: (payload: ZaloMessageUpdatedPayload) => void;
   onProfileUpdated?: (payload: ZaloProfileUpdatedPayload) => void;
 };
 
@@ -68,6 +70,12 @@ export function useZaloSocket(
     socket.on(ZALO_SOCKET_EVENTS.messageNew, (payload: ZaloMessageNewPayload) => {
       handlersRef.current.onMessageNew?.(payload);
     });
+    socket.on(
+      ZALO_SOCKET_EVENTS.messageUpdated,
+      (payload: ZaloMessageUpdatedPayload) => {
+        handlersRef.current.onMessageUpdated?.(payload);
+      },
+    );
     socket.on(
       ZALO_SOCKET_EVENTS.profileUpdated,
       (payload: ZaloProfileUpdatedPayload) => {

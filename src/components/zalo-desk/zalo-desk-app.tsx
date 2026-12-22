@@ -26,7 +26,6 @@ import {
   Phone,
   PhoneMissed,
   Pin,
-  Plus,
   QrCode,
   RefreshCw,
   Search,
@@ -75,9 +74,12 @@ import { canManageZaloDeskGrants } from "@/lib/zalo-desk/access-client";
 import { DESK_OPERATOR_COLORS, type DeskOperatorDto } from "@/lib/zalo-desk/operator-appearance";
 import {
   listDeskAccountsForBranch,
+  listPersonalDeskAccounts,
   matchDeskAccountForBranch,
+  PERSONAL_DESK_LABEL,
   type ZaloDeskBranchSlot,
 } from "@/lib/zalo-desk/branch-slot";
+import { CHAT_ADD_ACCOUNT_EVENT } from "@/lib/chat-hub-events";
 import { formatDeskMessageBody, splitDeskFileBody } from "@/lib/zalo-desk/message-body";
 import { deskPhoneMatches } from "@/lib/zalo-desk/phone-query";
 import { deskLinkSnippet } from "@/lib/zalo-desk/message-meta";
@@ -124,6 +126,8 @@ type Props = {
   canDelete?: boolean;
   /** Lock Desk to one campus nick slot (XVNT / NTL). */
   branchSlot?: ZaloDeskBranchSlot;
+  /** Personal nick tab: only the signed-in user's own Zalo accounts. */
+  personal?: boolean;
   /** Hub tab is on screen. Hidden keep-alive panels pause backup polls. */
   active?: boolean;
 };
@@ -565,7 +569,7 @@ function MessageMedia({
   );
 }
 
-export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate = false, canEdit = false, canDelete = false, active = true }: Props) {
+export function ZaloDeskApp({ userRole, branchSlot, personal = false, canViewAccounts, canCreate = false, canEdit = false, canDelete = false, active = true }: Props) {
   const isAdmin = canManageZaloDeskGrants(userRole);
   const [accounts, setAccounts] = useState<ZaloDeskAccountDto[]>([]);
   const [accountsReady, setAccountsReady] = useState(false);
@@ -663,10 +667,11 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
   const hubWasActive = useRef(active);
 
   const slotAccounts = useMemo(() => {
+    if (personal) return listPersonalDeskAccounts(accounts);
     if (!branchSlot) return accounts;
     return listDeskAccountsForBranch(accounts, branchSlot);
-  }, [accounts, branchSlot]);
-  const canAddAccount = Boolean(canCreate && isAdmin);
+  }, [accounts, branchSlot, personal]);
+  const canAddAccount = personal ? Boolean(canCreate) : Boolean(canCreate && isAdmin);
 
   const selectedAccount =
     (selectedAccountId
@@ -1202,8 +1207,9 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
             );
           }
         } else {
-          const connected = list.find((a) => a.status === "CONNECTED");
-          const pick = connected ?? list[0];
+          const pool = personal ? listPersonalDeskAccounts(list) : list;
+          const connected = pool.find((a) => a.status === "CONNECTED");
+          const pick = connected ?? pool[0];
           if (pick) {
             setSelectedAccountId((prev) => prev ?? pick.id);
           }
@@ -1220,7 +1226,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchSlot]);
+  }, [branchSlot, personal]);
 
   useEffect(() => {
     if (!selectedAccountId || (!accountOnline && !expired)) {
@@ -1564,7 +1570,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: "Nick mới" }),
+        body: JSON.stringify({ label: personal ? PERSONAL_DESK_LABEL : "Nick mới" }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.code || "CREATE_FAILED");
@@ -1573,6 +1579,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       if (opts?.openPanel !== false && !showLoginGate) {
         setNickPanelOpen(true);
       }
+      if (personal && canEdit) void startQr(data.account.id, { openPanel: opts?.openPanel });
       return data.account as ZaloDeskAccountDto;
     } catch (e) {
       setError(e instanceof Error ? e.message : "CREATE_FAILED");
@@ -1581,6 +1588,17 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!active || !canAddAccount) return;
+    function onAdd() {
+      void createAccount();
+    }
+    window.addEventListener(CHAT_ADD_ACCOUNT_EVENT, onAdd);
+    return () => window.removeEventListener(CHAT_ADD_ACCOUNT_EVENT, onAdd);
+    // createAccount closes over latest slot/personal flags.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, canAddAccount, branchSlot, personal]);
 
   async function startQr(
     accountId?: string | null,
@@ -1629,11 +1647,15 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       let list = accounts;
       // Branch desks must only ever log in their own nick; falling back to another
       // branch's (possibly CONNECTED) nick returns no QR and used to cause a request loop.
+      const personalPool = personal ? listPersonalDeskAccounts(list) : list;
       let accountId = branchSlot
         ? (matchDeskAccountForBranch(list, branchSlot)?.id ?? null)
-        : (selectedAccountId ?? list[0]?.id ?? null);
+        : personal
+          ? (personalPool.find((a) => a.id === selectedAccountId)?.id ?? personalPool[0]?.id ?? null)
+          : (selectedAccountId ?? list[0]?.id ?? null);
 
       if (!accountId) {
+        if (personal) throw new Error("Chưa có Zalo cá nhân — bấm + trên thanh tab");
         if (!isAdmin || !canCreate) throw new Error("Liên hệ Admin để tạo tài khoản Zalo dùng chung cho cơ sở.");
         setBusy(true);
         const res = await fetch("/api/zalo-desk/accounts", {
@@ -1684,7 +1706,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
     } finally {
       setBusy(false);
     }
-  }, [accounts, selectedAccountId, branchSlot, isAdmin, canCreate]);
+  }, [accounts, selectedAccountId, branchSlot, personal, isAdmin, canCreate]);
 
   useEffect(() => {
     if (hasConnectedAccount) {
@@ -1693,9 +1715,10 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
       return;
     }
     if (!canEdit || !accountsReady || expired || loginBootRef.current) return;
+    if (personal && slotAccounts.length === 0) return;
     loginBootRef.current = true;
     void bootstrapQrLogin();
-  }, [canEdit, accountsReady, hasConnectedAccount, expired, bootstrapQrLogin]);
+  }, [canEdit, accountsReady, hasConnectedAccount, expired, bootstrapQrLogin, personal, slotAccounts.length]);
 
   async function disconnect(clearSession: boolean) {
     if (!selectedAccountId) return;
@@ -2444,9 +2467,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
         </nav>
 
         <div className="mt-auto flex flex-col items-center gap-2">
-          {(branchSlot ? slotAccounts : accounts).map((a, index, list) => {
-            const showAdd = canAddAccount && index === list.length - 1;
-            return (
+          {(branchSlot || personal ? slotAccounts : accounts).map((a) => (
               <div key={a.id} className="relative">
                 <button
                   type="button"
@@ -2468,33 +2489,8 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                     className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--zd-rail)] ${statusDotClass(a.status)}`}
                   />
                 </button>
-                {showAdd ? (
-                  <button
-                    type="button"
-                    title="Thêm tài khoản"
-                    aria-label="Thêm tài khoản"
-                    disabled={busy}
-                    onClick={() => void createAccount()}
-                    className="absolute -right-1.5 -top-1.5 z-10 grid h-5 w-5 place-items-center rounded-full bg-white text-[var(--zd-blue)] shadow ring-2 ring-[var(--zd-rail)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-60"
-                  >
-                    <Plus className="h-3 w-3" strokeWidth={3} />
-                  </button>
-                ) : null}
               </div>
-            );
-          })}
-          {canAddAccount && (branchSlot ? slotAccounts : accounts).length === 0 ? (
-            <button
-              type="button"
-              title="Thêm tài khoản"
-              aria-label="Thêm tài khoản"
-              disabled={busy}
-              onClick={() => void createAccount()}
-              className="grid h-9 w-9 place-items-center rounded-full bg-white/15 hover:bg-white/25"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          ) : null}
+          ))}
         </div>
       </aside>
 
@@ -2510,7 +2506,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
             <div className="shrink-0 border-b border-[#e8eaed] bg-white px-3 pb-3 pt-3">
               <div className="mb-3 flex items-center justify-between px-1">
                 <h1 className="text-[17px] font-semibold text-[#081c36]">
-                  {branchSlot ? `Zalo ${branchSlot}` : "Chat"}
+                  {branchSlot ? `Zalo ${branchSlot}` : personal ? "Zalo cá nhân" : "Chat"}
                 </h1>
                 {accountOnline && selectedAccountId ? (
                   <button type="button" disabled={!canEdit || syncingPhone} onClick={() => void requestPhoneSync()}
@@ -3504,7 +3500,7 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
             </div>
 
             <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
-              {(branchSlot ? slotAccounts : accounts).map((a) => (
+              {(branchSlot || personal ? slotAccounts : accounts).map((a) => (
                 <li key={a.id}>
                   <button
                     type="button"
@@ -3542,13 +3538,13 @@ export function ZaloDeskApp({ userRole, branchSlot, canViewAccounts, canCreate =
                   </button>
                 </li>
               ))}
-              {(branchSlot ? slotAccounts : accounts).length === 0 ? (
+              {(branchSlot || personal ? slotAccounts : accounts).length === 0 ? (
                 <li className="py-10 text-center text-[13px] text-zinc-400">
                   {canAddAccount
-                    ? `Chưa có nick${branchSlot ? ` ${branchSlot}` : ""} — bấm + trên avatar`
+                    ? `Chưa có nick${branchSlot ? ` ${branchSlot}` : personal ? " cá nhân" : ""} — bấm + trên thanh tab`
                     : branchSlot
                       ? `Chưa có nick ${branchSlot}`
-                      : "Chưa có nick — bấm Thêm nick"}
+                      : "Chưa có nick — bấm + trên thanh tab"}
                 </li>
               ) : null}
             </ul>

@@ -25,7 +25,7 @@ export function scopeDeskAccess(viewer: SessionUser, action?: WriteAction) {
   const user = action
     ? { ...viewer, pages: viewer.pages?.filter(page => canWrite(viewer, page, action)) }
     : viewer;
-  if (!(canSee(user, "zalo.xvnt") || canSee(user, "zalo.ntl"))) {
+  if (!(canSee(user, "zalo.xvnt") || canSee(user, "zalo.ntl") || canSee(user, "zalo.personal"))) {
     return { ok: false as const, response: jsonError("ZALO_DESK_FORBIDDEN", 403) };
   }
   return { ok: true as const, user };

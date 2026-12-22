@@ -36,7 +36,6 @@ export function pageGroups(account: PageAccount): PageGroup[] {
   return [
     { label: "Trang chủ", href: "/", items: [
       rule("home.placement", "Tổng quan", general),
-      rule("home.chats", "Chat History", operator, ["update"]),
       rule("home.sale-pipeline", "Sale Pipeline", canViewSalePipeline(role)),
       rule("home.working-schedule", "Lịch làm việc", general),
     ] },
@@ -62,10 +61,13 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("tickets.features", "Tính năng mới", general, admin ? WRITE_ACTIONS : []),
       rule("tickets.archive", "Lưu trữ theo tháng", general),
     ] },
-    { label: "Zalo", href: "/zalo", items: [
+    { label: "Chat", href: "/zalo", items: [
       rule("zalo.oa", "Zalo OA", canAccessZalo(role), admin ? ["create", "update"] : ["create"]),
       rule("zalo.xvnt", "Zalo XVNT", admin || (role === "OFFICE" && campus === "XVNT"), WRITE_ACTIONS),
       rule("zalo.ntl", "Zalo NTL", admin || (role === "OFFICE" && campus === "NTL"), WRITE_ACTIONS),
+      rule("zalo.personal", "Zalo cá nhân", canAccessZalo(role), WRITE_ACTIONS),
+      rule("zalo.messenger", "Messenger", canAccessZalo(role), WRITE_ACTIONS),
+      rule("zalo.history", "Chat History", operator, ["update"]),
     ] },
     { label: "WeWIN Agent", href: "/wewin-agent", items: [
       rule("agent.telegram", "Telegram", canAccessTelegramAgent(role)),
@@ -93,10 +95,16 @@ export function pageGroups(account: PageAccount): PageGroup[] {
   ];
 }
 
+function pageAliases(keys: string[] | undefined) {
+  return (keys ?? []).map((key) => (key === "home.chats" ? "zalo.history" : key));
+}
+
 export function effectivePages(account: PageAccount, groups = pageGroups(account)) {
+  const hidden = pageAliases(account.hiddenPages);
+  const granted = pageAliases(account.grantedPages);
   return groups.flatMap(group => group.items)
-    .filter(item => item.available && !account.hiddenPages?.includes(item.key)
-      && (item.enabled || account.grantedPages?.includes(item.key)))
+    .filter(item => item.available && !hidden.includes(item.key)
+      && (item.enabled || granted.includes(item.key)))
     .map(item => item.key);
 }
 
@@ -114,7 +122,8 @@ export function availableWrites(groups: PageGroup[], pages: string[]) {
 export function effectiveAccess(account: PageAccount) {
   const groups = pageGroups(account);
   const pages = effectivePages(account, groups);
-  const writes = availableWrites(groups, pages).filter(key => !account.hiddenPages?.includes(key));
+  const hidden = pageAliases(account.hiddenPages);
+  const writes = availableWrites(groups, pages).filter(key => !hidden.includes(key));
   return { pages, writes };
 }
 

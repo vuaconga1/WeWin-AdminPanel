@@ -16,22 +16,31 @@ import {
 import {
   ChevronLeft,
   Filter,
-  ImagePlus,
+  Image as ImageIcon,
   Info,
+  LayoutList,
   Link2,
   Loader2,
   MessageCircle,
+  PanelRight,
   Paperclip,
   Radio,
+  RefreshCw,
+  Reply,
   Search,
   Send,
   Settings2,
+  Smile,
+  UserRound,
   WifiOff,
   X,
 } from "lucide-react";
 import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
 import { ZaloConnectDialog } from "@/components/zalo/zalo-connect-dialog";
 import { ZaloOaInfoPanel } from "@/components/zalo/zalo-oa-info-panel";
+import { ZaloOaMessageBody } from "@/components/zalo/zalo-oa-message-body";
+import { ZaloOaStickerPanel } from "@/components/zalo/zalo-oa-sticker-panel";
+import { ZaloOaTemplateForms } from "@/components/zalo/zalo-oa-template-forms";
 import {
   useZaloSocket,
   type ZaloSocketStatus,
@@ -45,8 +54,14 @@ import {
 import type {
   ZaloConversationListItemDto,
   ZaloMessageNewPayload,
+  ZaloMessageUpdatedPayload,
   ZaloProfileUpdatedPayload,
 } from "@/lib/zalo/realtime-events";
+import type {
+  OaAccountInfoDto,
+  OaConversationInfoDto,
+} from "@/lib/zalo/oa-info-types";
+import { OA_REACT_ICONS, OA_REACT_LABEL } from "@/lib/zalo/reactions";
 import type { ZaloPublicConfig } from "@/lib/zalo/types";
 import { refreshSidebarNotices } from "@/lib/sidebar-notices-events";
 import { ZaloDaySeparator } from "@/components/zalo/zalo-day-separator";
@@ -66,6 +81,9 @@ const BACKUP_POLL_MS = 10_000;
 const LIVE_RECONCILE_MS = 60_000;
 const WAKE_DEBOUNCE_MS = 1_000;
 const IMAGE_MAX_BYTES = 1_048_576;
+const GIF_MAX_BYTES = 5_242_880;
+const FILE_MAX_BYTES = 5_242_880;
+const FILE_EXT = new Set(["pdf", "doc", "docx", "csv"]);
 
 function formatVnTime(iso: string): string {
   const d = new Date(iso);
@@ -168,6 +186,31 @@ function isImageFile(file: File) {
   return t === "image/jpeg" || t === "image/jpg" || t === "image/png";
 }
 
+function isGifFile(file: File) {
+  const t = (file.type || "").toLowerCase();
+  return t === "image/gif" || file.name.toLowerCase().endsWith(".gif");
+}
+
+function isOaDocFile(file: File) {
+  const ext = file.name.toLowerCase().split(".").pop() || "";
+  return FILE_EXT.has(ext);
+}
+
+function sendErrorText(code: string | null): string | null {
+  if (!code) return null;
+  if (code === "ZALO_NOT_AUTHORIZED") return "OA chưa cấp quyền hoặc token hết hạn.";
+  if (code === "IMAGE_TOO_LARGE") return "Ảnh vượt quá 1MB (giới hạn OA).";
+  if (code === "GIF_TOO_LARGE") return "GIF vượt quá 5MB (giới hạn OA).";
+  if (code === "FILE_TOO_LARGE") return "File vượt quá 5MB (giới hạn OA).";
+  if (code === "INVALID_IMAGE_TYPE") return "Chỉ hỗ trợ JPG/PNG/GIF.";
+  if (code === "INVALID_FILE_TYPE") return "Chỉ hỗ trợ PDF, DOC, DOCX, CSV.";
+  if (code === "CS_WINDOW_CLOSED") {
+    return "Hết cửa sổ tư vấn 48 giờ. Gửi mẫu ZBS nếu OA đã có mẫu duyệt.";
+  }
+  if (code === "PHONE_REQUIRED") return "Hồ sơ chưa có số điện thoại để gửi ZNS.";
+  return `Gửi thất bại: ${code}`;
+}
+
 export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props) {
   const accounts = useMemo<ZaloOaAccount[]>(
     () =>
@@ -187,62 +230,120 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   const [list, setList] = useState<ListRow[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
+  const [historySyncing, setHistorySyncing] = useState(false);
+  const [historySyncAt, setHistorySyncAt] = useState<string | null>(null);
+  const [historySyncError, setHistorySyncError] = useState<string | null>(null);
+  const [historySyncPhase, setHistorySyncPhase] = useState<
+    "idle" | "recent" | "conversations" | "followers"
+  >("idle");
+  const [historySyncProgress, setHistorySyncProgress] = useState<{
+    processed: number;
+    total: number;
+  } | null>(null);
+  const [historyCounts, setHistoryCounts] = useState<{
+    conversations: number;
+    messages: number;
+  } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [threadMessages, setThreadMessages] = useState<ZaloMessage[]>([]);
   const [threadHasMore, setThreadHasMore] = useState(false);
   const [threadLoading, setThreadLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState("");
-  const [pendingImage, setPendingImage] = useState<{
+  const [pendingMedia, setPendingMedia] = useState<{
     file: File;
-    url: string;
+    url: string | null;
+    kind: "image" | "gif" | "file";
   } | null>(null);
+  const [quoteMsg, setQuoteMsg] = useState<ZaloMessage | null>(null);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [reactFor, setReactFor] = useState<string | null>(null);
+  const [templateMode, setTemplateMode] = useState<
+    "request_user_info" | "list" | "zbs" | "zns" | null
+  >(null);
+  const [convInfo, setConvInfo] = useState<OaConversationInfoDto | null>(null);
+  const [oaAccount, setOaAccount] = useState<OaAccountInfoDto | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>("inbox");
-  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoPref, setInfoPref] = useState<boolean | null>(null);
+  const [infoWide, setInfoWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1050px)");
+    const apply = () => setInfoWide(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+  const infoOpen = infoPref ?? infoWide;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [profileRefreshing, setProfileRefreshing] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const blobUrlsRef = useRef<string[]>([]);
   const listInFlight = useRef<Promise<void> | null>(null);
   const lastCatchUp = useRef(0);
   const hubActiveRef = useRef(active);
   hubActiveRef.current = active;
   const hubWasActive = useRef(active);
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const queryReady = useRef(false);
 
-  const clearPendingImage = useCallback(() => {
-    setPendingImage((prev) => {
+  const clearPendingMedia = useCallback(() => {
+    setPendingMedia((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url);
       return null;
     });
   }, []);
 
-  const setImageFile = useCallback(
+  const setMediaFile = useCallback(
     (file: File | null) => {
-      clearPendingImage();
+      clearPendingMedia();
       if (!file) return;
-      if (!isImageFile(file)) {
-        setSendError("INVALID_IMAGE_TYPE");
+      if (isGifFile(file)) {
+        if (file.size > GIF_MAX_BYTES) {
+          setSendError("GIF_TOO_LARGE");
+          return;
+        }
+        setSendError(null);
+        setPendingMedia({ file, url: URL.createObjectURL(file), kind: "gif" });
         return;
       }
-      if (file.size > IMAGE_MAX_BYTES) {
-        setSendError("IMAGE_TOO_LARGE");
+      if (isImageFile(file)) {
+        if (file.size > IMAGE_MAX_BYTES) {
+          setSendError("IMAGE_TOO_LARGE");
+          return;
+        }
+        setSendError(null);
+        setPendingMedia({ file, url: URL.createObjectURL(file), kind: "image" });
         return;
       }
-      setSendError(null);
-      setPendingImage({ file, url: URL.createObjectURL(file) });
+      if (isOaDocFile(file)) {
+        if (file.size > FILE_MAX_BYTES) {
+          setSendError("FILE_TOO_LARGE");
+          return;
+        }
+        setSendError(null);
+        setPendingMedia({ file, url: null, kind: "file" });
+        return;
+      }
+      setSendError(file.type.startsWith("image/") ? "INVALID_IMAGE_TYPE" : "INVALID_FILE_TYPE");
     },
-    [clearPendingImage],
+    [clearPendingMedia],
   );
 
   const fetchList = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setListLoading(true);
     try {
-      const res = await fetch("/api/zalo/conversations?take=50", {
+      const qs = new URLSearchParams({ take: "100" });
+      const q = queryRef.current.trim();
+      if (q) qs.set("q", q);
+      const res = await fetch(`/api/zalo/conversations?${qs}`, {
         cache: "no-store",
         credentials: "same-origin",
         signal: AbortSignal.timeout(12_000),
@@ -254,6 +355,16 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         conversations?: ListRow[];
+        sync?: {
+          running?: boolean;
+          phase?: "idle" | "recent" | "conversations" | "followers";
+          processedUsers?: number;
+          totalUsers?: number;
+          lastHistorySyncAt?: string | null;
+          lastError?: string | null;
+          conversationCount?: number;
+          messageCount?: number;
+        };
         code?: string;
       } | null;
       if (!res.ok || !json?.ok || !Array.isArray(json.conversations)) {
@@ -262,6 +373,27 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
       }
       setListError(null);
       setList(json.conversations);
+      setHistorySyncing(Boolean(json.sync?.running));
+      setHistorySyncAt(json.sync?.lastHistorySyncAt || null);
+      setHistorySyncError(json.sync?.lastError || null);
+      setHistorySyncPhase(json.sync?.running ? json.sync.phase || "recent" : "idle");
+      setHistorySyncProgress(
+        json.sync?.running && typeof json.sync.totalUsers === "number"
+          ? {
+              processed: json.sync.processedUsers ?? 0,
+              total: json.sync.totalUsers,
+            }
+          : null,
+      );
+      if (
+        typeof json.sync?.conversationCount === "number" &&
+        typeof json.sync?.messageCount === "number"
+      ) {
+        setHistoryCounts({
+          conversations: json.sync.conversationCount,
+          messages: json.sync.messageCount,
+        });
+      }
     } catch (err) {
       // Silent backup poll must not wipe the inbox or flash errors.
       if (opts?.silent) return;
@@ -276,9 +408,8 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }, []);
 
   const loadList = useCallback((opts?: { silent?: boolean }) => {
-    if (listInFlight.current) return listInFlight.current;
     const request = fetchList(opts).finally(() => {
-      listInFlight.current = null;
+      if (listInFlight.current === request) listInFlight.current = null;
     });
     listInFlight.current = request;
     return request;
@@ -401,22 +532,126 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     );
   }, []);
 
+  const onMessageUpdated = useCallback(
+    (payload: ZaloMessageUpdatedPayload) => {
+      if (payload.conversationId !== selectedId) return;
+      setThreadMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === payload.message.id ? (payload.message as ZaloMessage) : msg,
+        ),
+      );
+    },
+    [selectedId],
+  );
+
   const socketStatus = useZaloSocket(selectedId, {
     onConversationUpsert,
     onMessageNew,
+    onMessageUpdated,
     onProfileUpdated,
   });
+
+  const loadConvInfo = useCallback(async (id: string, refresh = false) => {
+    try {
+      const qs = refresh ? "?refresh=1" : "";
+      const res = await fetch(
+        `/api/zalo/conversations/${encodeURIComponent(id)}/info${qs}`,
+        { cache: "no-store", credentials: "same-origin" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        info?: OaConversationInfoDto;
+      } | null;
+      if (res.ok && json?.ok && json.info) setConvInfo(json.info);
+    } catch {
+      /* keep last info */
+    }
+  }, []);
+
+  const startHistorySync = useCallback(async (mode: "recent" | "full") => {
+    if (mode === "full") setHistorySyncing(true);
+    setHistorySyncError(null);
+    try {
+      const res = await fetch("/api/zalo/history-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.status === 401) {
+        window.location.href = "/login?reason=session";
+        return;
+      }
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        sync?: {
+          running?: boolean;
+          phase?: "idle" | "recent" | "conversations" | "followers";
+          processedUsers?: number;
+          totalUsers?: number;
+          lastHistorySyncAt?: string | null;
+          lastError?: string | null;
+        };
+      } | null;
+      if (!res.ok || !json?.ok) {
+        setHistorySyncing(false);
+        setHistorySyncError(json?.sync?.lastError || "SYNC_FAILED");
+        return;
+      }
+      setHistorySyncing(Boolean(json.sync?.running));
+      setHistorySyncAt(json.sync?.lastHistorySyncAt || null);
+      setHistorySyncError(json.sync?.lastError || null);
+      setHistorySyncPhase(json.sync?.running ? json.sync.phase || "recent" : "idle");
+      setHistorySyncProgress(
+        json.sync?.running && typeof json.sync.totalUsers === "number"
+          ? {
+              processed: json.sync.processedUsers ?? 0,
+              total: json.sync.totalUsers,
+            }
+          : null,
+      );
+    } catch {
+      if (mode === "full") {
+        setHistorySyncing(false);
+        setHistorySyncError("SYNC_FAILED");
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!queryReady.current) {
+      queryReady.current = true;
+      return;
+    }
+    const t = window.setTimeout(() => {
+      void loadList({ silent: true });
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [query, loadList]);
 
   useEffect(() => {
     lastCatchUp.current = Date.now();
     void loadList();
-  }, [loadList]);
+    void startHistorySync("recent");
+    void fetch("/api/zalo/oa-info", { cache: "no-store", credentials: "same-origin" })
+      .then((res) => res.json())
+      .then((json: OaAccountInfoDto & { ok?: boolean }) => {
+        if (json?.ok) setOaAccount(json);
+      })
+      .catch(() => undefined);
+  }, [loadList, startHistorySync]);
 
   useEffect(() => {
     const tick = () => {
       if (!hubActiveRef.current || document.visibilityState === "hidden") return;
       const now = Date.now();
-      const minimum = socketStatus === "live" ? LIVE_RECONCILE_MS : BACKUP_POLL_MS;
+      const minimum = historySyncing
+        ? BACKUP_POLL_MS
+        : socketStatus === "live"
+          ? LIVE_RECONCILE_MS
+          : BACKUP_POLL_MS;
       if (now - lastCatchUp.current < minimum - WAKE_DEBOUNCE_MS) return;
       lastCatchUp.current = now;
       void loadList({ silent: true });
@@ -439,7 +674,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onFocus);
     };
-  }, [loadList, loadThread, selectedId, socketStatus]);
+  }, [historySyncing, loadList, loadThread, selectedId, socketStatus]);
 
   useEffect(() => {
     const becameActive = active && !hubWasActive.current;
@@ -453,33 +688,35 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }, [active, loadList, loadThread, selectedId]);
 
   useEffect(() => {
-    clearPendingImage();
+    clearPendingMedia();
     setSendError(null);
-    setInfoOpen(false);
+    setQuoteMsg(null);
+    setStickerOpen(false);
+    setReactFor(null);
+    setTemplateMode(null);
+    setConvInfo(null);
+    for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+    blobUrlsRef.current = [];
+    if (!window.matchMedia("(min-width: 1050px)").matches) setInfoPref(false);
     if (!selectedId) {
       setThreadMessages([]);
       setThreadHasMore(false);
       return;
     }
     void loadThread(selectedId);
-  }, [selectedId, loadThread, clearPendingImage]);
+    void loadConvInfo(selectedId);
+  }, [selectedId, loadThread, loadConvInfo, clearPendingMedia]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [threadMessages.length, selectedId]);
 
   const conversations = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return list.filter((c) => {
       if (unreadOnly && c.unread <= 0) return false;
-      if (!q) return true;
-      return (
-        c.customerName.toLowerCase().includes(q) ||
-        c.preview.toLowerCase().includes(q) ||
-        (c.userId || "").toLowerCase().includes(q)
-      );
+      return true;
     });
-  }, [list, query, unreadOnly]);
+  }, [list, unreadOnly]);
 
   const selected: ZaloConversation | null = useMemo(() => {
     const row = list.find((c) => c.id === selectedId);
@@ -499,7 +736,25 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     if (before !== null && unreadTotal < before) refreshSidebarNotices();
   }, [unreadTotal]);
 
+  const csWindowOpen = convInfo ? convInfo.csWindowOpen : false;
   const canReply = canSend && zalo.authorized && Boolean(selectedId);
+  const canReplyCs = canReply && csWindowOpen;
+  const recentStickers = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: { id: string; url: string }[] = [];
+    for (const msg of [...threadMessages].reverse()) {
+      if (msg.mediaType !== "sticker" || !msg.mediaUrl) continue;
+      const id =
+        msg.payload && typeof msg.payload.stickerId === "string"
+          ? msg.payload.stickerId
+          : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      rows.push({ id, url: msg.mediaUrl });
+      if (rows.length >= 12) break;
+    }
+    return rows;
+  }, [threadMessages]);
 
   async function refreshProfile() {
     if (!selectedId) return;
@@ -509,6 +764,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         `/api/zalo/conversations/${encodeURIComponent(selectedId)}?refreshProfile=1&take=80`,
         { cache: "no-store", credentials: "same-origin" },
       );
+      void loadConvInfo(selectedId, true);
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
         conversation?: ListRow & { messages?: ZaloMessage[]; hasMore?: boolean };
@@ -533,7 +789,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }
 
   async function sendText(text: string) {
-    if (!selectedId || !canReply || sending) return;
+    if (!selectedId || !canReplyCs || sending) return;
     const conversationId = selectedId;
     const optimisticId = `local_${Date.now()}`;
     const optimisticAt = new Date().toISOString();
@@ -565,7 +821,12 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify({
+            text,
+            ...(quoteMsg?.zaloMsgId || quoteMsg?.id
+              ? { quoteMessageId: quoteMsg.zaloMsgId || quoteMsg.id }
+              : {}),
+          }),
         },
       );
       const json = (await res.json().catch(() => null)) as {
@@ -590,6 +851,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
       if (json.conversation) {
         setList((prev) => upsertListRow(prev, json.conversation!));
       }
+      setQuoteMsg(null);
     } catch {
       setThreadMessages((prev) => prev.filter((m) => m.id !== optimisticId));
       setDraft(text);
@@ -599,8 +861,8 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     }
   }
 
-  async function sendImage(file: File, caption: string) {
-    if (!selectedId || !canReply || sending) return;
+  async function sendMedia(file: File, caption: string, kind: "image" | "gif" | "file") {
+    if (!selectedId || !canReplyCs || sending) return;
     const conversationId = selectedId;
     const optimisticId = `local_img_${Date.now()}`;
     const optimisticAt = new Date().toISOString();
@@ -608,13 +870,15 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     const optimisticMsg: ZaloMessage = {
       id: optimisticId,
       role: "agent",
-      text: caption || "[Ảnh]",
+      text: caption || (kind === "file" ? `[File] ${file.name}` : kind === "gif" ? "[GIF]" : "[Ảnh]"),
       at: optimisticAt,
-      mediaType: "image",
-      mediaUrl: localUrl,
+      mediaType: kind,
+      mediaUrl: kind === "file" ? null : localUrl,
+      mediaName: kind === "file" ? file.name : null,
+      mediaSize: file.size,
     };
 
-    clearPendingImage();
+    clearPendingMedia();
     setDraft("");
     setSendError(null);
     setSending(true);
@@ -624,7 +888,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
       if (!current) return prev;
       return upsertListRow(prev, {
         ...current,
-        preview: (caption || "[Ảnh]").slice(0, 500),
+        preview: (caption || optimisticMsg.text).slice(0, 500),
         updatedAt: optimisticAt,
         unread: 0,
       });
@@ -644,19 +908,26 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         conversation?: ListRow;
         code?: string;
       } | null;
-      URL.revokeObjectURL(localUrl);
       if (!res.ok || !json?.ok || !json.message) {
+        URL.revokeObjectURL(localUrl);
         setThreadMessages((prev) => prev.filter((m) => m.id !== optimisticId));
         setDraft(caption);
         setSendError(json?.code || "SEND_FAILED");
         return;
       }
+      const saved = { ...json.message };
+      if (!saved.mediaUrl && kind !== "file") {
+        saved.mediaUrl = localUrl;
+        blobUrlsRef.current.push(localUrl);
+      } else {
+        URL.revokeObjectURL(localUrl);
+      }
       setThreadMessages((prev) => {
         const withoutOptimistic = prev.filter((m) => m.id !== optimisticId);
-        if (withoutOptimistic.some((m) => m.id === json.message!.id)) {
+        if (withoutOptimistic.some((m) => m.id === saved.id)) {
           return withoutOptimistic;
         }
-        return [...withoutOptimistic, json.message!];
+        return [...withoutOptimistic, saved];
       });
       if (json.conversation) {
         setList((prev) => upsertListRow(prev, json.conversation!));
@@ -671,12 +942,78 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     }
   }
 
+  async function sendSticker(stickerId: string) {
+    if (!selectedId || !canReplyCs || sending) return;
+    setStickerOpen(false);
+    setSendError(null);
+    setSending(true);
+    try {
+      const res = await fetch(
+        `/api/zalo/conversations/${encodeURIComponent(selectedId)}/send-sticker`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ stickerId }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: ZaloMessage;
+        conversation?: ListRow;
+        code?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.message) {
+        setSendError(json?.code || "SEND_FAILED");
+        return;
+      }
+      setThreadMessages((prev) =>
+        prev.some((m) => m.id === json.message!.id) ? prev : [...prev, json.message!],
+      );
+      if (json.conversation) setList((prev) => upsertListRow(prev, json.conversation!));
+    } catch {
+      setSendError("NETWORK_ERROR");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function sendReaction(messageId: string, icon: string) {
+    if (!selectedId || !canReplyCs || sending) return;
+    setReactFor(null);
+    try {
+      const res = await fetch(
+        `/api/zalo/conversations/${encodeURIComponent(selectedId)}/react`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ messageId, icon }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: ZaloMessage;
+        code?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.message) {
+        setSendError(json?.code || "SEND_FAILED");
+        return;
+      }
+      setThreadMessages((prev) =>
+        prev.map((msg) => (msg.id === json.message!.id ? json.message! : msg)),
+      );
+    } catch {
+      setSendError("NETWORK_ERROR");
+    }
+  }
+
   async function onSend(e?: FormEvent) {
     e?.preventDefault();
-    if (!canReply || sending) return;
+    if (!canReplyCs || sending) return;
     const text = draft.trim();
-    if (pendingImage) {
-      await sendImage(pendingImage.file, text);
+    if (pendingMedia) {
+      await sendMedia(pendingMedia.file, text, pendingMedia.kind);
       return;
     }
     if (!text) return;
@@ -698,7 +1035,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
-          setImageFile(file);
+          setMediaFile(file);
           return;
         }
       }
@@ -723,19 +1060,10 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     dragDepthRef.current = 0;
     setDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) setImageFile(file);
+    if (file) setMediaFile(file);
   }
 
-  const sendErrorLabel =
-    sendError === "ZALO_NOT_AUTHORIZED"
-      ? "OA chưa cấp quyền hoặc token hết hạn."
-      : sendError === "IMAGE_TOO_LARGE"
-        ? "Ảnh vượt quá 1MB (giới hạn OA)."
-        : sendError === "INVALID_IMAGE_TYPE"
-          ? "Chỉ hỗ trợ JPG/PNG."
-          : sendError
-            ? `Gửi thất bại: ${sendError}`
-            : null;
+  const sendErrorLabel = sendErrorText(sendError);
 
   return (
     <div
@@ -788,19 +1116,33 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         <div className="border-b border-[#eef0f2] px-3 pb-3 pt-3">
           <div className="mb-3 flex items-center justify-between px-1">
             <h1 className="text-[17px] font-semibold text-[#081c36]">Zalo OA</h1>
-            <button
-              type="button"
-              aria-pressed={unreadOnly}
-              title="Chỉ chưa đọc"
-              onClick={() => setUnreadOnly((v) => !v)}
-              className={`grid h-8 w-8 place-items-center rounded-lg ${
-                unreadOnly
-                  ? "bg-[var(--zd-blue)] text-white"
-                  : "text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)]"
-              }`}
-            >
-              <Filter className="h-4 w-4" aria-hidden />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title="Đồng bộ tin cũ"
+                disabled={historySyncing}
+                onClick={() => void startHistorySync("full")}
+                className="grid h-8 w-8 place-items-center rounded-lg text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${historySyncing ? "animate-spin" : ""}`}
+                  aria-hidden
+                />
+              </button>
+              <button
+                type="button"
+                aria-pressed={unreadOnly}
+                title="Chỉ chưa đọc"
+                onClick={() => setUnreadOnly((v) => !v)}
+                className={`grid h-8 w-8 place-items-center rounded-lg ${
+                  unreadOnly
+                    ? "bg-[var(--zd-blue)] text-white"
+                    : "text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)]"
+                }`}
+              >
+                <Filter className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
           </div>
           <label className="flex items-center gap-2 rounded-full bg-[#ebecf0] px-3 py-2 text-sm text-zinc-500">
             <Search className="h-4 w-4 shrink-0" aria-hidden />
@@ -823,6 +1165,25 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
             ) : null}
             {listLoading ? " · đang tải…" : ""}
           </p>
+          <p className="mt-1 px-1 text-[11px] text-zinc-500">
+            {historySyncing
+              ? historySyncPhase === "followers" && historySyncProgress?.total
+                ? `Đã kéo tin gần đây · đang quét người theo dõi ${historySyncProgress.processed}/${historySyncProgress.total}`
+                : historySyncPhase === "conversations" && historySyncProgress?.total
+                  ? `Đang đồng bộ hội thoại ${historySyncProgress.processed}/${historySyncProgress.total}`
+                  : "Đang đồng bộ tin mới từ Zalo API…"
+              : historySyncAt
+                ? `Đã đồng bộ ${formatVnTime(historySyncAt)}`
+                : "Chưa đồng bộ tin cũ"}
+            {historyCounts
+              ? ` · ${historyCounts.conversations} hội thoại · ${historyCounts.messages} tin`
+              : ""}
+          </p>
+          {historySyncError ? (
+            <p className="mt-1 px-1 text-[11px] text-amber-800">
+              Đồng bộ tin cũ chưa xong: {historySyncError}
+            </p>
+          ) : null}
           {socketStatus === "offline" && zalo.authorized ? (
             <p className="mt-1 px-1 text-[11px] text-amber-800">
               Realtime chưa gắn — inbox vẫn cập nhật qua poll (cần{" "}
@@ -967,15 +1328,15 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
               </div>
               <button
                 type="button"
-                title="Thông tin khách"
-                onClick={() => setInfoOpen((v) => !v)}
-                className={`grid h-9 w-9 place-items-center rounded-lg @min-[1050px]:hidden ${
+                title="Thông tin hội thoại"
+                onClick={() => setInfoPref(!infoOpen)}
+                className={`grid h-9 w-9 place-items-center rounded-lg hover:bg-[#f0f2f5] ${
                   infoOpen
                     ? "bg-[var(--zd-blue-soft)] text-[var(--zd-blue)]"
-                    : "text-zinc-600 hover:bg-[#f0f2f5]"
+                    : "text-zinc-600"
                 }`}
               >
-                <Info className="h-4 w-4" aria-hidden />
+                <PanelRight className="h-5 w-5" aria-hidden />
               </button>
             </header>
 
@@ -983,7 +1344,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
               {dragOver ? (
                 <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-[var(--zd-blue)]/10 backdrop-blur-[1px]">
                   <p className="rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[var(--zd-blue)] shadow-sm">
-                    Thả ảnh JPG/PNG (≤1MB) để gửi
+                    Thả ảnh JPG/PNG/GIF hoặc file PDF/DOC/CSV để gửi
                   </p>
                 </div>
               ) : null}
@@ -1065,41 +1426,53 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                           {msg.agentName}
                         </p>
                       ) : null}
-                      {msg.mediaUrl &&
-                      (msg.mediaType === "sticker" ||
-                        msg.mediaType === "image") ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={msg.mediaUrl}
-                          alt={msg.text || msg.mediaType || "media"}
-                          className={`rounded-lg object-contain ${
-                            msg.mediaType === "sticker"
-                              ? "max-h-32 max-w-[8rem]"
-                              : "max-h-56 max-w-full"
-                          }`}
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : msg.mediaType === "image" && !msg.mediaUrl ? (
-                        <p className="inline-flex items-center gap-1 text-[13px] text-zinc-600">
-                          <ImagePlus className="h-3.5 w-3.5" aria-hidden />
-                          {msg.text || "[Ảnh]"}
+                      <ZaloOaMessageBody msg={msg} />
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <p className="text-[10px] tabular-nums text-zinc-400">
+                          {formatVnTime(msg.at)}
+                          {fromAgent && msg.seenAt
+                            ? " · Đã xem"
+                            : fromAgent && msg.deliveredAt
+                              ? " · Đã nhận"
+                              : ""}
                         </p>
-                      ) : (
-                        <p className="whitespace-pre-wrap leading-relaxed">
-                          {msg.text}
-                        </p>
-                      )}
-                      {msg.mediaUrl &&
-                      msg.text &&
-                      msg.text !== "[Ảnh]" &&
-                      msg.mediaType !== "sticker" ? (
-                        <p className="mt-1 text-[12px] text-zinc-600">
-                          {msg.text}
-                        </p>
+                        {canReplyCs && msg.zaloMsgId ? (
+                          <span className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              title="Trả lời"
+                              onClick={() => setQuoteMsg(msg)}
+                              className="grid h-6 w-6 place-items-center rounded text-zinc-400 hover:bg-black/5"
+                            >
+                              <Reply className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Cảm xúc"
+                              onClick={() =>
+                                setReactFor((cur) => (cur === msg.id ? null : msg.id))
+                              }
+                              className="grid h-6 w-6 place-items-center rounded text-zinc-400 hover:bg-black/5"
+                            >
+                              <Smile className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                        ) : null}
+                      </div>
+                      {reactFor === msg.id ? (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {OA_REACT_ICONS.map((icon) => (
+                            <button
+                              key={icon}
+                              type="button"
+                              onClick={() => void sendReaction(msg.id, icon)}
+                              className="rounded-full bg-white px-1.5 py-0.5 text-[12px] shadow-sm"
+                            >
+                              {OA_REACT_LABEL[icon] || icon}
+                            </button>
+                          ))}
+                        </div>
                       ) : null}
-                      <p className="mt-1 text-[10px] tabular-nums text-zinc-400">
-                        {formatVnTime(msg.at)}
-                      </p>
                     </div>
                   </div>
                   </Fragment>
@@ -1108,98 +1481,236 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
               <div ref={messagesEndRef} />
             </div>
 
-            <footer className="border-t border-[#eef0f2] bg-white px-3 py-2.5">
+            <footer className="border-t border-[#eef0f2] bg-white">
               {!zalo.authorized ? (
-                <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
+                <p className="flex items-center gap-1.5 px-3 pt-2 text-[11px] font-medium text-amber-800">
                   <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   Cần ủy quyền OA để gửi tin.
                 </p>
               ) : null}
               {sendErrorLabel ? (
-                <p className="mb-2 text-[11px] font-medium text-rose-700">
+                <p className="px-3 pt-2 text-[11px] font-medium text-rose-700">
                   {sendErrorLabel}
                 </p>
               ) : null}
-              {pendingImage ? (
-                <div className="mb-2 flex items-center gap-2 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={pendingImage.url}
-                    alt="Xem trước"
-                    className="h-14 w-14 rounded-lg object-cover"
-                  />
-                  <div className="min-w-0 flex-1 text-[12px] text-zinc-600">
-                    <p className="truncate font-medium text-[#081c36]">
-                      {pendingImage.file.name}
-                    </p>
-                    <p>
-                      {(pendingImage.file.size / 1024).toFixed(0)} KB · JPG/PNG
-                    </p>
-                  </div>
+              {!csWindowOpen ? (
+                <p className="px-3 pt-2 text-[11px] font-medium text-amber-800">
+                  Hết cửa sổ tư vấn 48 giờ. Chỉ gửi được mẫu ZBS
+                  {convInfo?.zns.available ? " hoặc ZNS" : ""}.
+                </p>
+              ) : null}
+              {quoteMsg ? (
+                <div className="mx-3 mt-2 flex items-center gap-2 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] px-2 py-1.5">
+                  <Reply className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <p className="min-w-0 flex-1 truncate text-[12px] text-zinc-600">
+                    {quoteMsg.text}
+                  </p>
                   <button
                     type="button"
-                    onClick={clearPendingImage}
-                    className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white"
-                    aria-label="Bỏ ảnh"
+                    onClick={() => setQuoteMsg(null)}
+                    className="grid h-7 w-7 place-items-center rounded-lg hover:bg-white"
+                    aria-label="Bỏ trích dẫn"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
               ) : null}
-              <form
-                className="flex items-end gap-2"
-                onSubmit={(e) => void onSend(e)}
-                noValidate
-              >
+              {pendingMedia ? (
+                <div className="mx-3 mt-2 flex items-center gap-2 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-2">
+                  {pendingMedia.url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={pendingMedia.url}
+                      alt="Xem trước"
+                      className="h-14 w-14 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <span className="grid h-14 w-14 place-items-center rounded-lg bg-white text-[11px] text-zinc-500">
+                      FILE
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1 text-[12px] text-zinc-600">
+                    <p className="truncate font-medium text-[#081c36]">
+                      {pendingMedia.file.name}
+                    </p>
+                    <p>
+                      {(pendingMedia.file.size / 1024).toFixed(0)} KB ·{" "}
+                      {pendingMedia.kind === "file"
+                        ? "PDF/DOC/CSV"
+                        : pendingMedia.kind === "gif"
+                          ? "GIF ≤5MB"
+                          : "JPG/PNG ≤1MB"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearPendingMedia}
+                    className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white"
+                    aria-label="Bỏ tệp"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : null}
+              {stickerOpen && canReplyCs ? (
+                <ZaloOaStickerPanel
+                  recent={recentStickers}
+                  onPick={(id) => void sendSticker(id)}
+                />
+              ) : null}
+              {templateMode && selectedId ? (
+                <ZaloOaTemplateForms
+                  mode={templateMode}
+                  conversationId={selectedId}
+                  templates={oaAccount?.templates || []}
+                  phone={convInfo?.phone}
+                  sending={sending}
+                  onClose={() => setTemplateMode(null)}
+                  onError={setSendError}
+                  onSent={() => {
+                    setTemplateMode(null);
+                    if (selectedId) {
+                      void loadThread(selectedId, { silent: true, markRead: false });
+                    }
+                  }}
+                />
+              ) : null}
+              <form onSubmit={(e) => void onSend(e)} noValidate>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/jpg"
+                  accept="image/jpeg,image/png,image/jpg,image/gif"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) setImageFile(f);
+                    if (f) setMediaFile(f);
                     e.target.value = "";
                   }}
                 />
-                <button
-                  type="button"
-                  disabled={!canReply || sending}
-                  title="Đính kèm ảnh (≤1MB)"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-50"
-                >
-                  <Paperclip className="h-5 w-5" aria-hidden />
-                </button>
-                <textarea
-                  rows={1}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={onComposerKeyDown}
-                  onPaste={onPaste}
-                  placeholder={
-                    !canSend ? "Bạn không có quyền gửi tin nhắn" : canReply ? "Nhập tin nhắn…" : "Chờ kết nối OA…"
-                  }
-                  disabled={!canReply || sending}
-                  maxLength={2000}
-                  className="max-h-28 min-h-[2.5rem] min-w-0 flex-1 resize-none rounded-2xl bg-[#ebecf0] px-3 py-2.5 text-[14px] text-[#081c36] outline-none disabled:opacity-60"
+                <input
+                  ref={docInputRef}
+                  type="file"
+                  accept=".pdf,.doc,.docx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setMediaFile(f);
+                    e.target.value = "";
+                  }}
                 />
-                <button
-                  type="submit"
-                  disabled={
-                    !canReply ||
-                    sending ||
-                    (!draft.trim() && !pendingImage)
-                  }
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--zd-blue)] text-white disabled:opacity-50"
-                  aria-label="Gửi"
-                >
-                  {sending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" aria-hidden />
-                  )}
-                </button>
+                <div className="flex h-9 items-center gap-0 px-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!canReplyCs || sending}
+                    title="Sticker"
+                    onClick={() => setStickerOpen((v) => !v)}
+                    className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
+                  >
+                    <Smile className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canReplyCs || sending}
+                    title="Gửi ảnh JPG/PNG/GIF"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
+                  >
+                    <ImageIcon className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canReplyCs || sending}
+                    title="Đính kèm PDF/DOC/CSV (≤5MB)"
+                    onClick={() => docInputRef.current?.click()}
+                    className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
+                  >
+                    <Paperclip className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canReplyCs || sending}
+                    title="Xin thông tin khách"
+                    onClick={() =>
+                      setTemplateMode((cur) =>
+                        cur === "request_user_info" ? null : "request_user_info",
+                      )
+                    }
+                    className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
+                  >
+                    <UserRound className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canReplyCs || sending}
+                    title="Tin danh sách"
+                    onClick={() =>
+                      setTemplateMode((cur) => (cur === "list" ? null : "list"))
+                    }
+                    className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
+                  >
+                    <LayoutList className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canReply || sending}
+                    onClick={() =>
+                      setTemplateMode((cur) => (cur === "zbs" ? null : "zbs"))
+                    }
+                    className="ml-1 rounded-full bg-[var(--zd-blue)] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                  >
+                    Gửi ZBS
+                  </button>
+                  {convInfo?.zns.available ? (
+                    <button
+                      type="button"
+                      disabled={!canReply || sending}
+                      onClick={() =>
+                        setTemplateMode((cur) => (cur === "zns" ? null : "zns"))
+                      }
+                      className="ml-1 rounded-full bg-amber-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                    >
+                      Gửi ZNS
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex items-end gap-1 px-3 pb-2 pt-0.5">
+                  <textarea
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={onComposerKeyDown}
+                    onPaste={onPaste}
+                    placeholder={
+                      !canSend
+                        ? "Bạn không có quyền gửi tin nhắn"
+                        : !csWindowOpen
+                          ? "Hết 48 giờ — dùng mẫu ZBS"
+                          : canReply
+                            ? `Nhập tin nhắn tới ${selected.customerName}`
+                            : "Chờ kết nối OA…"
+                    }
+                    disabled={!canReplyCs || sending}
+                    maxLength={2000}
+                    className="max-h-36 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-[1.45] text-[#081c36] outline-none placeholder:text-[#8a94a6] disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      !canReplyCs ||
+                      sending ||
+                      (!draft.trim() && !pendingMedia)
+                    }
+                    className="mb-0.5 grid h-8 w-8 place-items-center rounded-full text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-40"
+                    aria-label="Gửi"
+                    title="Gửi"
+                  >
+                    {sending ? (
+                      <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                    ) : (
+                      <Send className="h-[18px] w-[18px]" aria-hidden />
+                    )}
+                  </button>
+                </div>
               </form>
             </footer>
           </>
@@ -1221,20 +1732,27 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
         )}
       </section>
 
-      <aside
-        className="hidden w-[300px] shrink-0 flex-col border-l border-[#e5e7eb] bg-white @min-[1050px]:flex"
-      >
-        <ZaloOaInfoPanel
-          customerName={selected?.customerName ?? null}
-          avatarUrl={selected?.avatarUrl ?? null}
-          userId={selected?.userId ?? null}
-          oaName={activeOa.oaName}
-          oaId={zalo.oaId || activeOa.externalOaId}
-          authorized={zalo.authorized}
-          refreshing={profileRefreshing}
-          onRefreshProfile={() => void refreshProfile()}
-        />
-      </aside>
+      {infoOpen ? (
+        <aside className="absolute inset-y-0 right-0 z-20 hidden w-[300px] shrink-0 flex-col overflow-hidden border-l border-[#e5e7eb] bg-white @min-[1050px]:static @min-[1050px]:flex">
+          <ZaloOaInfoPanel
+            conversationId={selected?.id ?? null}
+            customerName={selected?.customerName ?? null}
+            avatarUrl={selected?.avatarUrl ?? null}
+            userId={selected?.userId ?? null}
+            oaName={activeOa.oaName}
+            oaId={zalo.oaId || activeOa.externalOaId}
+            authorized={zalo.authorized}
+            canEdit={canSend}
+            refreshing={profileRefreshing}
+            messages={threadMessages}
+            info={convInfo}
+            oaAccount={oaAccount}
+            onInfoChange={setConvInfo}
+            onRefreshProfile={() => void refreshProfile()}
+            onClose={() => setInfoPref(false)}
+          />
+        </aside>
+      ) : null}
 
       {infoOpen && selected ? (
         <div className="absolute inset-0 z-40 @min-[1050px]:hidden">
@@ -1242,28 +1760,25 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
             type="button"
             className="absolute inset-0 bg-black/30"
             aria-label="Đóng"
-            onClick={() => setInfoOpen(false)}
+            onClick={() => setInfoPref(false)}
           />
-          <div className="absolute inset-y-0 right-0 flex w-[min(100%,320px)] flex-col overflow-y-auto bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#eef0f2] px-3 py-2">
-              <p className="text-sm font-semibold text-[#081c36]">Khách hàng</p>
-              <button
-                type="button"
-                onClick={() => setInfoOpen(false)}
-                className="grid h-8 w-8 place-items-center rounded-lg hover:bg-[#f0f2f5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          <div className="absolute inset-y-0 right-0 flex w-[min(100%,320px)] flex-col overflow-hidden bg-white shadow-xl">
             <ZaloOaInfoPanel
+              conversationId={selected.id}
               customerName={selected.customerName}
               avatarUrl={selected.avatarUrl ?? null}
               userId={selected.userId ?? null}
               oaName={activeOa.oaName}
               oaId={zalo.oaId || activeOa.externalOaId}
               authorized={zalo.authorized}
+              canEdit={canSend}
               refreshing={profileRefreshing}
+              messages={threadMessages}
+              info={convInfo}
+              oaAccount={oaAccount}
+              onInfoChange={setConvInfo}
               onRefreshProfile={() => void refreshProfile()}
+              onClose={() => setInfoPref(false)}
             />
           </div>
         </div>
@@ -1312,6 +1827,19 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   ? `App ${zalo.appId} · OA ${zalo.oaId}`
                   : "Thiếu ZALO_APP_ID / ZALO_APP_SECRET / ZALO_OA_ID."}
               </p>
+              {oaAccount?.oa ? (
+                <p className="text-[12px] text-zinc-500">
+                  {typeof oaAccount.oa.name === "string"
+                    ? oaAccount.oa.name
+                    : "OA"}
+                  {typeof oaAccount.oa.num_follower === "number"
+                    ? ` · ${oaAccount.oa.num_follower} người quan tâm`
+                    : ""}
+                  {typeof oaAccount.oa.package_name === "string"
+                    ? ` · ${oaAccount.oa.package_name}`
+                    : ""}
+                </p>
+              ) : null}
               <div className="flex flex-col gap-2">
                 {zalo.configured ? (
                   <a

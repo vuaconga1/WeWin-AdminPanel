@@ -13,7 +13,6 @@ import {
   LayoutGrid,
   Percent,
 } from "lucide-react";
-import { FastbotsChats } from "@/components/fastbots-chats";
 import { PanelTopbar } from "@/components/panel-topbar";
 import type {
   DashboardOverview,
@@ -25,7 +24,7 @@ import { CAMBRIDGE_PLACEMENT_ADMIN_HREF } from "@/lib/products";
 const DASHBOARD_CACHE_KEY = "/api/dashboard";
 const DASHBOARD_TTL_MS = 45_000;
 
-type HubSection = "placement" | "chats" | "sale-pipeline" | "working-schedule";
+type HubSection = "placement" | "sale-pipeline" | "working-schedule";
 type PlatformCategory = "exam" | "practice" | "games";
 
 type PlatformDef = {
@@ -376,7 +375,6 @@ export function HubHome({ allowed, pages, teachingOnly }: {
 
   const tabs = [
     { id: "placement", label: "Tổng quan" },
-    { id: "chats", label: "Chat History" },
     { id: "sale-pipeline", label: "Sale Pipeline" },
     { id: "working-schedule", label: "Lịch làm việc" },
   ].filter(item => allowed.includes(item.id) && !(teachingOnly && item.id === "working-schedule"));
@@ -467,8 +465,6 @@ export function HubHome({ allowed, pages, teachingOnly }: {
         key={refreshKey}
         className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-5 sm:p-6"
       >
-        {!teachingOnly && section === "chats" ? <FastbotsChats hideHero /> : null}
-
         {section === "sale-pipeline" ? (
           <section className="overflow-hidden rounded-xl border border-wewin-border bg-white shadow-sm">
             <iframe

@@ -12,6 +12,7 @@ import {
   ZALO_SOCKET_PATH,
   type ZaloConversationListItemDto,
   type ZaloMessageNewPayload,
+  type ZaloMessageUpdatedPayload,
   type ZaloProfileUpdatedPayload,
 } from "@/lib/zalo/realtime-events";
 
@@ -73,6 +74,17 @@ export function publishMessageNew(payload: ZaloMessageNewPayload): void {
     return;
   }
   publish(ZALO_SOCKET_EVENTS.messageNew, payload);
+}
+
+export function publishMessageUpdated(
+  payload: ZaloMessageUpdatedPayload,
+): void {
+  const io = getGlobalIo();
+  if (!io) {
+    warnMissingIo(ZALO_SOCKET_EVENTS.messageUpdated);
+    return;
+  }
+  publish(ZALO_SOCKET_EVENTS.messageUpdated, payload);
 }
 
 export function publishProfileUpdated(

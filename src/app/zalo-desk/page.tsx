@@ -8,5 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function ZaloDeskPage() {
   const user = await requirePanelPage("/zalo");
   redirect(canSee(user, "zalo.xvnt") ? "/zalo?tab=xvnt"
-    : canSee(user, "zalo.ntl") ? "/zalo?tab=ntl" : "/zalo?tab=oa");
+    : canSee(user, "zalo.ntl") ? "/zalo?tab=ntl"
+    : canSee(user, "zalo.personal") ? "/zalo?tab=personal"
+    : "/zalo?tab=oa");
 }

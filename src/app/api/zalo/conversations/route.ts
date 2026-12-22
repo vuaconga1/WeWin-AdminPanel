@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonResponse } from "@/lib/server-timing";
 import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
 import { zaloConversationsQuerySchema } from "@/lib/zalo/schemas";
+import { getOaHistorySyncStatus } from "@/lib/zalo/history-sync";
 import {
   listZaloConversations,
   scheduleConversationProfileBackfill,
@@ -28,7 +29,10 @@ export async function GET(request: Request) {
     );
   }
 
-  const conversations = await listZaloConversations(parsed.data);
+  const [conversations, sync] = await Promise.all([
+    listZaloConversations(parsed.data),
+    getOaHistorySyncStatus(),
+  ]);
   scheduleConversationProfileBackfill(conversations);
-  return jsonResponse({ ok: true, conversations }, started, { headers: NO_STORE });
+  return jsonResponse({ ok: true, conversations, sync }, started, { headers: NO_STORE });
 }

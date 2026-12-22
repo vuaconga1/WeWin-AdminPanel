@@ -5,14 +5,16 @@ import { HubHome } from "@/components/hub-home";
 import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import { tabsFor } from "@/lib/page-access";
+import { canSee, tabsFor } from "@/lib/page-access";
 import { isTeachingRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage({searchParams}: { searchParams: Promise<{tab?: string}> }) {
   const user = await requirePanelPage("/");
-  if (isTeachingRole(user.role) && (await searchParams).tab === "working-schedule") redirect("/working-schedule");
+  const tab = (await searchParams).tab;
+  if (isTeachingRole(user.role) && tab === "working-schedule") redirect("/working-schedule");
+  if (tab === "chats" && canSee(user, "zalo.history")) redirect("/zalo?tab=history");
   const products = listProducts();
   const allowed = tabsFor(user, "home");
   return (

@@ -6,9 +6,12 @@ import {
   recordAuthEvent,
   userAgentFromRequest,
 } from "@/lib/auth-events";
+import { loadViewer } from "@/lib/admin-users/page-permissions";
 import { prisma } from "@/lib/db";
 import { issueLocalSession } from "@/lib/issue-session";
+import { canSee } from "@/lib/page-access";
 import { isPanelRole } from "@/lib/session";
+import { scheduleOaHistorySync } from "@/lib/zalo/history-sync";
 
 export const runtime = "nodejs";
 
@@ -121,6 +124,16 @@ export async function POST(request: Request) {
     ip,
     userAgent,
   });
+
+  void loadViewer(user.id)
+    .then((viewer) => {
+      if (viewer && canSee(viewer, "zalo.oa")) {
+        scheduleOaHistorySync("login");
+      }
+    })
+    .catch(() => {
+      /* login must not fail if OA history sync cannot start */
+    });
 
   return NextResponse.json(
     {

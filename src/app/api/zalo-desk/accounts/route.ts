@@ -5,6 +5,8 @@ import {
   canCreateZaloDeskAccount,
   listAccessibleAccountIds,
 } from "@/lib/zalo-desk/access";
+import { canWrite } from "@/lib/page-access";
+import { PERSONAL_DESK_LABEL } from "@/lib/zalo-desk/branch-slot";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { createAccountBodySchema } from "@/lib/zalo-desk/schemas";
 import { ensureRestoreStarted } from "@/lib/zalo-desk/session-manager";
@@ -27,10 +29,6 @@ export async function GET() {
 export async function POST(request: Request) {
   const auth = await requireZaloDeskApi("create");
   if (!auth.ok) return auth.response;
-  if (!canCreateZaloDeskAccount(auth.user.role)) {
-    return jsonError("ZALO_DESK_CREATE_FORBIDDEN", 403);
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -41,14 +39,25 @@ export async function POST(request: Request) {
   if (!parsed.success) return jsonError("INVALID_BODY", 400);
 
   const label = parsed.data.label ?? "Zalo nick";
-  if (!(canSee(auth.user, "zalo.ntl") && canSee(auth.user, "zalo.xvnt")) &&
-      (!["NTL", "XVNT"].includes(label) || !canSee(auth.user, "zalo." + label.toLowerCase()))) {
-    return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);
+  const personal = label === PERSONAL_DESK_LABEL;
+  if (personal) {
+    if (!canWrite(auth.user, "zalo.personal", "create")) {
+      return jsonError("ZALO_DESK_CREATE_FORBIDDEN", 403);
+    }
+  } else {
+    if (!canCreateZaloDeskAccount(auth.user.role)) {
+      return jsonError("ZALO_DESK_CREATE_FORBIDDEN", 403);
+    }
+    if (!(canSee(auth.user, "zalo.ntl") && canSee(auth.user, "zalo.xvnt")) &&
+        (!["NTL", "XVNT"].includes(label) || !canSee(auth.user, "zalo." + label.toLowerCase()))) {
+      return jsonError("ZALO_DESK_ACCOUNT_FORBIDDEN", 403);
+    }
   }
   const row = await prisma.zaloDeskAccount.create({
     data: {
-      label,
+      label: personal ? PERSONAL_DESK_LABEL : label,
       createdById: auth.user.id,
+      ownerUserId: personal ? auth.user.id : null,
     },
     select: leanAccountSelect,
   });

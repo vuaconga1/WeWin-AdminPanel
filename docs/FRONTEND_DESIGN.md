@@ -129,7 +129,7 @@ Luôn hỗ trợ tiếng Việt (font đã load subset `vietnamese`).
 Tên người dùng trong bảng Tài khoản là liên kết đến trang Phân quyền. Bảng checkbox Xem, Tạo, Sửa, Xóa theo trang và tab, có trạng thái chọn một phần, số mục đã chọn, nhãn Cấp thêm và biểu tượng khóa. Chọn Xem trước quyền ghi, dấu — chỉ thao tác không áp dụng. Mọi vai trò có nút tạo dự án/công việc khi quyền Tạo được bật, không phụ thuộc trưởng nhóm. Nút Mặc định theo vai trò chỉ thay đổi bản nháp. Cần bấm Lưu phân quyền để áp dụng. Sidebar và tab lấy quyền hiệu lực từ máy chủ. Ẩn nhóm trống và chuyển tab bị khóa về tab được phép đầu tiên.
 
 Với `TEACHER` / `TA`, nav mặc định chỉ gồm **Tổng quan → Lớp của tôi → Lịch làm việc → Workspace → IT Tickets**
-(cả desktop và mobile). Tổng quan là dashboard `/?tab=placement` (không có tab Chat History, thẻ nền tảng không link); Workspace có Dự án và Công việc theo mặc định, thông báo việc được giao cần quyền Công việc của tôi. Đổi mật khẩu, ảnh đại diện và
+(cả desktop và mobile). Tổng quan là dashboard `/?tab=placement` (Chat History nằm ở trang Chat `/zalo?tab=history`, thẻ nền tảng không link); Workspace có Dự án và Công việc theo mặc định, thông báo việc được giao cần quyền Công việc của tôi. Đổi mật khẩu, ảnh đại diện và
 đăng xuất vẫn dùng chung shell.
 
 1. Avatar initials (circle navy) + tên + badge `Admin`

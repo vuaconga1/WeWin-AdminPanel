@@ -65,8 +65,9 @@ async function sumZaloOaUnread(): Promise<number> {
 /** Desk unread scoped to nicks the user may operate (ADMIN = all). */
 async function sumZaloDeskUnread(user: SessionUser): Promise<number> {
   const access = await listAccessibleAccountIds(user);
+  const accountIds = access === "all" ? [] : access;
   const agg = await prisma.zaloDeskConversation.aggregate({
-    where: access === "all" ? undefined : { accountId: { in: access } },
+    where: { accountId: { in: accountIds } },
     _sum: { unreadCount: true },
   });
   return agg._sum.unreadCount ?? 0;

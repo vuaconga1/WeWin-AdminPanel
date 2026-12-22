@@ -69,6 +69,20 @@ export const PRIORITY_LABEL: Record<TicketPriorityValue, string> = {
   urgent: "Khẩn cấp",
 };
 
+/** Tailwind classes for bug-ticket row backgrounds by priority. */
+export const PRIORITY_ROW_TONE: Record<TicketPriorityValue, string> = {
+  normal: "bg-sky-50 hover:bg-sky-100/80",
+  high: "bg-pink-50 hover:bg-pink-100/80",
+  urgent: "bg-red-200 hover:bg-red-300/90",
+};
+
+/** Swatch colors for the priority legend. */
+export const PRIORITY_SWATCH: Record<TicketPriorityValue, string> = {
+  normal: "bg-sky-200",
+  high: "bg-pink-300",
+  urgent: "bg-red-500",
+};
+
 /** Statuses that must carry a resolution note (set by IT). */
 export const STATUSES_NEED_NOTE: readonly TicketStatusValue[] = [
   "review",

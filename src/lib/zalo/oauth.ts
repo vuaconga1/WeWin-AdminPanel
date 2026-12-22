@@ -198,6 +198,21 @@ export async function getStoredAccessToken(): Promise<string | null> {
 
 const ACCESS_TOKEN_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Local/dev must not refresh OA tokens copied from production.
+ * Zalo rotates the refresh token, which would disconnect the live VPS OA.
+ */
+function allowOaTokenRefresh(): boolean {
+  if (process.env.NODE_ENV !== "production") return false;
+  try {
+    const url = new URL(process.env.DATABASE_URL || "");
+    if (url.port === "5433") return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /** Return a usable OA access token, refreshing when near expiry. */
 export async function getValidAccessToken(): Promise<string | null> {
   const row = await prisma.zaloOaCredential.findUnique({
@@ -206,7 +221,10 @@ export async function getValidAccessToken(): Promise<string | null> {
   if (!row) return null;
 
   try {
-    if (row.accessTokenExpiresAt.getTime() > Date.now() + ACCESS_TOKEN_SKEW_MS) {
+    if (
+      !allowOaTokenRefresh() ||
+      row.accessTokenExpiresAt.getTime() > Date.now() + ACCESS_TOKEN_SKEW_MS
+    ) {
       return decryptSecret(row.accessTokenEncrypted);
     }
 

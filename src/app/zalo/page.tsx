@@ -1,4 +1,4 @@
-import { canSee } from "@/lib/page-access";
+import { canSee, canWrite } from "@/lib/page-access";
 import nextDynamic from "next/dynamic";
 import { Suspense } from "react";
 import { AdminShell } from "@/components/admin-shell";
@@ -6,9 +6,6 @@ import { PanelLoadingFallback } from "@/components/loading-fallback";
 import { ZaloHubTabs } from "@/components/zalo/zalo-hub-tabs";
 import { listProducts } from "@/lib/products";
 import { requirePanelPage } from "@/lib/require-admin-page";
-import {
-  canAccessZaloPersonalDesk,
-} from "@/lib/zalo-desk/access";
 import { parseZaloHubTab } from "@/lib/zalo-desk/branch-slot";
 import { getZaloEnvConfig } from "@/lib/zalo/config";
 import {
@@ -25,7 +22,7 @@ const ZaloHub = nextDynamic(
     import("@/components/zalo/zalo-hub").then((m) => ({
       default: m.ZaloHub,
     })),
-  { loading: () => <PanelLoadingFallback label="Đang tải Zalo…" /> },
+  { loading: () => <PanelLoadingFallback label="Đang tải Chat…" /> },
 );
 
 type PageProps = {
@@ -50,9 +47,22 @@ export default async function ZaloPage({ searchParams }: PageProps) {
   const ntl = canSee(user, "zalo.ntl");
   const campus = xvnt && ntl ? null : xvnt ? "XVNT" : ntl ? "NTL" : null;
   const canCampus = xvnt || ntl;
-  const canPersonalDesk = canAccessZaloPersonalDesk(user.role);
+  const canPersonalDesk = canSee(user, "zalo.personal");
+  const canMessenger = canSee(user, "zalo.messenger");
+  const canHistory = canSee(user, "zalo.history");
+  const canAddAccount =
+    user.role === "ADMIN" ||
+    canWrite(user, "zalo.personal", "create") ||
+    canWrite(user, "zalo.messenger", "create");
   const sp = await searchParams;
-  const initialTab = parseZaloHubTab(sp.tab, { canOa, canCampus, campus, canPersonalDesk });
+  const initialTab = parseZaloHubTab(sp.tab, {
+    canOa,
+    canCampus,
+    campus,
+    canPersonalDesk,
+    canMessenger,
+    canHistory,
+  });
 
   return (
     <AdminShell
@@ -67,13 +77,16 @@ export default async function ZaloPage({ searchParams }: PageProps) {
             canCampus={canCampus}
             campus={campus}
             canPersonalDesk={canPersonalDesk}
+            canMessenger={canMessenger}
+            canHistory={canHistory}
+            canAddAccount={canAddAccount}
             initialTab={initialTab}
           />
         </Suspense>
       }
     >
       <Suspense
-        fallback={<PanelLoadingFallback label="Đang tải Zalo…" />}
+        fallback={<PanelLoadingFallback label="Đang tải Chat…" />}
       >
         <ZaloHub
           zalo={zalo}
@@ -83,6 +96,8 @@ export default async function ZaloPage({ searchParams }: PageProps) {
           canCampus={canCampus}
           campus={campus}
           canPersonalDesk={canPersonalDesk}
+          canMessenger={canMessenger}
+          canHistory={canHistory}
           userRole={user.role}
           initialTab={initialTab}
         />

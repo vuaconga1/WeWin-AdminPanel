@@ -1,18 +1,29 @@
 import { NextResponse } from "next/server";
-import { NO_STORE, requireZaloApi } from "@/lib/zalo/http";
+import { NO_STORE, requireZaloApi, zaloSendErrorStatus } from "@/lib/zalo/http";
 import {
   zaloConversationIdSchema,
   zaloSendMediaMetaSchema,
 } from "@/lib/zalo/schemas";
 import {
   sendZaloImage,
+  ZALO_OA_FILE_MAX_BYTES,
+  ZALO_OA_GIF_MAX_BYTES,
   ZALO_OA_IMAGE_MAX_BYTES,
 } from "@/lib/zalo/store";
+import { sendZaloFile, sendZaloGif } from "@/lib/zalo/oa-send";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+function agentName(user: {
+  fullName?: string | null;
+  username?: string | null;
+  email?: string | null;
+}) {
+  return user.fullName || user.username || user.email || "Admin";
+}
 
 export async function POST(request: Request, ctx: Ctx) {
   const auth = await requireZaloApi("create");
@@ -49,9 +60,31 @@ export async function POST(request: Request, ctx: Ctx) {
       { status: 400, headers: NO_STORE },
     );
   }
-  if (file.size > ZALO_OA_IMAGE_MAX_BYTES) {
+
+  const mime = (file.type || "").toLowerCase();
+  const name = file.name || "file";
+  const isGif = mime === "image/gif" || name.toLowerCase().endsWith(".gif");
+  const isImage =
+    mime === "image/jpeg" ||
+    mime === "image/jpg" ||
+    mime === "image/png" ||
+    /\.(jpe?g|png)$/i.test(name);
+
+  if (isImage && file.size > ZALO_OA_IMAGE_MAX_BYTES) {
     return NextResponse.json(
       { code: "IMAGE_TOO_LARGE" },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  if (isGif && file.size > ZALO_OA_GIF_MAX_BYTES) {
+    return NextResponse.json(
+      { code: "GIF_TOO_LARGE" },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  if (!isImage && !isGif && file.size > ZALO_OA_FILE_MAX_BYTES) {
+    return NextResponse.json(
+      { code: "FILE_TOO_LARGE" },
       { status: 400, headers: NO_STORE },
     );
   }
@@ -68,32 +101,39 @@ export async function POST(request: Request, ctx: Ctx) {
 
   try {
     const bytes = Buffer.from(await file.arrayBuffer());
-    const result = await sendZaloImage({
+    const common = {
       conversationId: idParsed.data,
       bytes,
-      mimeType: file.type || "image/jpeg",
-      filename: file.name || "image.jpg",
-      caption: metaParsed.data.caption,
       agentUserId: auth.user.id,
-      agentName:
-        auth.user.fullName || auth.user.username || auth.user.email || "Admin",
-    });
+      agentName: agentName(auth.user),
+    };
+    const result = isGif
+      ? await sendZaloGif({
+          ...common,
+          filename: name || "image.gif",
+          caption: metaParsed.data.caption,
+        })
+      : isImage
+        ? await sendZaloImage({
+            ...common,
+            mimeType: file.type || "image/jpeg",
+            filename: name || "image.jpg",
+            caption: metaParsed.data.caption,
+          })
+        : await sendZaloFile({
+            ...common,
+            mimeType: file.type || "application/octet-stream",
+            filename: name,
+          });
     return NextResponse.json(
       { ok: true, message: result.message, conversation: result.conversation },
       { headers: NO_STORE },
     );
   } catch (err) {
     const code = err instanceof Error ? err.message : "SEND_FAILED";
-    const status =
-      code === "CONVERSATION_NOT_FOUND"
-        ? 404
-        : code === "ZALO_NOT_AUTHORIZED"
-          ? 503
-          : code === "INVALID_IMAGE_TYPE" ||
-              code === "EMPTY_FILE" ||
-              code === "IMAGE_TOO_LARGE"
-            ? 400
-            : 502;
-    return NextResponse.json({ code }, { status, headers: NO_STORE });
+    return NextResponse.json(
+      { code },
+      { status: zaloSendErrorStatus(code), headers: NO_STORE },
+    );
   }
 }
