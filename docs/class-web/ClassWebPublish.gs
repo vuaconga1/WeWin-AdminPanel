@@ -1,5 +1,7 @@
 // One immutable publication. Never call a legacy whole-class sender on a filtered roster.
 function cwVerifiedMember_(ctx, c, branch, code, day) {
+  // Follow the shared _ProfileMembershipGate switch identically to WeWINLIB.
+  if (ctx.disabled) return true;
   const check = PROFILE_SEND_check_(ctx, {
     studentCode: code,
     profileFileId: c.profileId,
@@ -49,7 +51,6 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
   );
   const zalo = SpreadsheetApp.openById(cfg.get("ZALO_ID")),
     ctx = PROFILE_SEND_load_(zalo);
-  cwCheck_(!ctx.disabled, "Chưa xác minh được ghi danh.");
   const selected = new Set(f.summary.included);
   const queueBranch = cfg.get("BRANCH_CODE") || (cfg.branch === "NTL" ? "WeWIN01" : "XVNT");
   cwCheck_(
@@ -167,8 +168,7 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
     const fresh = cwValidate_(cfg, job).c;
     const membership = PROFILE_SEND_load_(zalo);
     cwCheck_(
-      !membership.disabled &&
-        fresh.name === c.name &&
+      fresh.name === c.name &&
         pending.every((r) => {
           const s = fresh.students.get(cwKey_(r.studentId));
           return (

@@ -903,3 +903,62 @@ test("cwPublish_ matches Master class name with teacher suffix against WeWINLIB 
   assert.ok(out.deliveries.some((d) => d.channel === "PORTAL" && d.state === "DONE"));
   assert.ok(out.deliveries.some((d) => d.channel === "ATTENDANCE" && d.state === "DONE"));
 });
+
+test("cwPublish_ follows _ProfileMembershipGate switch identically to WeWINLIB", () => {
+  const cx = vm.createContext({
+    SpreadsheetApp: { openById: () => ({}), flush() {} },
+    Utilities: { formatDate: () => "2026-12-16" },
+  });
+  vm.runInContext(source, cx);
+  const id = "HV1";
+  const c = {
+    code: "WW00001",
+    profileId: "P".repeat(30),
+    name: "STARTERS A",
+    staff: [{ role: "GV1", name: "An" }],
+    students: new Map([[id, { id, name: "An", active: true, file: "F".repeat(30), note: "", start: "" }]]),
+  };
+  // When gate is enforced (!disabled), deferred/mismatched registry rows are still rejected.
+  cx.PROFILE_SEND_check_ = () => ({
+    allowed: true,
+    reason: "DEFERRED_UNCHANGED",
+    classCode: c.code,
+    branchCode: "WeWIN01",
+    profileFileId: c.profileId,
+  });
+  assert.equal(cx.cwVerifiedMember_({ disabled: false }, c, "WeWIN01", id, "2026-12-16"), false);
+  // When gate is disabled (Enforced = FALSE in central Zalo sheet), publish proceeds using Master + Profile verification.
+  cx.PROFILE_SEND_load_ = () => ({ disabled: true });
+  cx.cwStudent_ = () => {};
+  cx.cwPortal_ = () => {};
+  cx.cwAttendance_ = () => {};
+  const unit = "D:2026-12-16";
+  const values = { [unit + ":att:" + id]: "Đúng giờ", [unit + ":lesson:0"]: "Unit 1" };
+  const job = {
+    deliveries: [],
+    publication: {
+      id: "pub-gate-off",
+      createdAt: "2026-12-16T10:00:00Z",
+      snapshot: {
+        unit,
+        cycle: "c",
+        edition: 0,
+        values,
+        roster: [{ code: id, name: "An" }],
+        summary: { included: [id], skipped: [], problems: [], zalo: false },
+      },
+    },
+  };
+  const out = { deliveries: [] as { channel: string; state: string }[] };
+  cx.cwPublish_(
+    { branch: "NTL", mode: "SEND", bridge: { attendanceId: "A" }, get: () => "Z" },
+    c,
+    {},
+    { board: { cycle: "c", members: [id], values, zalo: false }, tests: [], policy: {} },
+    job,
+    out,
+    Date.now(),
+  );
+  assert.ok(out.deliveries.some((d) => d.channel === "PORTAL" && d.state === "DONE"));
+  assert.ok(out.deliveries.some((d) => d.channel === "ATTENDANCE" && d.state === "DONE"));
+});
