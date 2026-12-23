@@ -791,3 +791,115 @@ test("actor enforces JSON content-type and normalized NEXT_PUBLIC_ADMIN_ORIGIN o
     else process.env.NEXT_PUBLIC_ADMIN_ORIGIN = prev;
   }
 });
+
+test("classWebCheckLibrary runs read-only in WRITE mode, validates Attendance/Zalo sheets, and rejects SEND", () => {
+  const sheets: Record<string, Record<string, string[][]>> = {
+    ["A".repeat(30)]: {
+      ATTENDANCE_LOG: [["Ngày học"]],
+      TUTOR_SUBMISSION_LOG: [["Ngày học"]],
+    },
+    ["Z".repeat(30)]: {
+      CONTACTS: [["Mã HV"]],
+      DAILY_QUEUE: [["Ngày học"]],
+      FINAL_REVIEW: [["Trạng thái"]],
+      MINITEST_REVIEW_AUDIT: [["Run ID"]],
+      ZALO_LOG: [[
+        "Thời gian gửi", "Loại tin", "Tên lớp", "Mã HV", "Tên học viên",
+        "SĐT/Zalo UID", "Ngày học / Kỳ báo cáo", "Trạng thái", "Message ID", "Lỗi", "Hash nội dung",
+      ]],
+      _ProfileMessageReceipts: [["Hash", "Kind", "State", "MessageId", "UpdatedAt"]],
+      _ProfileMembershipGate: [["Enabled"], ["FALSE"]],
+    },
+  };
+  const cx = vm.createContext({
+    SpreadsheetApp: {
+      openById: (id: string) => ({
+        getSheetByName: (name: string) => {
+          const rows = sheets[id]?.[name];
+          if (!rows) return null;
+          return {
+            getSheetId: () => name,
+            getLastRow: () => rows.length,
+            getRange: (r: number, c: number, nr = 1, nc = 1) => ({
+              getValue: () => (rows[r - 1]?.[c - 1] === "TRUE" ? true : rows[r - 1]?.[c - 1] ?? ""),
+              getDisplayValues: () =>
+                rows.slice(r - 1, r - 1 + nr).map((row) => row.slice(c - 1, c - 1 + nc)),
+            }),
+          };
+        },
+      }),
+    },
+  });
+  vm.runInContext(source, cx);
+  let mode = "WRITE";
+  cx.cwConfig_ = () => ({
+    branch: "NTL",
+    mode,
+    get: (k: string) => (k === "ZALO_ID" ? "Z".repeat(30) : k === "OFFICE_MAIL" ? "OFF" : ""),
+  });
+  cx.WeWINLIB.WW_classWebStatus = () => ({
+    version: 1,
+    portalReady: true,
+    attendanceId: "A".repeat(30),
+    finalTemplate: "TPL",
+  });
+  cx.WeWINLIB.WW_classWebOffice = () => null;
+  const report = JSON.parse(JSON.stringify(cx.classWebCheckLibrary()));
+  assert.equal(report.mode, "WRITE");
+  assert.equal(report.portalReady, true);
+  assert.equal(report.attendanceReady, true);
+  assert.equal(report.zaloSheetsReady, true);
+  assert.equal(report.membershipGateEnabled, false);
+  mode = "SEND";
+  assert.throws(() => cx.classWebCheckLibrary(), /trước khi bật SEND/);
+});
+
+test("cwPublish_ matches Master class name with teacher suffix against WeWINLIB base class name", () => {
+  const cx = vm.createContext({
+    SpreadsheetApp: { openById: () => ({}), flush() {} },
+    Utilities: { formatDate: () => "2026-12-16" },
+  });
+  vm.runInContext(source, cx);
+  cx.PROFILE_SEND_load_ = () => ({ disabled: false });
+  cx.cwVerifiedMember_ = () => true;
+  cx.cwStudent_ = () => {};
+  cx.cwPortal_ = () => {};
+  cx.cwAttendance_ = () => {};
+  const id = "HV1";
+  const c = {
+    code: "WW00001",
+    profileId: "P".repeat(30),
+    name: "STARTERS A - MS. AN",
+    staff: [{ role: "GV1", name: "An" }],
+    students: new Map([[id, { id, name: "An", active: true, file: "F".repeat(30), note: "", start: "" }]]),
+  };
+  const unit = "D:2026-12-16";
+  const values = { [unit + ":att:" + id]: "Đúng giờ", [unit + ":lesson:0"]: "Unit 1" };
+  const job = {
+    deliveries: [],
+    publication: {
+      id: "pub-name-suffix",
+      createdAt: "2026-12-16T10:00:00Z",
+      snapshot: {
+        unit,
+        cycle: "c",
+        edition: 0,
+        values,
+        roster: [{ code: id, name: "An" }],
+        summary: { included: [id], skipped: [], problems: [], zalo: false },
+      },
+    },
+  };
+  const out = { deliveries: [] as { channel: string; state: string }[] };
+  cx.cwPublish_(
+    { branch: "NTL", mode: "SEND", bridge: { attendanceId: "A" }, get: () => "Z" },
+    c,
+    {},
+    { board: { cycle: "c", members: [id], values, zalo: false }, tests: [], policy: {} },
+    job,
+    out,
+    Date.now(),
+  );
+  assert.ok(out.deliveries.some((d) => d.channel === "PORTAL" && d.state === "DONE"));
+  assert.ok(out.deliveries.some((d) => d.channel === "ATTENDANCE" && d.state === "DONE"));
+});

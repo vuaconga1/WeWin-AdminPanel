@@ -29,7 +29,11 @@ import v from "./view.module.css";
 type Detail = Awaited<ReturnType<typeof detail>>;
 type DeliveryLog = Awaited<ReturnType<typeof status>>;
 type Changes = Record<string, { value: string; base: string; resolve?: boolean }>;
-type Preview = ReturnType<typeof review> & { token: string; values: Record<string, string> };
+type Preview = ReturnType<typeof review> & {
+  token: string;
+  values: Record<string, string>;
+  excludedCount?: number;
+};
 type DialogKind = "quick-att" | "discard-local" | "discard-server" | "unlock";
 const tabs = ["Tổng quan", "Điểm danh", "Điểm buổi học", "Báo bài", "Bài kiểm tra", "Nhận xét", "Lịch sử"];
 const skillLabels: Record<string, string> = {
@@ -400,8 +404,9 @@ export function Editor({ id }: { id: string }) {
         token: preview?.token,
         reason,
       });
-      if (action === "preview") setPreview(result);
-      else {
+      if (action === "preview") {
+        setPreview(result);
+      } else {
         setPreview(undefined);
         setSent(
           action === "publish"
@@ -644,7 +649,7 @@ export function Editor({ id }: { id: string }) {
     ? students.filter((st) => preview.skipped.includes(st.code))
     : [];
   const previewExcludedCount = preview
-    ? Math.max(0, preview.skipped.length - previewVerifiedSkipped.length)
+    ? preview.excludedCount ?? Math.max(0, preview.skipped.length - previewVerifiedSkipped.length)
     : 0;
 
   return (
@@ -1397,8 +1402,7 @@ export function Editor({ id }: { id: string }) {
                   disabled={!canSend}
                   onClick={() => void act("preview")}
                 >
-                  <Send size={15} aria-hidden />{" "}
-                  {isTest ? "Kiểm tra và gửi điểm" : "Kiểm tra và gửi báo bài"}
+                  <Send size={15} aria-hidden /> {sendLabel}
                 </button>
               )}
               {needsRefresh && data.canPublish && !pending && (
@@ -1412,120 +1416,65 @@ export function Editor({ id }: { id: string }) {
               {sent}
             </p>
           )}
-
-          {preview && (
-            <section className={s.block}>
-              <h2>
-                {sendLabel} · {data.name} · {data.branch}
-              </h2>
-              <p>
-                {test && isTest ? test.label : asDate(day)} · <b>{preview.included.length} học viên</b> ·{" "}
-                {preview.zalo
-                  ? "Sẽ xếp hàng vào bảng Zalo trung tâm cho liên hệ đủ điều kiện (chưa phải đã gửi ngay)."
-                  : "Không tạo hàng chờ Zalo"}
-              </p>
-              {previewVerifiedSkipped.length > 0 && (
-                <p className={s.warn}>
-                  Bỏ qua (chưa có điểm bài này):{" "}
-                  {previewVerifiedSkipped.map((r) => `${r.name} (${r.code})`).join(", ")}
-                </p>
-              )}
-              {previewExcludedCount > 0 && (
-                <p className={s.warn}>
-                  {data.manager
-                    ? `Bỏ qua ${previewExcludedCount} mã chưa xác minh (${preview.skipped
-                        .filter((code) => !students.some((st) => st.code === code))
-                        .join(", ")}).`
-                    : `Có ${previewExcludedCount} hồ sơ chưa khớp — sẽ không nằm trong đợt gửi này.`}
-                </p>
-              )}
-              {preview.problems.map((p, i) => (
-                <p role="alert" key={i}>
-                  {p}
-                </p>
-              ))}
-              {tab < 4 &&
-                lessonFields.map((label, i) => (
-                  <p key={i}>
-                    <b>{label}:</b> {preview.values[unit + ":lesson:" + i] || "—"}
-                  </p>
-                ))}
-              <details open>
-                <summary>Học viên và dữ liệu sẽ gửi ({preview.included.length})</summary>
-                {students
-                  .filter((x) => preview.included.includes(x.code))
-                  .map((r) => (
-                    <div key={r.code} className={s.person}>
-                      <b>
-                        {r.name} · {r.code}
-                      </b>
-                      <p>
-                        {tab >= 4
-                          ? test?.skills
-                              .map(
-                                (label, i) =>
-                                  (skillLabels[label] || label) +
-                                  ": " +
-                                  (preview.values[unit + ":" + i + ":" + r.code] || "—"),
-                              )
-                              .join(" · ")
-                          : [
-                              preview.values[unit + ":att:" + r.code],
-                              preview.values[unit + ":daily:" + r.code],
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                      </p>
-                      {tab >= 4 &&
-                        board.feedback.map((label, i) => (
-                          <p key={i}>
-                            <b>{label}:</b> {preview.values["F:" + "CDEFGHI"[i] + ":" + r.code] || "—"}
-                          </p>
-                        ))}
-                    </div>
-                  ))}
-              </details>
-              <p className={s.hint}>
-                Chỉ gửi ở một nơi. Nếu đã gửi bằng menu trên Google Sheets, không bấm xác nhận ở đây.
-              </p>
-              <div className={s.tools}>
-                <button type="button" onClick={() => setPreview(undefined)}>
-                  Quay lại chỉnh sửa
-                </button>
-                <button
-                  type="button"
-                  className={s.primary}
-                  disabled={!data.canPublish || !canSend || !!preview.problems.length || data.mode !== "SEND"}
-                  onClick={() => void act("publish")}
-                >
-                  {busy ? "Đang xử lý…" : "Xác nhận " + sendLabel.toLowerCase()}
-                </button>
-              </div>
-            </section>
-          )}
         </>
       )}
 
       {displayedLog && displayedLog.pub.length > 0 && (
         <section className={s.block}>
-          <h2>Nhật ký phát hành</h2>
-          {displayedLog.pub.map((x) => (
-            <details key={x.id}>
-              <summary>
-                {displayUnit(x.unit)} · {clock(x.createdAt)}
-                {x.edition ? " · Đính chính" : ""}
-              </summary>
-              {displayedLog.deliveries
-                .filter((d) => d.publicationId === x.id)
-                .map((d) => (
-                  <p key={d.channel + d.recipient}>
-                    <b>{channels[d.channel]}</b> · {d.recipient}: {outcomes[d.state]}{" "}
-                    {d.channel === "ZALO" && /^[a-f0-9]{32}$/i.test(d.detail) ? "" : d.detail}
-                  </p>
-                ))}
-              <Published url={url} publication={x.id} />
-            </details>
-          ))}
+          <div className={s.tools}>
+            <h2>Nhật ký phát hành</h2>
+            <button type="button" disabled={busy} onClick={load}>
+              <RefreshCw size={15} aria-hidden /> Cập nhật tiến độ
+            </button>
+          </div>
+          <p className={s.hint}>
+            <b>Đã cập nhật</b> = đã ghi hồ sơ/Portal/Điểm danh · <b>Đã xếp hàng</b> = đã đưa vào bảng Zalo
+            trung tâm (chờ hệ thống gửi) · <b>Đã gửi</b> = có biên nhận đã gửi · <b>Cần đối soát</b> = chưa rõ
+            kết quả, không tự gửi lại.
+          </p>
+          {displayedLog.pub.map((x, idx) => {
+            const items = displayedLog.deliveries.filter((d) => d.publicationId === x.id);
+            const sentCount = items.filter((d) => d.state === "SENT").length;
+            const queuedCount = items.filter((d) => d.state === "QUEUED").length;
+            const doneCount = items.filter((d) => d.state === "DONE").length;
+            const badCount = items.filter((d) => d.state === "FAILED" || d.state === "UNKNOWN").length;
+            const autoOpen = idx === 0 && (publishing || badCount > 0 || queuedCount > 0);
+            return (
+              <details key={x.id} open={autoOpen}>
+                <summary>
+                  <span>
+                    {displayUnit(x.unit)} · {clock(x.createdAt)}
+                    {x.edition ? " · Đính chính" : ""}
+                  </span>
+                  <span className={s.deliverySummary}>
+                    {doneCount > 0 && <span className={s.outcomePill} data-outcome="DONE">Cập nhật: {doneCount}</span>}
+                    {queuedCount > 0 && (
+                      <span className={s.outcomePill} data-outcome="QUEUED">Xếp hàng: {queuedCount}</span>
+                    )}
+                    {sentCount > 0 && <span className={s.outcomePill} data-outcome="SENT">Đã gửi: {sentCount}</span>}
+                    {badCount > 0 && <span className={s.outcomePill} data-outcome="UNKNOWN">Đối soát: {badCount}</span>}
+                  </span>
+                </summary>
+                <div className={s.deliveryList}>
+                  {items.map((d) => (
+                    <div key={d.channel + d.recipient} className={s.deliveryRow}>
+                      <span>
+                        <b>{channels[d.channel] || d.channel}</b> · {d.recipient}
+                      </span>
+                      <span className={s.outcomePill} data-outcome={d.state}>
+                        {outcomes[d.state] || d.state}
+                      </span>
+                      {!(d.channel === "ZALO" && /^[a-f0-9]{32}$/i.test(d.detail)) && d.detail && (
+                        <small>{d.detail}</small>
+                      )}
+                    </div>
+                  ))}
+                  {!items.length && <p className={s.hint}>Đang chờ Connector tiếp nhận lượt phát hành…</p>}
+                </div>
+                <Published url={url} publication={x.id} />
+              </details>
+            );
+          })}
           {older && (
             <button type="button" onClick={() => setOlder(undefined)}>
               Mới nhất
@@ -1550,6 +1499,83 @@ export function Editor({ id }: { id: string }) {
             </button>
           )}
         </section>
+      )}
+
+      {preview && (
+        <div
+          className={s.modalBackdrop}
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setPreview(undefined);
+          }}
+        >
+          <div className={s.modalCard} role="dialog" aria-modal="true" aria-label={"Xác nhận " + sendLabel}>
+            <div className={s.modalHead}>
+              <h2>{preview.problems.length ? "Chưa đủ điều kiện gửi" : "Xác nhận " + sendLabel.charAt(0).toLowerCase() + sendLabel.slice(1)}</h2>
+              <button
+                type="button"
+                className={s.iconBtn}
+                aria-label="Đóng hộp thoại"
+                disabled={busy}
+                onClick={() => setPreview(undefined)}
+              >
+                <X size={18} aria-hidden />
+              </button>
+            </div>
+            {preview.problems.length > 0 ? (
+              <>
+                <p>Vui lòng bổ sung các mục sau rồi bấm gửi lại:</p>
+                <div className={s.modalProblems}>
+                  {preview.problems.map((p, i) => (
+                    <p role="alert" key={i}>
+                      {p}
+                    </p>
+                  ))}
+                </div>
+                <div className={s.modalActions}>
+                  <button type="button" className={s.primary} onClick={() => setPreview(undefined)}>
+                    Đã hiểu, quay lại sửa
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>
+                  <b>{data.name}</b> ({data.branch}) · {test && isTest ? test.label : "Ngày " + asDate(day)} ·{" "}
+                  <b>{preview.included.length} học viên</b>.
+                </p>
+                {previewVerifiedSkipped.length > 0 && (
+                  <p className={s.warn}>
+                    Bỏ qua {previewVerifiedSkipped.length} học viên chưa có điểm bài này.
+                  </p>
+                )}
+                {previewExcludedCount > 0 && (
+                  <p className={s.warn}>
+                    Có {previewExcludedCount} hồ sơ chưa khớp — sẽ không nằm trong đợt gửi này.
+                  </p>
+                )}
+                <p className={s.hint}>
+                  {preview.zalo
+                    ? "Hệ thống sẽ cập nhật hồ sơ học viên, Parent Portal và xếp hàng Zalo trung tâm. Không bấm gửi lại nếu đã gửi trên Google Sheets."
+                    : "Hệ thống sẽ cập nhật hồ sơ học viên và Parent Portal. Không bấm gửi lại nếu đã gửi trên Google Sheets."}
+                </p>
+                <div className={s.modalActions}>
+                  <button type="button" disabled={busy} onClick={() => setPreview(undefined)}>
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    className={s.primary}
+                    disabled={!data.canPublish || !canSend || busy || data.mode !== "SEND"}
+                    onClick={() => void act("publish")}
+                  >
+                    {busy ? "Đang gửi…" : "Xác nhận gửi"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {dialog === "quick-att" && (

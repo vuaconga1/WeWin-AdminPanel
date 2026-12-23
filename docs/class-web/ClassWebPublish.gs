@@ -28,8 +28,12 @@ function cwPublish_(cfg, c, book, state, job, out, start) {
   );
   cwCheck_(cfg.mode === "SEND" && cfg.bridge, "Chưa xác minh WeWINLIB.");
   const policy = WeWINLIB.WW_classWebPolicy(c.profileId, c.code, cfg.branch, isTest);
-  cwCheck_(cwKey_(policy.name) === cwKey_(c.name) &&
-    (isTest || !b.zalo || policy.dailyZalo), "Tên lớp hoặc chính sách Zalo khác WeWINLIB.");
+  const baseClassName = c.name.replace(/\s+/g, " ").split(/\s+[-–—]\s+/)[0].trim();
+  cwCheck_(
+    (cwKey_(policy.name) === cwKey_(c.name) || cwKey_(policy.name) === cwKey_(baseClassName)) &&
+      (isTest || !b.zalo || policy.dailyZalo),
+    "Tên lớp hoặc chính sách Zalo khác WeWINLIB.",
+  );
   if (isTest) {
     cwCheck_(!state.policy.classType || state.policy.classType === policy.classType,
       "Mẫu bài kiểm tra không khớp WeWINLIB.");

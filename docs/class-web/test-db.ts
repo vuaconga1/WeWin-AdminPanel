@@ -283,10 +283,19 @@ async function check() {
   const both = await Promise.all(
     [teacher, ta].map(async (user) => ({
       user,
-      pre: (await change(user, id, "preview", req)) as { token: string; skipped: string[] },
+      pre: (await change(user, id, "preview", req)) as {
+        token: string;
+        skipped: string[];
+        excludedCount: number;
+      },
     })),
   );
-  assert.deepEqual(both[0].pre.skipped, ["HV02"]);
+  // Non-managers must not see raw excluded student codes in preview DTO; only the count.
+  assert.deepEqual(both[0].pre.skipped, []);
+  assert.equal(both[0].pre.excludedCount, 1);
+  const adminPre = (await change(admin, id, "preview", req)) as { skipped: string[]; excludedCount: number };
+  assert.deepEqual(adminPre.skipped, ["HV02"]);
+  assert.equal(adminPre.excludedCount, 1);
   const race = await Promise.allSettled(
     both.map(({ user, pre }) => change(user, id, "publish", { ...req, token: pre.token })),
   );
@@ -659,6 +668,21 @@ async function check() {
   const session = (await calendar(ta, id, archivedDay)).session;
   assert.equal(session?.marks.HV01, "Vắng");
   assert.equal(session?.lesson[0], "Animals");
+  // Regression: a boundary date archived under an adjacent month period must still load when selected.
+  await prisma.weWinAcademicSnapshot.create({
+    data: {
+      ...record,
+      section: "attendance",
+      period: "2026-12",
+      payload: [
+        { title: "Attendance", columns: ["Code", "Name", "29/11/2026"], rows: [["HV01", "An", "Đúng giờ"]] },
+      ],
+    },
+  });
+  const boundaryDates = await calendar(teacher, id, new URLSearchParams());
+  assert.ok(boundaryDates.dates.includes("2026-11-29"));
+  const boundarySession = (await calendar(teacher, id, new URLSearchParams({ day: "2026-11-29" }))).session;
+  assert.equal(boundarySession?.marks.HV01, "Đúng giờ");
   const feedback = new URLSearchParams({ section: "feedback" });
   assert.equal((await savedHistory(teacher, id, feedback)).data, null);
   await prisma.classPublication.create({

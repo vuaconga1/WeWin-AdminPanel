@@ -254,7 +254,7 @@ export async function calendar(user: Actor, id: string, p: URLSearchParams) {
       branch: c.branch,
       profileId: c.profileId,
       section: { in: ["attendance", "daily", "lessons"] },
-      period: day ? { in: [day.slice(0, 7), "legacy"] } : { notIn: ["live", ""] },
+      period: { notIn: ["live", ""] },
     },
     select: { section: true, payload: true, status: true, period: true },
     orderBy: { period: "desc" },
@@ -585,7 +585,24 @@ export async function change(user: Actor, id: string, action: string, data: unkn
       test: board.tests.find((t) => "T:" + t.id === unit) ?? null,
     };
     const token = digest([id, user.id, c.profileId, c.staff, c.mode, frozen]);
-    if (action === "preview") return { token, ...summary, values: selected };
+    if (action === "preview") {
+      if (!manager) {
+        const verifiedSkipped = summary.skipped.filter((code) => board.members.includes(code));
+        return {
+          token,
+          ...summary,
+          skipped: verifiedSkipped,
+          excludedCount: summary.skipped.length - verifiedSkipped.length,
+          values: selected,
+        };
+      }
+      return {
+        token,
+        ...summary,
+        excludedCount: summary.skipped.filter((code) => !board.members.includes(code)).length,
+        values: selected,
+      };
+    }
     requireThat(
       !summary.problems.length && input.token === token,
       "Nội dung hoặc người nhận đã thay đổi. Xem trước lại.",

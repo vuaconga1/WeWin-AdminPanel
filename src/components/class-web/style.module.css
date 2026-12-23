@@ -456,6 +456,64 @@
   border-color: #be123c;
   color: #ffffff;
 }
+.modalProblems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 10px 0;
+}
+.deliverySummary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 8px;
+}
+.deliveryList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.deliveryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #f8fafd;
+  border: 1px solid #e6edf6;
+}
+.outcomePill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #3c506d;
+}
+.outcomePill[data-outcome="DONE"] {
+  background: #e1f7ef;
+  color: #006146;
+}
+.outcomePill[data-outcome="SENT"] {
+  background: #047857;
+  color: #ffffff;
+}
+.outcomePill[data-outcome="QUEUED"] {
+  background: #e6f0ff;
+  color: #184c93;
+}
+.outcomePill[data-outcome="FAILED"],
+.outcomePill[data-outcome="UNKNOWN"] {
+  background: #feeaec;
+  color: #9b1935;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);
