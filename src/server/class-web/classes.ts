@@ -257,9 +257,14 @@ export async function calendar(user: Actor, id: string, p: URLSearchParams) {
       period: { notIn: ["live", ""] },
     },
     select: { section: true, payload: true, status: true, period: true },
-    orderBy: { period: "desc" },
   });
-  const dates = archiveDays(blocks.filter((b) => b.status === "ok"));
+  const targetMonth = day ? day.slice(0, 7) : "";
+  const rank = (period: string) =>
+    targetMonth && period === targetMonth ? 2 : /^\d{4}-\d\d$/.test(period) ? 1 : 0;
+  const ordered = blocks
+    .filter((b) => b.status === "ok")
+    .sort((a, b) => rank(a.period) - rank(b.period) || a.period.localeCompare(b.period));
+  const dates = archiveDays(ordered);
   return {
     dates: Object.keys(dates).sort(),
     partial: blocks.some((b) => b.status !== "ok"),
@@ -594,6 +599,8 @@ export async function change(user: Actor, id: string, action: string, data: unkn
           skipped: verifiedSkipped,
           excludedCount: summary.skipped.length - verifiedSkipped.length,
           values: selected,
+          roster: frozen.roster,
+          test: frozen.test,
         };
       }
       return {
@@ -601,6 +608,8 @@ export async function change(user: Actor, id: string, action: string, data: unkn
         ...summary,
         excludedCount: summary.skipped.filter((code) => !board.members.includes(code)).length,
         values: selected,
+        roster: frozen.roster,
+        test: frozen.test,
       };
     }
     requireThat(

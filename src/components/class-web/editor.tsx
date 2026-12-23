@@ -33,6 +33,8 @@ type Preview = ReturnType<typeof review> & {
   token: string;
   values: Record<string, string>;
   excludedCount?: number;
+  roster?: { code: string; name: string }[];
+  test?: { id: string; label: string; skills: string[] } | null;
 };
 type DialogKind = "quick-att" | "discard-local" | "discard-server" | "unlock";
 const tabs = ["Tổng quan", "Điểm danh", "Điểm buổi học", "Báo bài", "Bài kiểm tra", "Nhận xét", "Lịch sử"];
@@ -257,6 +259,15 @@ export function Editor({ id }: { id: string }) {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [load]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) setPreview(undefined);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview, busy]);
 
   const board = data?.board;
   const test = board?.tests.find((t) => t.id === testId) || board?.tests.at(-1);
@@ -651,6 +662,22 @@ export function Editor({ id }: { id: string }) {
   const previewExcludedCount = preview
     ? preview.excludedCount ?? Math.max(0, preview.skipped.length - previewVerifiedSkipped.length)
     : 0;
+  const previewRecipients = preview
+    ? (preview.roster ??
+      preview.included.map((code) => data.roster.find((r) => r.code === code) ?? { code, name: code }))
+    : [];
+  const previewTest = preview && isTest ? (preview.test ?? test ?? null) : null;
+  const previewChanged =
+    !!preview &&
+    !!board &&
+    (Object.entries(preview.values).some(([k, v]) => (board.values[k] || "") !== v) ||
+      Object.keys(board.values)
+        .filter(
+          (k) =>
+            (k.startsWith(unit + ":") || (isTest && k.startsWith("F:"))) &&
+            (k.includes(":lesson:") || preview.included.includes(k.split(":").at(-1)!)),
+        )
+        .some((k) => (preview.values[k] || "") !== (board.values[k] || "")));
 
   return (
     <>
@@ -1509,9 +1536,18 @@ export function Editor({ id }: { id: string }) {
             if (e.target === e.currentTarget && !busy) setPreview(undefined);
           }}
         >
-          <div className={s.modalCard} role="dialog" aria-modal="true" aria-label={"Xác nhận " + sendLabel}>
+          <div
+            className={`${s.modalCard} ${preview.problems.length ? "" : s.modalCardWide}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={"Xác nhận " + sendLabel}
+          >
             <div className={s.modalHead}>
-              <h2>{preview.problems.length ? "Chưa đủ điều kiện gửi" : "Xác nhận " + sendLabel.charAt(0).toLowerCase() + sendLabel.slice(1)}</h2>
+              <h2>
+                {preview.problems.length
+                  ? "Chưa đủ điều kiện gửi"
+                  : "Xác nhận " + sendLabel.charAt(0).toLowerCase() + sendLabel.slice(1)}
+              </h2>
               <button
                 type="button"
                 className={s.iconBtn}
@@ -1540,25 +1576,116 @@ export function Editor({ id }: { id: string }) {
               </>
             ) : (
               <>
-                <p>
-                  <b>{data.name}</b> ({data.branch}) · {test && isTest ? test.label : "Ngày " + asDate(day)} ·{" "}
-                  <b>{preview.included.length} học viên</b>.
+                <p className={s.modalMeta}>
+                  <b>{data.name}</b> ({data.branch}) ·{" "}
+                  {previewTest ? previewTest.label : "Ngày " + asDate(day)} ·{" "}
+                  <b>{previewRecipients.length} học viên</b>
+                  {preview.zalo ? " · Có tạo tin Zalo" : " · Không tạo tin Zalo"}
                 </p>
-                {previewVerifiedSkipped.length > 0 && (
-                  <p className={s.warn}>
-                    Bỏ qua {previewVerifiedSkipped.length} học viên chưa có điểm bài này.
+                {previewChanged && (
+                  <p role="alert" className={s.modalNotice}>
+                    <AlertTriangle size={16} aria-hidden />
+                    <span>
+                      Dữ liệu trên Google Sheets vừa thay đổi so với lúc mở trang. Nội dung bên dưới là bản mới
+                      nhất sẽ được gửi đi.
+                    </span>
                   </p>
                 )}
-                {previewExcludedCount > 0 && (
-                  <p className={s.warn}>
-                    Có {previewExcludedCount} hồ sơ chưa khớp — sẽ không nằm trong đợt gửi này.
+                <div className={s.modalBody}>
+                  {!isTest && (
+                    <div className={s.modalSection}>
+                      <h3>Nội dung báo bài sẽ gửi</h3>
+                      {lessonFields.map((label, i) => {
+                        const key = unit + ":lesson:" + i;
+                        const val = (preview.values[key] || "").trim();
+                        if (!val) return null;
+                        const changed = !!board && (board.values[key] || "").trim() !== val;
+                        return (
+                          <div key={label} className={s.modalKv} data-changed={changed || undefined}>
+                            <small>
+                              {label}
+                              {changed ? " · Mới cập nhật" : ""}
+                            </small>
+                            <p>{val}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className={s.modalSection}>
+                    <h3>Danh sách học viên ({previewRecipients.length})</h3>
+                    <div className={s.modalList}>
+                      {previewRecipients.map((r) => {
+                        if (isTest && previewTest) {
+                          const scoreLine = previewTest.skills
+                            .map((sk, i) => {
+                              const val = (preview.values[unit + ":" + i + ":" + r.code] || "").trim();
+                              return val ? `${skillLabels[sk] || sk}: ${val}` : "";
+                            })
+                            .filter(Boolean)
+                            .join(" · ");
+                          const fbLines = Array.from("CDEFGHI")
+                            .map((col, idx) => {
+                              const val = (preview.values["F:" + col + ":" + r.code] || "").trim();
+                              if (!val) return null;
+                              return {
+                                label: board?.feedback[idx] || col,
+                                val,
+                              };
+                            })
+                            .filter(Boolean) as { label: string; val: string }[];
+                          return (
+                            <div key={r.code} className={s.modalStudent}>
+                              <div className={s.modalStudentHead}>
+                                <b>{r.name}</b>
+                                <small>{r.code}</small>
+                              </div>
+                              {scoreLine && <p className={s.modalScore}>{scoreLine}</p>}
+                              {fbLines.map((item) => (
+                                <p key={item.label} className={s.modalSub}>
+                                  <b>{item.label}:</b> {item.val}
+                                </p>
+                              ))}
+                            </div>
+                          );
+                        }
+                        const attVal = preview.values[unit + ":att:" + r.code] || "";
+                        const dailyVal = (preview.values[unit + ":daily:" + r.code] || "").trim();
+                        return (
+                          <div key={r.code} className={s.modalStudent}>
+                            <div className={s.modalStudentHead}>
+                              <span>
+                                <b>{r.name}</b> <small>{r.code}</small>
+                              </span>
+                              {attVal && (
+                                <span className={v.mark} data-kind={attVal}>
+                                  {attVal}
+                                </span>
+                              )}
+                            </div>
+                            {dailyVal && <p className={s.modalSub}>Điểm buổi học: {dailyVal}</p>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {previewVerifiedSkipped.length > 0 && (
+                    <p className={s.warn}>
+                      Bỏ qua {previewVerifiedSkipped.length} học viên chưa có điểm bài này:{" "}
+                      {previewVerifiedSkipped.map((r) => r.name).join(", ")}.
+                    </p>
+                  )}
+                  {previewExcludedCount > 0 && (
+                    <p className={s.warn}>
+                      Có {previewExcludedCount} hồ sơ chưa khớp — sẽ không nằm trong đợt gửi này.
+                    </p>
+                  )}
+                  <p className={s.hint}>
+                    {preview.zalo
+                      ? "Hệ thống sẽ cập nhật hồ sơ học viên, Parent Portal và xếp hàng Zalo trung tâm. Không bấm gửi lại nếu đã gửi trên Google Sheets."
+                      : "Hệ thống sẽ cập nhật hồ sơ học viên và Parent Portal. Không bấm gửi lại nếu đã gửi trên Google Sheets."}
                   </p>
-                )}
-                <p className={s.hint}>
-                  {preview.zalo
-                    ? "Hệ thống sẽ cập nhật hồ sơ học viên, Parent Portal và xếp hàng Zalo trung tâm. Không bấm gửi lại nếu đã gửi trên Google Sheets."
-                    : "Hệ thống sẽ cập nhật hồ sơ học viên và Parent Portal. Không bấm gửi lại nếu đã gửi trên Google Sheets."}
-                </p>
+                </div>
                 <div className={s.modalActions}>
                   <button type="button" disabled={busy} onClick={() => setPreview(undefined)}>
                     Hủy

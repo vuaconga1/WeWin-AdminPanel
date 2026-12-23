@@ -287,12 +287,16 @@ async function check() {
         token: string;
         skipped: string[];
         excludedCount: number;
+        roster: { code: string; name: string }[];
+        values: Record<string, string>;
       },
     })),
   );
   // Non-managers must not see raw excluded student codes in preview DTO; only the count.
   assert.deepEqual(both[0].pre.skipped, []);
   assert.equal(both[0].pre.excludedCount, 1);
+  assert.deepEqual(both[0].pre.roster, [{ code: "HV01", name: "Học viên mẫu" }]);
+  assert.equal(both[0].pre.values[unit + ":att:HV01"], "Đúng giờ");
   const adminPre = (await change(admin, id, "preview", req)) as { skipped: string[]; excludedCount: number };
   assert.deepEqual(adminPre.skipped, ["HV02"]);
   assert.equal(adminPre.excludedCount, 1);
@@ -668,21 +672,43 @@ async function check() {
   const session = (await calendar(ta, id, archivedDay)).session;
   assert.equal(session?.marks.HV01, "Vắng");
   assert.equal(session?.lesson[0], "Animals");
-  // Regression: a boundary date archived under an adjacent month period must still load when selected.
-  await prisma.weWinAcademicSnapshot.create({
-    data: {
-      ...record,
-      section: "attendance",
-      period: "2026-12",
-      payload: [
-        { title: "Attendance", columns: ["Code", "Name", "29/11/2026"], rows: [["HV01", "An", "Đúng giờ"]] },
-      ],
-    },
+  // Regression: a boundary date archived under an adjacent month period must still load when selected,
+  // AND an older month's archive containing the same date must NEVER overwrite the matching month's block.
+  await prisma.weWinAcademicSnapshot.createMany({
+    data: [
+      {
+        ...record,
+        section: "attendance",
+        period: "2026-12",
+        payload: [
+          {
+            title: "Attendance",
+            columns: ["Code", "Name", "29/11/2026", "01/12/2026"],
+            rows: [["HV01", "An", "Đúng giờ", "Đúng giờ"]],
+          },
+        ],
+      },
+      {
+        ...record,
+        section: "attendance",
+        period: "2026-11",
+        payload: [
+          {
+            title: "Attendance",
+            columns: ["Code", "Name", "01/12/2026"],
+            rows: [["HV01", "An", "Vắng"]],
+          },
+        ],
+      },
+    ],
   });
   const boundaryDates = await calendar(teacher, id, new URLSearchParams());
   assert.ok(boundaryDates.dates.includes("2026-11-29"));
+  assert.ok(boundaryDates.dates.includes("2026-12-01"));
   const boundarySession = (await calendar(teacher, id, new URLSearchParams({ day: "2026-11-29" }))).session;
   assert.equal(boundarySession?.marks.HV01, "Đúng giờ");
+  const decSession = (await calendar(teacher, id, new URLSearchParams({ day: "2026-12-01" }))).session;
+  assert.equal(decSession?.marks.HV01, "Đúng giờ");
   const feedback = new URLSearchParams({ section: "feedback" });
   assert.equal((await savedHistory(teacher, id, feedback)).data, null);
   await prisma.classPublication.create({

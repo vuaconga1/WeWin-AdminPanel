@@ -405,6 +405,9 @@
 .modalCard {
   width: 100%;
   max-width: 460px;
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
   background: #ffffff;
   border: 1px solid #dde4ef;
   border-radius: 16px;
@@ -412,6 +415,112 @@
   box-shadow: 0 20px 44px rgba(13, 27, 62, 0.22);
   opacity: 1;
   transform: scale(1);
+}
+.modalCardWide {
+  max-width: 580px;
+}
+.modalMeta {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #334563;
+}
+.page .modalNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff6df;
+  border: 1px solid #f0cf80;
+  color: #744506;
+  font-size: 13px;
+  font-weight: 600;
+}
+.modalNotice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.modalBody {
+  flex: 1 1 auto;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+.modalSection {
+  border: 1px solid #e3eaf4;
+  border-radius: 11px;
+  padding: 10px 12px;
+  background: #f9fbff;
+}
+.modalSection h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #19315c;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.modalKv {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e6edf6;
+  margin-bottom: 6px;
+}
+.modalKv:last-child {
+  margin-bottom: 0;
+}
+.modalKv[data-changed="true"] {
+  border-color: #eab308;
+  background: #fffdf2;
+}
+.modalKv small {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #52627a;
+}
+.modalKv p {
+  margin: 2px 0 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.modalList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.modalStudent {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e6edf6;
+}
+.modalStudentHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.modalStudentHead small {
+  color: #52627a;
+  font-weight: 500;
+}
+.modalScore {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #194990;
+}
+.modalSub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #334563;
+  white-space: pre-wrap;
 }
 .modalHead {
   display: flex;
