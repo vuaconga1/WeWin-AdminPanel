@@ -1,11 +1,9 @@
-import { dayVN, nameKey, type Board, type Roster } from "./class-web";
+import { dayVN, meaningful, nameKey, type Board, type Roster } from "./class-web";
+export { meaningful };
 import type { Table } from "@/server/academic/contract";
 
 export const asDate = (day: string) => day.split("-").reverse().join("/");
 export const minuteVN = (ms = Date.now()) => new Date(ms + 7 * 3600000).toISOString().slice(11, 16);
-export const meaningful = (v?: string) =>
-  !!v?.trim() &&
-  !/^(?:[-–—]+|#(?:N\/A|REF!|VALUE!|DIV\/0!|ERROR!|NAME\?|NUM!|NULL!|SPILL!|CALC!))$/i.test(v.trim());
 export const foldText = (v: string) =>
   v
     .toLowerCase()

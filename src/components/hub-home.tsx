@@ -24,7 +24,7 @@ import { CAMBRIDGE_PLACEMENT_ADMIN_HREF } from "@/lib/products";
 const DASHBOARD_CACHE_KEY = "/api/dashboard";
 const DASHBOARD_TTL_MS = 45_000;
 
-type HubSection = "placement" | "sale-pipeline" | "working-schedule";
+type HubSection = "placement" | "sale-pipeline" | "working-schedule" | "leave-schedule";
 type PlatformCategory = "exam" | "practice" | "games";
 
 type PlatformDef = {
@@ -377,6 +377,7 @@ export function HubHome({ allowed, pages, teachingOnly }: {
     { id: "placement", label: "Tổng quan" },
     { id: "sale-pipeline", label: "Sale Pipeline" },
     { id: "working-schedule", label: "Lịch làm việc" },
+    { id: "leave-schedule", label: "Lịch nghỉ" },
   ].filter(item => allowed.includes(item.id) && !(teachingOnly && item.id === "working-schedule"));
 
   const kpis = [
@@ -485,6 +486,21 @@ export function HubHome({ allowed, pages, teachingOnly }: {
             <iframe
               title="Lịch làm việc WeWIN"
               src="/admin/working-schedule/view"
+              referrerPolicy="no-referrer"
+              className="block w-full border-0"
+              style={{
+                height: "calc(100dvh - 12.5rem)",
+                minHeight: "min(520px, 75dvh)",
+              }}
+            />
+          </section>
+        ) : null}
+
+        {section === "leave-schedule" ? (
+          <section className="overflow-hidden rounded-xl border border-wewin-border bg-white shadow-sm">
+            <iframe
+              title="Lịch nghỉ nhân sự WeWIN"
+              src="/admin/leave-schedule/view"
               referrerPolicy="no-referrer"
               className="block w-full border-0"
               style={{

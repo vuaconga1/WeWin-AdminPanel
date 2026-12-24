@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lịch nghỉ nhân sự · WeWIN</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap');
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f3f5f8; color: #18263e; font: 14px/1.5 "Be Vietnam Pro", "Segoe UI", sans-serif }
+    main { max-width: 1560px; margin: auto; padding: clamp(12px, 2.5vw, 28px) }
+    section { background: #fff; border: 1px solid #e0e6ee; border-radius: 14px; padding: 16px; box-shadow: 0 6px 20px rgba(13, 27, 62, .05) }
+    .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px }
+    .head h1 { margin: 0; font-size: clamp(18px, 2.2vw, 22px); color: #0d1b3e }
+    .head p { margin: 2px 0 0; font-size: 13px; color: #52627a }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-bottom: 10px }
+    label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: #4d6179 }
+    input, select, button { font: inherit; font-size: 14px; min-height: 44px; max-width: 100%; padding: 8px 12px; color: #0d1b3e; border: 1px solid #ccd5e2; border-radius: 8px; background: #fff }
+    input[type="search"] { min-width: 240px }
+    button { cursor: pointer; font-weight: 600; white-space: nowrap }
+    button:disabled { opacity: .5; cursor: default }
+    :focus-visible { outline: 3px solid #2d74da; outline-offset: 2px }
+    #reload { background: #0d1b3e; color: #fff; border-color: #0d1b3e }
+    #hint { min-height: 22px; margin: 4px 0 12px; color: #4d6179; font-size: 13px }
+    .warn { color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px }
+    .table-wrap { overflow: auto; max-height: calc(100dvh - 230px); border: 1px solid #e5e9f0; border-radius: 10px }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-variant-numeric: tabular-nums }
+    th, td { border-bottom: 1px solid #e5e9f0; padding: 10px 12px; vertical-align: top; min-width: 120px; max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere }
+    thead th { position: sticky; top: 0; z-index: 2; background: #edf2fa; color: #0d1b3e; font-size: 12.5px; font-weight: 700; white-space: normal }
+    tbody tr:nth-child(even) td { background: #f9fbfe }
+    tbody tr:hover td { background: #f1f6ff }
+    tbody tr:last-child td { border-bottom: 0 }
+    .col-time { min-width: 145px; white-space: nowrap; color: #4d6179; font-size: 13px }
+    .col-name { font-weight: 700; color: #0d1b3e; min-width: 165px }
+    .col-days { min-width: 95px; text-align: center; white-space: nowrap }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e9f1ff; color: #194990; white-space: nowrap }
+    .pill.sick { background: #ffe4e6; color: #be123c }
+    .pill.vacation { background: #dcfce7; color: #166534 }
+    .pill.personal { background: #fef3c7; color: #92400e }
+    .pill.days { background: #0d1b3e; color: #fff }
+    .empty { padding: 24px 14px; text-align: center; color: #52627a }
+    @media(max-width: 640px) {
+      main { padding: 10px }
+      section { padding: 12px; min-width: 0; overflow: hidden }
+      .toolbar label { flex: 1 1 140px; min-width: 0; max-width: 100% }
+      .toolbar label:has(input) { flex-basis: 100% }
+      input[type="search"], select { min-width: 0; width: 100%; max-width: 100%; font-size: 16px }
+      .table-wrap { max-height: none; max-width: 100% }
+      th, td { padding: 8px 10px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="head">
+      <div>
+        <h1>Lịch nghỉ nhân sự</h1>
+        <p id="subtitle">Nguồn: Biểu mẫu nghỉ phép · Chỉ xem (đã ẩn cột email)</p>
+      </div>
+      <button id="reload" type="button">Làm mới</button>
+    </div>
+    <div class="toolbar">
+      <label>Tìm kiếm<input id="search" type="search" autocomplete="off" placeholder="Tên nhân sự, ngày nghỉ, người thay thế, lý do…"></label>
+      <label>Tháng nộp<select id="month"><option value="">Tất cả các tháng</option></select></label>
+      <label>Loại nghỉ<select id="type"><option value="">Tất cả loại nghỉ</option></select></label>
+      <label>Thứ tự<select id="order"><option value="newest">Mới nhất lên đầu</option><option value="sheet">Đúng thứ tự Sheet</option></select></label>
+    </div>
+    <p id="hint" role="status"></p>
+    <div class="table-wrap" id="result" tabindex="0" aria-label="Bảng lịch nghỉ nhân sự"></div>
+  </section>
+</main>
+<script>
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const timeFmt = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+  const numFmt = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+  const fold = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().trim();
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let payload = null, reqId = 0;
+
+  function shortHeader(h) {
+    const f = fold(h);
+    if (f.includes('dau thoi gian') || f === 'timestamp') return 'Thời gian gửi';
+    if (f.includes('ho va ten') || f.includes('your name')) return 'Họ và tên';
+    if (f.includes('khoang thoi gian nghi') || f.includes('time off')) return 'Thời gian nghỉ phép';
+    if (f.includes('nguoi thay the') || f.includes('replace')) return 'Người thay thế';
+    if (f === 'type' || f.includes('loai nghi')) return 'Loại nghỉ';
+    if (f.includes('ly do') || f.includes('reason')) return 'Lý do / Giải thích';
+    if (f.includes('so ngay nghi') || f.includes('days off')) return 'Số ngày nghỉ';
+    return h;
+  }
+
+  function extractMonth(val) {
+    const text = String(val || '').trim();
+    const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/.exec(text);
+    if (dmy) return dmy[3] + '-' + dmy[2].padStart(2, '0');
+    const iso = /^(\d{4})-(\d{2})/.exec(text);
+    if (iso) return iso[1] + '-' + iso[2];
+    return '';
+  }
+
+  function parseDays(val) {
+    const n = Number(String(val || '').trim().replace(',', '.'));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+
+  function typeTone(val) {
+    const f = fold(val);
+    if (f.includes('sick') || f.includes('om') || f.includes('benh')) return 'sick';
+    if (f.includes('vacation') || f.includes('nghi phep nam') || f.includes('du lich')) return 'vacation';
+    if (f.includes('personal') || f.includes('ca nhan') || f.includes('gia dinh') || f.includes('dam cuoi')) return 'personal';
+    return '';
+  }
+
+  function detectColumns(headers) {
+    const f = headers.map(fold);
+    return {
+      timeIdx: f.findIndex(h => h.includes('dau thoi gian') || h === 'timestamp'),
+      nameIdx: f.findIndex(h => h.includes('ho va ten') || h.includes('your name')),
+      typeIdx: f.findIndex(h => h === 'type' || h.includes('loai')),
+      daysIdx: f.findIndex(h => h.includes('so ngay') || h.includes('days off')),
+    };
+  }
+
+  function populateFilters() {
+    if (!payload) return;
+    const { timeIdx, typeIdx } = detectColumns(payload.headers);
+    const months = new Set();
+    const types = new Set();
+    for (const row of payload.rows) {
+      if (timeIdx >= 0) {
+        const ym = extractMonth(row[timeIdx]);
+        if (ym) months.add(ym);
+      }
+      if (typeIdx >= 0 && row[typeIdx]) {
+        types.add(row[typeIdx].trim());
+      }
+    }
+    const prevM = $('month').value;
+    $('month').innerHTML = '<option value="">Tất cả các tháng</option>' +
+      [...months].sort((a, b) => b.localeCompare(a))
+        .map(ym => `<option value="${esc(ym)}">Tháng ${Number(ym.slice(5))}/${ym.slice(0, 4)}</option>`).join('');
+    if ([...months].includes(prevM)) $('month').value = prevM;
+
+    const prevT = $('type').value;
+    $('type').innerHTML = '<option value="">Tất cả loại nghỉ</option>' +
+      [...types].sort((a, b) => a.localeCompare(b, 'vi'))
+        .map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    if ([...types].includes(prevT)) $('type').value = prevT;
+  }
+
+  function draw() {
+    const out = $('result');
+    if (!payload) { out.replaceChildren(); return; }
+    $('subtitle').textContent = 'Nguồn: ' + (payload.sheetName || 'Biểu mẫu nghỉ phép') + ' · Chỉ xem (đã ẩn cột email)';
+    if (!payload.headers.length || !payload.rows.length) {
+      $('hint').textContent = payload.syncedAt
+        ? 'Đồng bộ lúc ' + timeFmt.format(new Date(payload.syncedAt)) + ' · Chưa có dòng nghỉ phép nào.'
+        : 'Chưa có dữ liệu đồng bộ từ Google Sheet Thông tin nhân sự.';
+      out.innerHTML = '<p class="empty">Chưa có dữ liệu lịch nghỉ. Hãy chạy đồng bộ Apps Script (tài khoản it@wewin.edu.vn) để tải dữ liệu từ Sheet.</p>';
+      return;
+    }
+
+    const { timeIdx, nameIdx, typeIdx, daysIdx } = detectColumns(payload.headers);
+    const q = fold($('search').value);
+    const m = $('month').value;
+    const t = $('type').value;
+    const order = $('order').value;
+
+    let rows = payload.rows.filter(row => {
+      if (m && timeIdx >= 0 && extractMonth(row[timeIdx]) !== m) return false;
+      if (t && typeIdx >= 0 && String(row[typeIdx] || '').trim() !== t) return false;
+      if (q && !fold(row.join(' ')).includes(q)) return false;
+      return true;
+    });
+    if (order === 'newest') rows = rows.slice().reverse();
+
+    let totalDays = 0, hasDays = false;
+    if (daysIdx >= 0) {
+      for (const r of rows) {
+        const d = parseDays(r[daysIdx]);
+        if (d !== null) { totalDays += d; hasDays = true; }
+      }
+    }
+
+    $('hint').textContent =
+      rows.length + '/' + payload.rows.length + ' lượt nghỉ' +
+      (hasDays ? ' · Tổng ' + numFmt.format(totalDays) + ' ngày' : '') +
+      (payload.syncedAt ? ' · Đồng bộ lúc ' + timeFmt.format(new Date(payload.syncedAt)) : '');
+
+    if (!rows.length) {
+      out.innerHTML = '<p class="empty">Không có dòng lịch nghỉ phù hợp với bộ lọc hiện tại.</p>';
+      return;
+    }
+
+    const headHtml = payload.headers.map((h, i) => {
+      const cls = i === daysIdx ? ' class="col-days"' : '';
+      return `<th scope="col"${cls} title="${esc(h)}">${esc(shortHeader(h))}</th>`;
+    }).join('');
+
+    const bodyHtml = rows.map(row => {
+      const cells = payload.headers.map((_, i) => {
+        const val = row[i] || '';
+        if (i === timeIdx) return `<td class="col-time">${esc(val || '—')}</td>`;
+        if (i === nameIdx) return `<td class="col-name">${esc(val || '—')}</td>`;
+        if (i === typeIdx) {
+          return val ? `<td><span class="pill ${typeTone(val)}">${esc(val)}</span></td>` : '<td>—</td>';
+        }
+        if (i === daysIdx) {
+          return val ? `<td class="col-days"><span class="pill days">${esc(val)}</span></td>` : '<td class="col-days">—</td>';
+        }
+        return `<td>${esc(val || '—')}</td>`;
+      }).join('');
+      return `<tr>${cells}</tr>`;
+    }).join('');
+
+    out.innerHTML = `<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+  }
+
+  async function load() {
+    const id = ++reqId;
+    $('reload').disabled = true;
+    $('hint').className = '';
+    $('hint').textContent = 'Đang tải lịch nghỉ…';
+    try {
+      const res = await fetch('/api/admin/leave-schedule', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 401 || res.status === 403) throw Error('Bạn không có quyền xem Lịch nghỉ hoặc phiên đăng nhập đã hết.');
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body) throw Error(body?.error || 'Không tải được dữ liệu lịch nghỉ. Bấm Làm mới để thử lại.');
+      if (id !== reqId) return;
+      payload = body;
+      populateFilters();
+      draw();
+    } catch (err) {
+      if (id !== reqId) return;
+      $('hint').className = 'warn';
+      $('hint').textContent = err.message || 'Không tải được dữ liệu lịch nghỉ.';
+      $('result').replaceChildren();
+    } finally {
+      if (id === reqId) $('reload').disabled = false;
+    }
+  }
+
+  $('reload').onclick = load;
+  $('search').oninput = draw;
+  $('month').onchange = draw;
+  $('type').onchange = draw;
+  $('order').onchange = draw;
+  load();
+</script>
+</body>
+</html>

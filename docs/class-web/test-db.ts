@@ -155,6 +155,108 @@ async function check() {
   const finish = (j: any, extra: unknown) =>
     call("result", { job: j.job, lease: j.lease, ...(extra as object) });
   await finish(read, { board });
+  // Both campuses can write through the same signed protocol, without granting publication.
+  process.env.CLASS_WEB_MAX_MODE="WRITE";
+  for (const branch of ["NTL","XVNT"]) {
+    const classId=branch+"-"+mock.code;
+    const entry=await prisma.classAssignment.findUniqueOrThrow({where:{id:classId}});
+    const run=(op:string,body:unknown)=>connector(branch,randomUUID(),op,body) as Promise<any>;
+    const config={mode:"WRITE"};
+    await run("sync",{...config,at:Date.now(),classes:[entry]});
+    if(branch==="XVNT"){
+      await detail(teacher,classId);
+      const initial=await run("claim",config);
+      assert.equal(initial.kind,"READ");
+      await run("result",{job:initial.job,lease:initial.lease,board});
+    }
+    const active=await detail(teacher,classId);
+    assert.equal(active.canEdit,true);
+    assert.equal(active.canPublish,false);
+    assert.equal(active.roster.length,1);
+    assert.deepEqual(active.board?.excluded,[]);
+    assert.equal((await detail(admin,classId)).roster.length,2);
+    assert.equal((await detail(ta,classId)).canEdit,true);
+    const edits={cycle:board.cycle,unit,changes:[
+      {key:unit+":daily:HV01",base:"",value:"4,5/9"},
+      {key:unit+":lesson:3",base:"",value:"Ôn bài"},
+    ]};
+    await assert.rejects(change(other,classId,"draft",edits),{status:403});
+    await assert.rejects(change(teacher,classId,"draft",{...edits,changes:[
+      {key:unit+":daily:HV02",base:"",value:"8/10"},
+    ]}),{status:400});
+    await change(teacher,classId,"draft",edits);
+    await change(ta,classId,"draft",{cycle:board.cycle,unit:"T:mock1",changes:[
+      {key:"T:mock1:0:HV01",base:"",value:"4.5/9"},
+      {key:"F:H:HV01",base:"",value:"Luyện nghe"},
+      {key:"F:I:HV01",base:"",value:"Có tiến bộ"},
+    ]});
+    const write=await run("claim",config);
+    assert.equal(write.kind,"WRITE");
+    assert.equal(write.actors.length,2);
+    assert.equal(write.profileId,entry.profileId);
+    // Editing while Connector WRITE is RUNNING must return retryable 409 so UI keeps local draft smoothly.
+    await assert.rejects(
+      change(teacher,classId,"draft",{cycle:board.cycle,unit,changes:[{key:unit+":lesson:4",base:"",value:"Tài liệu"}]}),
+      (err: { status?: number; retryable?: boolean }) => err.status === 409 && err.retryable === true,
+    );
+    const values={...board.values};
+    for(const [k,p] of Object.entries(write.patches))values[k]=(p as {value:string}).value;
+    await run("result",{job:write.job,lease:write.lease,board:{...board,values}});
+    const done=await detail(ta,classId);
+    assert.equal(done.drafts.length,0);
+    assert.equal(done.board?.values[unit+":lesson:3"],"Ôn bài");
+    assert.equal(done.board?.values["T:mock1:0:HV01"],"4.5/9");
+    for(const action of ["preview","publish"])
+      await assert.rejects(change(teacher,classId,action,{cycle:board.cycle,unit}),{status:403});
+    assert.equal(await prisma.classPublication.count({where:{classId}}),0);
+    assert.equal((await run("claim",config)).job,null);
+  }
+  // Cross-month draft without live column must be refused even after manager unlock.
+  await change(admin,id,"unlock",{cycle:board.cycle,unit:"D:2025-04-03",reason:"Cross-month test"});
+  await assert.rejects(
+    change(admin,id,"draft",{cycle:board.cycle,unit:"D:2025-04-03",changes:[{key:"D:2025-04-03:lesson:0",base:"",value:"Cũ"}]}),
+    /tháng trước|lưu trữ/,
+  );
+  // REVIEW issue cleanup: discard clears WRITE REVIEW issue, but NEVER swallows a PUBLISH REVIEW issue.
+  await prisma.classSyncJob.create({
+    data:{branch:"NTL",classId:id,actor:teacher.id,kind:"WRITE",state:"REVIEW",payload:{cycle:board.cycle}},
+  });
+  await prisma.classAssignment.update({where:{id},data:{issue:"Lỗi ghi nháp cũ"}});
+  await change(admin,id,"discard",{cycle:board.cycle,unit,reason:"Đã đối soát WRITE"});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,null);
+  assert.equal(await prisma.classSyncJob.count({where:{classId:id,kind:"WRITE",state:"REVIEW"}}),0);
+  const pubReview=await prisma.classSyncJob.create({
+    data:{branch:"NTL",classId:id,actor:teacher.id,kind:"PUBLISH",state:"REVIEW",payload:{issue:"Cần đối soát lượt phát hành"}},
+  });
+  await prisma.classAssignment.update({where:{id},data:{issue:"Cần đối soát lượt phát hành"}});
+  // Regression: when PUBLISH is in REVIEW, a failed WRITE and subsequent discard must NEVER overwrite the PUBLISH message with the old WRITE error.
+  await change(teacher,id,"draft",{cycle:board.cycle,unit,changes:[{key:unit+":lesson:4",base:"",value:"Tài liệu lỗi"}]});
+  const failedWrite=await call("claim",{mode:"WRITE"});
+  assert.equal(failedWrite.kind,"WRITE");
+  await finish(failedWrite,{board:(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).snapshot as typeof board,error:"Sheet đã thay đổi, cần đối chiếu."});
+  const combinedIssue=(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue||"";
+  assert.match(combinedIssue,/Cần đối soát lượt phát hành/);
+  assert.match(combinedIssue,/Sheet đã thay đổi/);
+  await change(admin,id,"discard",{cycle:board.cycle,unit,reason:"Bỏ nháp lỗi WRITE, giữ nguyên thông báo PUBLISH"});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
+  // Fresh READ after failed WRITE restores dataAt without clearing the open PUBLISH REVIEW issue.
+  const reread=await call("claim",{mode:"WRITE"});
+  assert.equal(reread.kind,"READ");
+  const curSnap=(await prisma.classAssignment.findUniqueOrThrow({where:{id}})).snapshot as typeof board;
+  await finish(reread,{board:curSnap});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
+  // Even a subsequent successful WRITE must not wipe an open PUBLISH REVIEW issue.
+  await change(teacher,id,"draft",{cycle:board.cycle,unit,changes:[{key:unit+":lesson:5",base:"",value:"Ghi chú"}]});
+  const writeDuringPubReview=await call("claim",{mode:"WRITE"});
+  assert.equal(writeDuringPubReview.kind,"WRITE");
+  await finish(writeDuringPubReview,{board:{...curSnap,values:{...curSnap.values,[unit+":lesson:5"]:"Ghi chú"}}});
+  assert.equal((await prisma.classAssignment.findUniqueOrThrow({where:{id}})).issue,"Cần đối soát lượt phát hành");
+  await prisma.classSyncJob.update({where:{id:pubReview.id},data:{state:"DONE"}});
+  await prisma.classAssignment.update({where:{id},data:{issue:null}});
+  console.log("PASS: WRITE for assigned GV/TA on NTL + XVNT, five fields, review isolation, no publication");
+  process.env.CLASS_WEB_MAX_MODE="SEND";
+  await assert.rejects(change(teacher,id,"preview",{cycle:board.cycle,unit}),{status:403});
+  await call("sync",{mode:"SEND",at:Date.now(),classes:[{...mock,staff}]});
   const ntl = async () => (await listClasses(ta)).rows.find((c) => c.id === id)!;
   assert.equal((await ntl()).pendingAttendance, 1);
   assert.equal((await ntl()).hasLesson, true);
@@ -181,10 +283,23 @@ async function check() {
   const both = await Promise.all(
     [teacher, ta].map(async (user) => ({
       user,
-      pre: (await change(user, id, "preview", req)) as { token: string; skipped: string[] },
+      pre: (await change(user, id, "preview", req)) as {
+        token: string;
+        skipped: string[];
+        excludedCount: number;
+        roster: { code: string; name: string }[];
+        values: Record<string, string>;
+      },
     })),
   );
-  assert.deepEqual(both[0].pre.skipped, ["HV02"]);
+  // Non-managers must not see raw excluded student codes in preview DTO; only the count.
+  assert.deepEqual(both[0].pre.skipped, []);
+  assert.equal(both[0].pre.excludedCount, 1);
+  assert.deepEqual(both[0].pre.roster, [{ code: "HV01", name: "Học viên mẫu" }]);
+  assert.equal(both[0].pre.values[unit + ":att:HV01"], "Đúng giờ");
+  const adminPre = (await change(admin, id, "preview", req)) as { skipped: string[]; excludedCount: number };
+  assert.deepEqual(adminPre.skipped, ["HV02"]);
+  assert.equal(adminPre.excludedCount, 1);
   const race = await Promise.allSettled(
     both.map(({ user, pre }) => change(user, id, "publish", { ...req, token: pre.token })),
   );
@@ -557,6 +672,43 @@ async function check() {
   const session = (await calendar(ta, id, archivedDay)).session;
   assert.equal(session?.marks.HV01, "Vắng");
   assert.equal(session?.lesson[0], "Animals");
+  // Regression: a boundary date archived under an adjacent month period must still load when selected,
+  // AND an older month's archive containing the same date must NEVER overwrite the matching month's block.
+  await prisma.weWinAcademicSnapshot.createMany({
+    data: [
+      {
+        ...record,
+        section: "attendance",
+        period: "2026-12",
+        payload: [
+          {
+            title: "Attendance",
+            columns: ["Code", "Name", "29/11/2026", "01/12/2026"],
+            rows: [["HV01", "An", "Đúng giờ", "Đúng giờ"]],
+          },
+        ],
+      },
+      {
+        ...record,
+        section: "attendance",
+        period: "2026-11",
+        payload: [
+          {
+            title: "Attendance",
+            columns: ["Code", "Name", "01/12/2026"],
+            rows: [["HV01", "An", "Vắng"]],
+          },
+        ],
+      },
+    ],
+  });
+  const boundaryDates = await calendar(teacher, id, new URLSearchParams());
+  assert.ok(boundaryDates.dates.includes("2026-11-29"));
+  assert.ok(boundaryDates.dates.includes("2026-12-01"));
+  const boundarySession = (await calendar(teacher, id, new URLSearchParams({ day: "2026-11-29" }))).session;
+  assert.equal(boundarySession?.marks.HV01, "Đúng giờ");
+  const decSession = (await calendar(teacher, id, new URLSearchParams({ day: "2026-12-01" }))).session;
+  assert.equal(decSession?.marks.HV01, "Đúng giờ");
   const feedback = new URLSearchParams({ section: "feedback" });
   assert.equal((await savedHistory(teacher, id, feedback)).data, null);
   await prisma.classPublication.create({

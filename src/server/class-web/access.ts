@@ -22,12 +22,18 @@ export class Problem extends Error {
   constructor(
     message: string,
     readonly status = 409,
+    readonly retryable = false,
   ) {
     super(message);
   }
 }
-export function requireThat(condition: unknown, message: string, status = 409): asserts condition {
-  if (!condition) throw new Problem(message, status);
+export function requireThat(
+  condition: unknown,
+  message: string,
+  status = 409,
+  retryable = false,
+): asserts condition {
+  if (!condition) throw new Problem(message, status, retryable);
 }
 export function reply(body: unknown, status = 200) {
   return Response.json(body, {
@@ -39,7 +45,8 @@ export async function respond(work: () => Promise<unknown>) {
   try {
     return reply(await work());
   } catch (e) {
-    if (e instanceof Problem) return reply({ error: e.message }, e.status);
+    if (e instanceof Problem)
+      return reply(e.retryable ? { error: e.message, retryable: true } : { error: e.message }, e.status);
     if (e instanceof ZodError || e instanceof SyntaxError)
       return reply({ error: "Dữ liệu không hợp lệ." }, 400);
     if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(e.code))
@@ -49,11 +56,13 @@ export async function respond(work: () => Promise<unknown>) {
 }
 export async function actor(req: Request) {
   if (req.method !== "GET") {
+    const origin = req.headers.get("origin");
+    const configuredOrigin = process.env.NEXT_PUBLIC_ADMIN_ORIGIN?.trim().replace(/\/+$/, "");
     requireThat(
       req.headers.get("content-type")?.startsWith("application/json") &&
-        (!req.headers.has("origin") ||
-          req.headers.get("origin") === new URL(req.url).origin ||
-          req.headers.get("origin") === process.env.NEXT_PUBLIC_ADMIN_ORIGIN),
+        (!origin ||
+          origin === new URL(req.url).origin ||
+          (!!configuredOrigin && origin === configuredOrigin)),
       "Yêu cầu không hợp lệ.",
       403,
     );
@@ -140,7 +149,7 @@ export async function access(tx: Db, id: string, user: Actor, action?: WriteActi
   ]);
   if (action) requireThat(canChangeClass(current, action), "Không có quyền thao tác trên lớp.", 403);
   const c = row && { ...row, grants: grants(row) };
-  requireThat(c && canOpen(c, user), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
+  requireThat(c && canOpen(c, current), "Lớp không khả dụng hoặc phân công đã thay đổi.", 403);
   const master = (await directory(tx, c.branch)).get(id);
   requireThat(master && master.profileId === c.profileId, "Hồ sơ lớp đã thay đổi. Chờ đồng bộ.");
   const roster = master.roster.map((s) => ({ ...s, code: nameKey(s.code) }));
@@ -171,6 +180,51 @@ export async function patches(tx: Db, classId: string) {
   return (row?.patches ?? {}) as unknown as Patches;
 }
 
+export function jobIssue(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const issue = (payload as { issue?: unknown }).issue;
+  return typeof issue === "string" && issue.trim() ? issue.trim() : null;
+}
+export function withJobIssue(payload: unknown, issue: string | null): Prisma.InputJsonValue {
+  const base =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>) }
+      : {};
+  if (issue) base.issue = issue;
+  else delete base.issue;
+  return asJson(base);
+}
+export async function syncClassIssue(tx: Db, classId: string) {
+  const reviews = await tx.classSyncJob.findMany({
+    where: { classId, state: "REVIEW", kind: { in: ["PUBLISH", "VERIFY", "WRITE"] } },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true, kind: true, payload: true },
+  });
+  const publishJob = reviews.find((j) => j.kind === "PUBLISH" || j.kind === "VERIFY");
+  const writeJob = reviews.find((j) => j.kind === "WRITE");
+  let publishMsg = publishJob ? jobIssue(publishJob.payload) : null;
+  const writeMsg = writeJob ? jobIssue(writeJob.payload) : null;
+  let next: string | null = null;
+  if (publishJob) {
+    if (!publishMsg) {
+      const existing =
+        (await tx.classAssignment.findUnique({ where: { id: classId }, select: { issue: true } }))
+          ?.issue ?? null;
+      publishMsg =
+        existing?.split(" · Ghi nháp: ")[0].trim() || "Có lượt phát hành cần đối soát.";
+      await tx.classSyncJob.update({
+        where: { id: publishJob.id },
+        data: { payload: withJobIssue(publishJob.payload, publishMsg) },
+      });
+    }
+    next = writeMsg && writeMsg !== publishMsg ? `${publishMsg} · Ghi nháp: ${writeMsg}` : publishMsg;
+  } else if (writeJob) {
+    next = writeMsg || "Có nháp ghi cần đối soát.";
+  }
+  await tx.classAssignment.update({ where: { id: classId }, data: { issue: next } });
+  return next;
+}
+
 // Caller holds the branch lock. Never resume mutations after an assignment gap.
 export async function quarantine(tx: Db, classIds: string[]) {
   if (!classIds.length) return;
@@ -180,15 +234,17 @@ export async function quarantine(tx: Db, classIds: string[]) {
       state: { in: ["RUNNING", "PENDING"] },
       kind: { in: ["WRITE", "PUBLISH"] },
     },
-    select: { id: true, classId: true },
+    select: { id: true, classId: true, payload: true },
   });
   if (!jobs.length) return;
-  await tx.classSyncJob.updateMany({
-    where: { id: { in: jobs.map((j) => j.id) } },
-    data: { state: "REVIEW", lease: null },
-  });
-  await tx.classAssignment.updateMany({
-    where: { id: { in: jobs.map((j) => j.classId) } },
-    data: { issue: "Tác vụ trước khi tạm dừng cần được đối soát." },
-  });
+  const message = "Tác vụ trước khi tạm dừng cần được đối soát.";
+  for (const job of jobs) {
+    await tx.classSyncJob.update({
+      where: { id: job.id },
+      data: { state: "REVIEW", lease: null, payload: withJobIssue(job.payload, message) },
+    });
+  }
+  for (const classId of new Set(jobs.map((j) => j.classId))) {
+    await syncClassIssue(tx, classId);
+  }
 }

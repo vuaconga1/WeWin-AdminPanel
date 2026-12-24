@@ -88,9 +88,30 @@ function cwBridgeConfig_(cfg) {
 }
 function classWebCheckLibrary() {
   const cfg = cwConfig_();
-  cwCheck_(cfg.mode === "READ_ONLY", "Chỉ kiểm tra ở READ_ONLY.");
+  cwCheck_(cfg.mode !== "SEND", "Chỉ chạy kiểm tra trước khi bật SEND.");
   const status = cwBridgeConfig_(cfg);
-  console.log(JSON.stringify({branch:cfg.branch, bridge:status.version, portalReady:status.portalReady}));
+  const att = SpreadsheetApp.openById(status.attendanceId);
+  cwSheet_(att, "ATTENDANCE_LOG");
+  cwSheet_(att, "TUTOR_SUBMISSION_LOG");
+  const zalo = SpreadsheetApp.openById(cfg.get("ZALO_ID"));
+  cwSheet_(zalo, "CONTACTS");
+  cwSheet_(zalo, "DAILY_QUEUE");
+  cwSheet_(zalo, "FINAL_REVIEW");
+  cwSheet_(zalo, "MINITEST_REVIEW_AUDIT");
+  cwEvidence_(zalo);
+  const membership = PROFILE_SEND_load_(zalo);
+  const report = {
+    branch: cfg.branch,
+    mode: cfg.mode,
+    bridge: status.version,
+    portalReady: status.portalReady,
+    attendanceReady: true,
+    zaloSheetsReady: true,
+    membershipGateEnabled: !membership.disabled,
+    officeMailConnector: cfg.get("OFFICE_MAIL") === "ON",
+  };
+  console.log(JSON.stringify(report));
+  return report;
 }
 function cwStaffColumns_(input) {
   const msg = "Cần xác nhận cột GV/TA.";
@@ -148,9 +169,9 @@ function cwCall_(cfg, op, body) {
   cwCheck_(r.getResponseCode() === 200, "API " + op + " HTTP " + r.getResponseCode());
   return JSON.parse(r.getContentText());
 }
-function cwSheet_(book, name) {
+function cwSheet_(book, name, reason) {
   const sheet = book.getSheetByName(name);
-  cwCheck_(sheet, "Thiếu tab " + name);
+  cwCheck_(sheet, reason || "Thiếu tab " + name);
   return sheet;
 }
 function cwLink_(rich, formula) {

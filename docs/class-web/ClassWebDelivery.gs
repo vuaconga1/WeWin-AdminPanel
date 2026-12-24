@@ -77,9 +77,11 @@ function cwQueuePlan_(ctx) {
     .replace(/\s+/g, " ")
     .split(/\s+[-–—]\s+/)[0]
     .trim();
+  const mirrorName = (className + (test ? " FINAL" : "")).replace(/[\\\/?*\[\]:]/g, "-").slice(0, 99);
   const mirror = cwSheet_(
     zalo,
-    (className + (test ? " FINAL" : "")).replace(/[\\\/?*\[\]:]/g, "-").slice(0, 99),
+    mirrorName,
+    "Thiếu tab đối chiếu lớp \"" + mirrorName + "\" trong bảng Zalo trung tâm.",
   );
   cwCheck_(queue.getSheetId() !== mirror.getSheetId(), "Trùng bảng hàng chờ.");
   const known = cwEvidence_(zalo);

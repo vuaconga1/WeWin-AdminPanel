@@ -30,7 +30,10 @@ thead th{background:#f8fafc;color:#64748b;position:sticky;top:0;z-index:1;font-s
 .data-table th:first-child{position:sticky;left:0;background:#f8fafc}.data-table thead th:first-child{z-index:2;background:#f8fafc}
 .class-table td:first-child{min-width:190px}.class-table td{vertical-align:middle}.class-table td:last-child{min-width:76px}.class-table tr:last-child td{border-bottom:0}.class-table .row-meta{display:block;color:var(--muted);font-size:.76rem}.class-table .class-name{font-weight:700;color:var(--navy)}
 .badge{display:inline-block;border-radius:999px;padding:3px 8px;font-weight:600;font-size:.73rem;background:var(--accent-bg);color:var(--navy);white-space:nowrap}.badge.good{background:#dcfce7;color:#166534}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#ffe4e6;color:#be123c}
-.badge[data-branch="NTL"]{background:#e0f2fe;color:#075985}.badge[data-branch="XVNT"]{background:#ede9fe;color:#5b21b6}.message{padding:14px;margin:12px 0;border-radius:8px;background:var(--accent-bg);color:var(--navy)}
+.badge[data-branch="NTL"]{background:#e0f2fe;color:#075985}.badge[data-branch="XVNT"]{background:#ede9fe;color:#5b21b6}
+.badge.final{background:#ffe4e6;color:#be123c;border:1px solid #fecdd3}.badge.mock{background:#fef3c7;color:#92400e}.badge.mid{background:#ffedd5;color:#9a3412}.badge.mini{background:#dcfce7;color:#166534}.badge.meeting{background:#e0edff;color:#1e40af;border:1px solid #bfdbfe}
+.tt-link{display:inline-flex;align-items:center;gap:4px;font-size:.76rem;font-weight:600;margin-top:3px}
+.message{padding:14px;margin:12px 0;border-radius:8px;background:var(--accent-bg);color:var(--navy)}
 .warning{background:#fffbeb;color:#92400e;border:1px solid #fde68a}.group-title{padding:12px 14px;color:var(--navy);font-weight:700}
 .sync-note{padding:9px 13px;background:#f8fafc;border:1px solid var(--border);border-radius:8px}.panels{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}.panels .panel{margin:0}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;min-height:50px;background:#fff;color:var(--navy);border-bottom:1px solid var(--border)}.panel-head h2{color:var(--navy)}.panel-head button{min-height:36px;font-size:.8rem;background:transparent;border:0;color:var(--accent);padding:6px 8px}.panel-head button:hover{color:var(--navy);text-decoration:underline}
@@ -58,22 +61,43 @@ thead th{background:#f8fafc;color:#64748b;position:sticky;top:0;z-index:1;font-s
 <section id="overview" aria-label="Tổng quan học vụ">
   <nav id="views" class="tabs panel views" aria-label="Khu vực Học vụ"></nav>
   <p id="freshness" class="sync-note muted">Chưa có bản đồng bộ.</p>
-  <div class="stats">
+  <div id="academic-stats" class="stats">
     <div class="stat">Lớp đang học<strong id="classes">—</strong><span class="muted">Lớp đã xác minh</span></div>
     <div class="stat">Học viên đang học<strong id="students">—</strong><span id="enrollment-caption" class="muted">Lượt ghi danh: —</span></div>
     <div class="stat">Lớp Tutor<strong id="tutors">—</strong><span class="muted">Phân loại theo tên lớp</span></div>
     <div class="stat">Lớp dưới 60%<strong id="low-scores">—</strong><span id="tested-caption" class="muted">Mini/Mocktest có điểm</span></div>
     <div class="stat">Lớp thiếu báo bài / ĐD<strong id="gaps">—</strong><span id="tracking-caption" class="muted">Ngày đã kết thúc, có dữ liệu</span></div>
   </div>
-  <div class="toolbar filters" aria-label="Bộ lọc lớp">
+  <div id="academic-filters" class="toolbar filters" aria-label="Bộ lọc lớp">
     <label>Cơ sở<select id="branch"><option value="">Tất cả cơ sở</option><option>NTL</option><option>XVNT</option></select></label>
     <label>Tìm lớp hoặc giáo viên<input id="search" type="search" placeholder="Tên lớp, mã lớp, giáo viên…"></label>
     <label>Tình trạng<select id="status"><option value="">Tất cả tình trạng</option><option value="low">Điểm dưới 60%</option><option value="missing">Thiếu báo bài / điểm danh</option><option value="unknown">Chưa đủ dữ liệu / lỗi nguồn</option></select></label>
     <button id="reset" class="primary" type="button">Đặt lại bộ lọc</button>
   </div>
   <div id="class-list"></div>
-  <p class="help muted">Tỷ lệ báo bài và điểm danh tính trên các ngày quá khứ có ghi nhận ở một trong hai nguồn hiện tại. Điểm danh có ghi nhận không có nghĩa cả lớp đã được điểm danh đầy đủ.</p>
-  <p class="help muted">Điểm Mini/Mocktest là trung bình theo học viên có điểm ở bài mới nhất có thể xác định, hoặc bài có điểm cuối trong bảng. Chưa đồng bộ ngày khai giảng và mục tiêu Tutor.</p>
+  <div id="academic-help">
+    <p class="help muted">Tỷ lệ báo bài và điểm danh tính trên các ngày quá khứ có ghi nhận ở một trong hai nguồn hiện tại. Điểm danh có ghi nhận không có nghĩa cả lớp đã được điểm danh đầy đủ.</p>
+    <p class="help muted">Điểm Mini/Mocktest là trung bình theo học viên có điểm ở bài mới nhất có thể xác định, hoặc bài có điểm cuối trong bảng. Chưa đồng bộ ngày khai giảng và mục tiêu Tutor.</p>
+  </div>
+  <div id="test-tracking-view" hidden>
+    <div class="stats">
+      <div class="stat">Tổng bài test<strong id="tt-total">—</strong><span id="tt-period-caption" class="muted">Theo bộ lọc hiện tại</span></div>
+      <div class="stat">Final · Họp PH<strong id="tt-final">—</strong><span class="muted">Chỉ bài Final có lịch họp PH (+14 ngày)</span></div>
+      <div class="stat">Hoàn tất<strong id="tt-done">—</strong><span class="muted">GV nộp &amp; Office đã gửi</span></div>
+      <div class="stat">Quá hạn GV / VP<strong id="tt-overdue">—</strong><span id="tt-overdue-caption" class="muted">Cần đôn đốc ngay</span></div>
+      <div class="stat">Đang chờ xử lý<strong id="tt-pending">—</strong><span id="tt-pending-caption" class="muted">GV chưa nộp hoặc VP chưa gửi</span></div>
+    </div>
+    <div class="toolbar filters" aria-label="Bộ lọc Tracking Test">
+      <label>Kỳ hiển thị<select id="tt-period"></select></label>
+      <label>Giáo viên<select id="tt-teacher"><option value="">Tất cả giáo viên</option></select></label>
+      <label>Loại Test<select id="tt-type"><option value="">Tất cả loại</option><option value="final">Final Test (có họp PH)</option><option value="mini">Mini Test</option><option value="mock">Mock Test</option><option value="mid">Mid-term</option></select></label>
+      <label>Trạng thái<select id="tt-status"><option value="">Tất cả trạng thái</option><option value="overdue">Quá hạn (GV / Office)</option><option value="gv_pending">Chờ GV nộp</option><option value="office_pending">Chờ Office gửi</option><option value="done">Hoàn tất</option><option value="meeting">Có lịch Họp PH</option></select></label>
+      <label>Tìm kiếm<input id="tt-search" type="search" placeholder="Tên lớp, giáo viên, ghi chú…"></label>
+      <button id="tt-reset" class="primary" type="button">Đặt lại</button>
+    </div>
+    <div id="tt-list"></div>
+    <p class="help muted">Nguồn: bảng TEST TRACKING_WEWIN 2026 (chỉ xem trực tiếp, bỏ qua tab mẫu và tab ẩn). Lịch Họp Phụ Huynh dự kiến chỉ hiển thị cho bài Final (+14 ngày sau Ngày Test).</p>
+  </div>
 </section>
 <section id="detail" aria-label="Chi tiết lớp" hidden>
   <p style="margin-top:12px"><a id="back" href="?">← Quay lại danh sách</a></p>
@@ -90,14 +114,18 @@ thead th{background:#f8fafc;color:#64748b;position:sticky;top:0;z-index:1;font-s
 "use strict";
 const $ = id => document.getElementById(id);
 const names = {roster:"Danh sách học viên",attendance:"Điểm danh",daily:"Điểm theo buổi",tests:"Mini/Mocktest",feedback:"Nhận xét",lessons:"Báo bài"};
-const views = {overview:"Tổng quan",regular:"Lớp chính khóa",tutor:"Lớp Tutor",alerts:"Cảnh báo học thuật",tracking:"Báo bài & điểm danh"};
+const views = {overview:"Tổng quan",regular:"Lớp chính khóa",tutor:"Lớp Tutor",alerts:"Cảnh báo học thuật",tracking:"Báo bài & điểm danh",testTracking:"Tracking Test"};
 const time = new Intl.DateTimeFormat("vi-VN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Bangkok"});
 const formatTime = stamp => stamp ? time.format(new Date(stamp)) : "Chưa đồng bộ";
+const formatDay = iso => iso ? iso.split("-").reverse().join("/") : "—";
+const formatMonth = ym => ym && /^\d{4}-\d{2}$/.test(ym) ? "Tháng "+Number(ym.slice(5))+"/"+ym.slice(0,4) : "Chưa rõ tháng";
 const normalize = text => text.toLocaleLowerCase("vi").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
 const num = new Intl.NumberFormat("vi-VN",{maximumFractionDigits:1});
 const params = () => new URLSearchParams(location.search);
 const currentView = () => {const key=params().get("view");return Object.hasOwn(views,key)?key:"overview";};
-let overviewRows = [], controller, requestId = 0, priorScroll = 0, priorTable, lastLink = "";
+let overviewRows = [], overviewFreshness = "", overviewWarning = "", overviewHasWarning = false;
+let trackingData = null, trackingController = null, trackingRequestId = 0;
+let controller, requestId = 0, priorScroll = 0, priorTable, lastLink = "";
 function element(tag,text){ const el=document.createElement(tag); if(text!==undefined) el.textContent=text; return el; }
 function note(text, warning=false){ const el=$("message"); el.hidden=!text; el.textContent=text; el.classList.toggle("warning",warning); }
 function table(columns,rows,label,classes=false){
@@ -125,6 +153,7 @@ function move(p, replace=false){
 function setView(id){
   const p=params();if(id==="overview")p.delete("view");else p.set("view",id);
   history.pushState(null,"","?"+p);drawClasses();
+  if(id==="testTracking"&&!trackingData) loadTestTracking(false);
 }
 for(const [id,label] of Object.entries(views)){
   const button=element("button",label);button.type="button";button.dataset.view=id;
@@ -215,10 +244,193 @@ function highlights(list){
   }
   grid.append(chart,alerts);return grid;
 }
+const ttIsDone = x => (x.gvState==="done_on_time"||x.gvState==="done_late")&&(x.officeState==="done_on_time"||x.officeState==="done_late");
+const ttIsOverdue = x => x.gvState==="overdue"||x.officeState==="overdue";
+const ttIsPending = x => !ttIsDone(x);
+function ttTypeBadge(item){
+  const cls=item.isFinal?"final":item.testType==="Mock Test"?"mock":item.testType==="Mid-term"?"mid":item.testType==="Mini Test"?"mini":"";
+  return badge(item.testType,cls);
+}
+function ttStateCell(state,doneDate,deadline,doneLabel){
+  const map={
+    done_on_time:[doneLabel,"good"],
+    done_late:[doneLabel+" (trễ)","warn"],
+    overdue:["Quá hạn","bad"],
+    pending:["Chờ",""],
+  };
+  const [label,tone]=map[state]||["Chờ",""];
+  const box=element("div");
+  box.append(badge(label,tone));
+  const sub=[];
+  if(doneDate)sub.push((doneLabel==="Đã nộp"?"Nộp: ":"Gửi: ")+formatDay(doneDate));
+  if(deadline)sub.push("Hạn: "+formatDay(deadline));
+  if(sub.length){const meta=element("span",sub.join(" · "));meta.className="row-meta";box.append(meta);}
+  return box;
+}
+function populateTrackingSelectors(data){
+  const periodSel=$("tt-period"), prevPeriod=periodSel.value||"current_next";
+  periodSel.replaceChildren();
+  const baseOpts=[
+    ["current_next",`Tháng hiện tại & tiếp theo (${formatMonth(data.currentMonth)} & ${formatMonth(data.nextMonth)})`],
+    ["current",`Chỉ tháng hiện tại (${formatMonth(data.currentMonth)})`],
+    ["next",`Chỉ tháng tiếp theo (${formatMonth(data.nextMonth)})`],
+    ["overdue_past","Quá hạn / Chưa xong tháng trước"],
+    ["all","Tất cả các tháng"],
+  ];
+  for(const [val,label] of baseOpts){const o=element("option",label);o.value=val;periodSel.append(o);}
+  for(const ym of data.months){const o=element("option",formatMonth(ym));o.value="m:"+ym;periodSel.append(o);}
+  periodSel.value=[...periodSel.options].some(o=>o.value===prevPeriod)?prevPeriod:"current_next";
+
+  const teacherSel=$("tt-teacher"), prevTeacher=teacherSel.value||"";
+  teacherSel.replaceChildren(element("option","Tất cả giáo viên"));
+  teacherSel.options[0].value="";
+  for(const t of data.teachers){const o=element("option",t);o.value=t;teacherSel.append(o);}
+  teacherSel.value=data.teachers.includes(prevTeacher)?prevTeacher:"";
+}
+function drawTestTracking(){
+  const out=$("tt-list");out.replaceChildren();
+  if(!trackingData){
+    empty(panel("Tracking Test"),"Đang tải dữ liệu Tracking Test…");
+    return;
+  }
+  const period=$("tt-period").value||"current_next";
+  const teacher=$("tt-teacher").value||"";
+  const type=$("tt-type").value||"";
+  const st=$("tt-status").value||"";
+  const q=normalize($("tt-search").value.trim());
+
+  const byPeriod=trackingData.items.filter(item=>{
+    if(period==="current_next") return item.monthKey===trackingData.currentMonth||item.monthKey===trackingData.nextMonth;
+    if(period==="current") return item.monthKey===trackingData.currentMonth;
+    if(period==="next") return item.monthKey===trackingData.nextMonth;
+    if(period==="overdue_past") return item.monthKey&&item.monthKey<trackingData.currentMonth&&ttIsPending(item);
+    if(period.startsWith("m:")) return item.monthKey===period.slice(2);
+    return true;
+  });
+  const filtered=byPeriod.filter(item=>{
+    if(teacher&&item.teacher!==teacher) return false;
+    if(type==="final"&&!item.isFinal) return false;
+    if(type==="mini"&&item.testType!=="Mini Test") return false;
+    if(type==="mock"&&item.testType!=="Mock Test") return false;
+    if(type==="mid"&&item.testType!=="Mid-term") return false;
+    if(st==="overdue"&&!ttIsOverdue(item)) return false;
+    if(st==="gv_pending"&&(item.gvState==="done_on_time"||item.gvState==="done_late")) return false;
+    if(st==="office_pending"&&(item.officeState==="done_on_time"||item.officeState==="done_late")) return false;
+    if(st==="done"&&!ttIsDone(item)) return false;
+    if(st==="meeting"&&!item.parentMeetingDate) return false;
+    if(q&&!normalize(`${item.teacher} ${item.className} ${item.testType} ${item.note}`).includes(q)) return false;
+    return true;
+  });
+
+  const finalCount=filtered.filter(x=>x.isFinal).length;
+  const doneCount=filtered.filter(ttIsDone).length;
+  const overdueGv=filtered.filter(x=>x.gvState==="overdue").length;
+  const overdueOff=filtered.filter(x=>x.officeState==="overdue").length;
+  const overdueItems=filtered.filter(ttIsOverdue).length;
+  const pendingItems=filtered.filter(x=>ttIsPending(x)&&!ttIsOverdue(x)).length;
+  $("tt-total").textContent=num.format(filtered.length);
+  $("tt-final").textContent=num.format(finalCount);
+  $("tt-done").textContent=num.format(doneCount);
+  $("tt-overdue").textContent=num.format(overdueItems);
+  $("tt-overdue-caption").textContent=`GV: ${num.format(overdueGv)} · Office: ${num.format(overdueOff)}`;
+  $("tt-pending").textContent=num.format(pendingItems);
+  $("tt-period-caption").textContent=$("tt-period").selectedOptions[0]?.textContent||"";
+
+  $("freshness").textContent="Tracking Test tải lúc: "+formatTime(trackingData.fetchedAt)+
+    (trackingData.stale?" · Đang dùng bản lưu tạm gần nhất":"")+" · "+num.format(trackingData.teachers.length)+" giáo viên";
+  note(trackingData.warnings.join(" "),Boolean(trackingData.warnings.length||trackingData.stale));
+
+  if(!filtered.length){
+    const box=panel("Danh sách Tracking Test");
+    empty(box,"Không có lịch test phù hợp với bộ lọc hiện tại.");
+    out.append(box);
+    return;
+  }
+
+  const groups=new Map();
+  for(const item of filtered){
+    const key=item.monthKey||"unknown";
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  const orderedKeys=[...groups.keys()].sort((a,b)=>{
+    if(a===trackingData.currentMonth)return -1;
+    if(b===trackingData.currentMonth)return 1;
+    if(a===trackingData.nextMonth)return -1;
+    if(b===trackingData.nextMonth)return 1;
+    return b.localeCompare(a);
+  });
+
+  for(const key of orderedKeys){
+    const list=groups.get(key);
+    const finals=list.filter(x=>x.isFinal).length;
+    const tag=key===trackingData.currentMonth?" · Tháng hiện tại":key===trackingData.nextMonth?" · Tháng tiếp theo":"";
+    const title=`${formatMonth(key)}${tag} (${num.format(list.length)} bài${finals?` · ${num.format(finals)} Final họp PH`:""})`;
+    const box=panel(title);
+    const rows=list.map(item=>{
+      const clsCell=element("div");
+      clsCell.append(rowLabel(item.className,item.note,true));
+      if(item.examLink){
+        const a=element("a","Mở link đề thi ↗");a.href=item.examLink;a.target="_blank";a.rel="noopener noreferrer";a.className="tt-link";
+        clsCell.append(a);
+      }
+      const meeting=item.parentMeetingDate?badge("Họp PH: "+formatDay(item.parentMeetingDate),"meeting"):"—";
+      return [
+        rowLabel(item.teacher,"",true),
+        clsCell,
+        ttTypeBadge(item),
+        formatDay(item.testDate),
+        ttStateCell(item.gvState,item.gvSubmittedDate,item.deadlineGv,"Đã nộp"),
+        ttStateCell(item.officeState,item.officeSentDate,item.deadlineOffice,"Đã gửi"),
+        meeting,
+      ];
+    });
+    box.append(table(["Giáo viên","Lớp / Ghi chú","Loại Test","Ngày Test","Báo cáo GV","Office gửi PH","Lịch Họp PH (Dự kiến)"],rows,title,true));
+    out.append(box);
+  }
+}
+async function loadTestTracking(fresh=false){
+  trackingController?.abort();trackingController=new AbortController();
+  const id=++trackingRequestId;
+  $("refresh").disabled=true;
+  note("Đang tải Tracking Test từ Google Sheets…");
+  try{
+    const res=await fetch("/api/admin/academic/test-tracking"+(fresh?"?fresh=1":""),{
+      signal:trackingController.signal,cache:"no-store",credentials:"same-origin",
+    });
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(body.message||(res.status===401?"Phiên đăng nhập đã hết. Hãy đăng nhập lại Admin Panel.":res.status===403?"Bạn không có quyền xem Học vụ.":"Không tải được Tracking Test. Hãy thử Làm mới."));
+    if(id!==trackingRequestId) return;
+    trackingData=body;
+    populateTrackingSelectors(body);
+    if(currentView()==="testTracking") drawTestTracking();
+  }catch(e){
+    if(id!==trackingRequestId||e.name==="AbortError") return;
+    if(currentView()==="testTracking") note(e.message,true);
+  }finally{
+    if(id===trackingRequestId) $("refresh").disabled=false;
+  }
+}
 function drawClasses(){
   const q=normalize($("search").value.trim()),status=$("status").value,view=currentView();
+  const isTrackingTab=view==="testTracking";
   $("title").textContent=view==="overview"?"Academic Dashboard":views[view];
   for(const b of $("views").querySelectorAll("button"))b.setAttribute("aria-current",String(b.dataset.view===view));
+  $("academic-stats").hidden=isTrackingTab;
+  $("academic-filters").hidden=isTrackingTab;
+  $("class-list").hidden=isTrackingTab;
+  $("academic-help").hidden=isTrackingTab;
+  $("test-tracking-view").hidden=!isTrackingTab;
+  if(isTrackingTab){
+    $("subtitle").textContent="Theo dõi lịch Test · Deadline GV & Office · Lịch Họp Phụ Huynh (Final)";
+    if(trackingData) drawTestTracking();
+    else loadTestTracking(false);
+    return;
+  }
+  const selected=$("branch").value;
+  $("subtitle").textContent="Điều hành học thuật · "+(selected||"NTL / XVNT")+" · Chỉ xem";
+  $("freshness").textContent=overviewFreshness||"Chưa có bản đồng bộ.";
+  note(overviewWarning,overviewHasWarning);
   const list=overviewRows.filter(c=>normalize(`${c.code} ${c.name} ${c.teacher}`).includes(q)&&
     (status==="low"?lowScore(c):status==="missing"?missingData(c):status==="unknown"?unknown(c):true));
   const regular=list.filter(c=>!c.metrics?.tutor),tutors=list.filter(c=>c.metrics?.tutor);
@@ -243,9 +455,9 @@ function drawOverview(value){
   const missing=(selected?[selected]:["NTL","XVNT"]).filter(b=>!value.branches.some(x=>x.branch===b));
   const unverified=value.classes.filter(c=>c.availability==="unverified").length;
   const freshness=value.branches.map(b=>b.branch+": "+formatTime(b.updatedAt)).join(" · ");
-  $("subtitle").textContent="Điều hành học thuật · "+(selected||"NTL / XVNT")+" · Chỉ xem";
-  $("freshness").textContent=freshness?"Danh sách lớp cập nhật: "+freshness:"Chưa có bản đồng bộ.";
-  note([missing.length?"Chưa đồng bộ: "+missing.join(", ")+".":"",unverified?unverified+" lớp chưa xác minh nguồn, không tính vào tổng.":""].filter(Boolean).join(" "),Boolean(missing.length||unverified));
+  overviewFreshness=freshness?"Danh sách lớp cập nhật: "+freshness:"Chưa có bản đồng bộ.";
+  overviewWarning=[missing.length?"Chưa đồng bộ: "+missing.join(", ")+".":"",unverified?unverified+" lớp chưa xác minh nguồn, không tính vào tổng.":""].filter(Boolean).join(" ");
+  overviewHasWarning=Boolean(missing.length||unverified);
   drawClasses();
 }
 function drawDetail(value,p,section,period){
@@ -322,12 +534,15 @@ async function load(){
     note(e.message,true);
   }finally{if(id===requestId){$("refresh").disabled=false;$("period").disabled=false;}}
 }
-$("refresh").onclick=load;
+$("refresh").onclick=()=>{ if(!params().get("profile")&&currentView()==="testTracking") loadTestTracking(true); else load(); };
 $("branch").onchange=()=>{const p=params();if($("branch").value)p.set("branch",$("branch").value);else p.delete("branch");lastLink="";move(p,true);};
 function updateFilter(id,key){const p=params(),value=$(id).value;if(value)p.set(key,value);else p.delete(key);history.replaceState(null,"","?"+p);drawClasses();}
 $("search").oninput=()=>updateFilter("search","q");
 $("status").onchange=()=>updateFilter("status","status");
 $("reset").onclick=()=>{const p=params();["branch","q","status"].forEach(key=>p.delete(key));lastLink="";move(p,true);};
+["tt-period","tt-teacher","tt-type","tt-status"].forEach(id=>{$(id).onchange=drawTestTracking;});
+$("tt-search").oninput=drawTestTracking;
+$("tt-reset").onclick=()=>{$("tt-period").value="current_next";$("tt-teacher").value="";$("tt-type").value="";$("tt-status").value="";$("tt-search").value="";drawTestTracking();};
 $("period").onchange=()=>{const p=params();p.set("period",$("period").value);move(p);};
 $("back").onclick=e=>{e.preventDefault();const p=params();["profile","classBranch","section","period"].forEach(k=>p.delete(k));move(p);};
 window.addEventListener("popstate",load);

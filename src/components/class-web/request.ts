@@ -2,6 +2,7 @@ export class ClassRequestError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly retryable = false,
   ) {
     super(message);
   }
@@ -30,7 +31,11 @@ export async function request<T>(
   });
   const value = await res.json().catch(() => null);
   if (!res.ok || !value)
-    throw new ClassRequestError(value?.error || "Không kết nối được máy chủ.", res.status);
+    throw new ClassRequestError(
+      value?.error || "Không kết nối được máy chủ.",
+      res.status,
+      !!value?.retryable,
+    );
   return value;
 }
 export const clock = (stamp: Date | string | null) =>

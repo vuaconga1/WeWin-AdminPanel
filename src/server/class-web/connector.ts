@@ -25,8 +25,10 @@ import {
   quarantine,
   requireThat,
   resolveGrants,
+  syncClassIssue,
   userById,
   visibleBoard,
+  withJobIssue,
   type Db,
 } from "./access";
 
@@ -264,15 +266,22 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
       row.retryReadAt = failure.retryReadAt;
     }
     const uncertain = j.kind === "PUBLISH" || j.kind === "WRITE";
+    const lostMsg = "Tác vụ mất phản hồi, cần đối soát trước khi thử lại.";
     await tx.classSyncJob.update({
       where: { id: j.id },
-      data: { state: uncertain ? "REVIEW" : j.kind === "READ" ? "DONE" : "PENDING", lease: null },
+      data: {
+        state: uncertain ? "REVIEW" : j.kind === "READ" ? "DONE" : "PENDING",
+        lease: null,
+        ...(uncertain ? { payload: withJobIssue(j.payload, lostMsg) } : {}),
+      },
     });
-    if (uncertain)
+    if (uncertain) {
       await tx.classAssignment.update({
         where: { id: j.classId },
-        data: { issue: "Tác vụ mất phản hồi, cần đối soát trước khi thử lại.", dataAt: null },
+        data: { dataAt: null },
       });
+      await syncClassIssue(tx, j.classId);
+    }
   }
   const kinds = mode === "SEND" ? ["PUBLISH", "WRITE", "VERIFY"] : mode === "WRITE" ? ["WRITE"] : [];
   let j = await tx.classSyncJob.findFirst({
@@ -289,7 +298,6 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
   if (!j) {
     // V2 has no tick ID. Its 170s claim loop fits within this conservative rolling cap.
     const preload =
-      mode === "READ_ONLY" &&
       process.env["CLASS_WEB_PRELOAD_" + branch] === "true" &&
       (await tx.classSyncJob.count({
         where: {
@@ -399,11 +407,12 @@ async function claim(tx: Db, branch: string, data: unknown, directoryAt?: Date |
       });
   }
   if (!valid) {
-    await tx.classSyncJob.update({ where: { id: j.id }, data: { state: "REVIEW" } });
-    await tx.classAssignment.update({
-      where: { id: c.id },
-      data: { issue: "Phân công hoặc hồ sơ thay đổi. Kiểm tra lại." },
+    const invalidMsg = "Phân công hoặc hồ sơ thay đổi. Kiểm tra lại.";
+    await tx.classSyncJob.update({
+      where: { id: j.id },
+      data: { state: "REVIEW", payload: withJobIssue(j.payload, invalidMsg) },
     });
+    await syncClassIssue(tx, c.id);
     return { job: null };
   }
   const lease = directoryAt.getTime() + ":" + randomUUID();
@@ -545,15 +554,17 @@ async function finish(tx: Db, branch: string, data: unknown, directoryAt?: Date 
       lease: null,
       state,
       kind: again && queued && !retry && !v.more ? "VERIFY" : j.kind,
+      payload: withJobIssue(j.payload, state === "REVIEW" ? issue : null),
       availableAt: new Date(Date.now() + (v.more ? 0 : queued && !retry ? 600000 : 120000)),
     },
   });
   if (j.kind === "READ") {
     if (issue && !v.invalidAssignment)
       Object.assign(updates, failedRead(c.readFailures, Date.now(), c.readIssue ?? "SOURCE"));
-  } else if (j.kind !== "VERIFY" || issue) updates.issue = issue;
+  }
   if (Object.keys(updates).length)
     await tx.classAssignment.update({ where: { id: c.id }, data: updates });
+  if (j.kind !== "READ") await syncClassIssue(tx, c.id);
   if (v.invalidAssignment) await quarantine(tx, [c.id]);
   if (j.kind !== "READ" || issue) await audit(tx, c.id, j.actor, j.kind, { job: j.id, state, issue });
   return { ok: true };

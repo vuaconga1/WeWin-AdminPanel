@@ -4,15 +4,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 import { createHmac, createHash } from "node:crypto";
 import {
+  describeCellKey,
   grantsFor,
   fieldError,
   fraction,
+  parseClipboardGrid,
   review,
   scheduleTime,
   type Board,
   type Staff,
 } from "../../src/lib/class-web";
-import { canOpen } from "../../src/server/class-web/access";
+import { actor, canOpen } from "../../src/server/class-web/access";
 import { authenticate } from "../../src/server/class-web/connector";
 
 const staff: Staff = [
@@ -613,4 +615,350 @@ test("Mini/Mock uses manual feedback, supports partial scores and flags small-cl
   f.values["T:t:1:HV1"] = "2/3";
   f.values["T:t:2:HV1"] = "2/3";
   assert.throws(run);
+});
+
+test("describeCellKey formats all five cell types in plain Vietnamese", () => {
+  const roster = [{ code: "HV1", name: "Nguyễn An" }];
+  assert.equal(
+    describeCellKey("D:2026-12-22:att:HV1", board, roster),
+    "Nguyễn An (HV1) · Điểm danh (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("D:2026-12-22:daily:HV1", board, roster),
+    "Nguyễn An (HV1) · Điểm buổi học (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("D:2026-12-22:lesson:3", board, roster),
+    "Báo bài · Bài tập về nhà (22/12/2026)",
+  );
+  assert.equal(
+    describeCellKey("T:t:0:HV1", board, roster),
+    "Nguyễn An (HV1) · Test · Nghe",
+  );
+  assert.equal(
+    describeCellKey("F:H:HV1", board, roster),
+    "Nguyễn An (HV1) · Nhận xét · Tiêu chí",
+  );
+});
+
+test("parseClipboardGrid keeps quoted multiline cells on the same student row and rejects malformed quotes", () => {
+  const sheetsCopy =
+    '"Dòng 1\nDòng 2"\t"Ô 2"\r\n"HV2 dòng 1\n""trích dẫn""\ndòng 2"\tÔ 2 HV2\r\n';
+  assert.deepEqual(parseClipboardGrid(sheetsCopy), [
+    ["Dòng 1\nDòng 2", "Ô 2"],
+    ['HV2 dòng 1\n"trích dẫn"\ndòng 2', "Ô 2 HV2"],
+  ]);
+  assert.deepEqual(parseClipboardGrid('"Một ô\nhai dòng"'), [["Một ô\nhai dòng"]]);
+  assert.deepEqual(parseClipboardGrid("8/10\t9/10\n7/10\t8,5/10\n"), [
+    ["8/10", "9/10"],
+    ["7/10", "8,5/10"],
+  ]);
+  assert.equal(parseClipboardGrid('"Chưa đóng ngoặc\nDòng 2\tCột 2'), null);
+  assert.equal(parseClipboardGrid('"Sai"ngoặc\tCột 2'), null);
+});
+
+test("cwWrite_ refuses allocating a new column for previous-month or archived dates, allows existing column", () => {
+  const cx = vm.createContext({
+    Utilities: {
+      formatDate: (d: Date) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(0, 10),
+    },
+  });
+  vm.runInContext(source, cx);
+  cx.cwDay_ = () => "2027-01-01";
+  const makeSheet = (grid: unknown[][]) => ({
+    getMaxColumns: () => 10,
+    getLastRow: () => grid.length,
+    getDataRange: () => ({ getValues: () => grid, getDisplayValues: () => grid.map((r) => r.map(String)) }),
+    getRange: (r: number, c: number) => ({
+      canEdit: () => true,
+      getFormula: () => "",
+      getValue: () => grid[r - 1]?.[c - 1] ?? "",
+      getDisplayValue: () => String(grid[r - 1]?.[c - 1] ?? ""),
+      setValue: (v: unknown) => {
+        grid[r - 1][c - 1] = v;
+      },
+    }),
+  });
+  const historyRows = [
+    ["LỊCH SỬ", "", ""],
+    ["Mã", "Tên", "01/01/2027"],
+  ];
+  const book = {
+    getSheetByName: (name: string) =>
+      name === "History-DiemDanh" ? makeSheet(historyRows) : null,
+  };
+  const liveRows = [
+    ["", "", "", ""],
+    ["Mã", "Tên", "31/12/2026", ""],
+    ["HV1", "An", "", ""],
+  ];
+  const attSheet = makeSheet(liveRows);
+  const state = {
+    board: { ...board, values: {} },
+    tests: [],
+    fb: { index: new Map() },
+    mini: { index: new Map() },
+    tabs: {
+      att: {
+        sheet: attSheet,
+        rows: liveRows.map((r) => r.map(String)),
+        index: new Map([["HV1", 3]]),
+        header: 2,
+        dates: new Map([["2026-12-31", 3]]),
+      },
+      daily: {
+        sheet: makeSheet([["", "", ""], ["Mã", "Tên", ""], ["HV1", "An", ""]]),
+        rows: [["", "", ""], ["Mã", "Tên", ""], ["HV1", "An", ""]],
+        index: new Map([["HV1", 3]]),
+        header: 2,
+        dates: new Map(),
+      },
+      lesson: {
+        sheet: makeSheet([["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]]),
+        rows: Array.from({ length: 7 }, () => ["", "", ""]),
+        index: new Map(),
+        header: 1,
+        dates: new Map(),
+      },
+    },
+  };
+  // 1. Existing column from previous month is ALLOWED.
+  cx.cwWrite_(book, state, {
+    payload: { cycle: board.cycle },
+    patches: {
+      "D:2026-12-31:att:HV1": { cycle: board.cycle, unit: "D:2026-12-31", base: "", value: "Đúng giờ" },
+    },
+  });
+  assert.equal(liveRows[2][2], "'Đúng giờ");
+  // 2. Missing column from previous month is REJECTED.
+  assert.throws(
+    () =>
+      cx.cwWrite_(book, state, {
+        payload: { cycle: board.cycle },
+        patches: {
+          "D:2026-12-30:daily:HV1": { cycle: board.cycle, unit: "D:2026-12-30", base: "", value: "8/10" },
+        },
+      }),
+    /Ngày đã lưu trữ hoặc khác tháng hiện tại/,
+  );
+  // 3. Missing column in current month that is ALREADY in History-DiemDanh is REJECTED.
+  assert.throws(
+    () =>
+      cx.cwWrite_(book, state, {
+        payload: { cycle: board.cycle },
+        patches: {
+          "D:2027-01-01:att:HV1": { cycle: board.cycle, unit: "D:2027-01-01", base: "", value: "Vắng" },
+        },
+      }),
+    /Ngày đã lưu trữ hoặc khác tháng hiện tại/,
+  );
+});
+
+test("actor enforces JSON content-type and normalized NEXT_PUBLIC_ADMIN_ORIGIN on mutations", async () => {
+  const prev = process.env.NEXT_PUBLIC_ADMIN_ORIGIN;
+  try {
+    process.env.NEXT_PUBLIC_ADMIN_ORIGIN = "https://admin.wewin.edu.vn/";
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "text/plain", origin: "https://admin.wewin.edu.vn" },
+        }),
+      ),
+      { status: 403 },
+    );
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "application/json", origin: "https://evil.example" },
+        }),
+      ),
+      { status: 403 },
+    );
+    // Valid proxied origin (even with trailing slash in env) passes the 403 origin check and reaches Next.js session cookies().
+    await assert.rejects(
+      actor(
+        new Request("http://127.0.0.1:3002/api/my-classes/NTL-WW00001/draft", {
+          method: "PATCH",
+          headers: { "content-type": "application/json", origin: "https://admin.wewin.edu.vn" },
+        }),
+      ),
+      (err: Error & { status?: number }) => err.status !== 403 && /cookies/i.test(err.message),
+    );
+  } finally {
+    if (prev === undefined) delete process.env.NEXT_PUBLIC_ADMIN_ORIGIN;
+    else process.env.NEXT_PUBLIC_ADMIN_ORIGIN = prev;
+  }
+});
+
+test("classWebCheckLibrary runs read-only in WRITE mode, validates Attendance/Zalo sheets, and rejects SEND", () => {
+  const sheets: Record<string, Record<string, string[][]>> = {
+    ["A".repeat(30)]: {
+      ATTENDANCE_LOG: [["Ngày học"]],
+      TUTOR_SUBMISSION_LOG: [["Ngày học"]],
+    },
+    ["Z".repeat(30)]: {
+      CONTACTS: [["Mã HV"]],
+      DAILY_QUEUE: [["Ngày học"]],
+      FINAL_REVIEW: [["Trạng thái"]],
+      MINITEST_REVIEW_AUDIT: [["Run ID"]],
+      ZALO_LOG: [[
+        "Thời gian gửi", "Loại tin", "Tên lớp", "Mã HV", "Tên học viên",
+        "SĐT/Zalo UID", "Ngày học / Kỳ báo cáo", "Trạng thái", "Message ID", "Lỗi", "Hash nội dung",
+      ]],
+      _ProfileMessageReceipts: [["Hash", "Kind", "State", "MessageId", "UpdatedAt"]],
+      _ProfileMembershipGate: [["Enabled"], ["FALSE"]],
+    },
+  };
+  const cx = vm.createContext({
+    SpreadsheetApp: {
+      openById: (id: string) => ({
+        getSheetByName: (name: string) => {
+          const rows = sheets[id]?.[name];
+          if (!rows) return null;
+          return {
+            getSheetId: () => name,
+            getLastRow: () => rows.length,
+            getRange: (r: number, c: number, nr = 1, nc = 1) => ({
+              getValue: () => (rows[r - 1]?.[c - 1] === "TRUE" ? true : rows[r - 1]?.[c - 1] ?? ""),
+              getDisplayValues: () =>
+                rows.slice(r - 1, r - 1 + nr).map((row) => row.slice(c - 1, c - 1 + nc)),
+            }),
+          };
+        },
+      }),
+    },
+  });
+  vm.runInContext(source, cx);
+  let mode = "WRITE";
+  cx.cwConfig_ = () => ({
+    branch: "NTL",
+    mode,
+    get: (k: string) => (k === "ZALO_ID" ? "Z".repeat(30) : k === "OFFICE_MAIL" ? "OFF" : ""),
+  });
+  cx.WeWINLIB.WW_classWebStatus = () => ({
+    version: 1,
+    portalReady: true,
+    attendanceId: "A".repeat(30),
+    finalTemplate: "TPL",
+  });
+  cx.WeWINLIB.WW_classWebOffice = () => null;
+  const report = JSON.parse(JSON.stringify(cx.classWebCheckLibrary()));
+  assert.equal(report.mode, "WRITE");
+  assert.equal(report.portalReady, true);
+  assert.equal(report.attendanceReady, true);
+  assert.equal(report.zaloSheetsReady, true);
+  assert.equal(report.membershipGateEnabled, false);
+  mode = "SEND";
+  assert.throws(() => cx.classWebCheckLibrary(), /trước khi bật SEND/);
+});
+
+test("cwPublish_ matches Master class name with teacher suffix against WeWINLIB base class name", () => {
+  const cx = vm.createContext({
+    SpreadsheetApp: { openById: () => ({}), flush() {} },
+    Utilities: { formatDate: () => "2026-12-16" },
+  });
+  vm.runInContext(source, cx);
+  cx.PROFILE_SEND_load_ = () => ({ disabled: false });
+  cx.cwVerifiedMember_ = () => true;
+  cx.cwStudent_ = () => {};
+  cx.cwPortal_ = () => {};
+  cx.cwAttendance_ = () => {};
+  const id = "HV1";
+  const c = {
+    code: "WW00001",
+    profileId: "P".repeat(30),
+    name: "STARTERS A - MS. AN",
+    staff: [{ role: "GV1", name: "An" }],
+    students: new Map([[id, { id, name: "An", active: true, file: "F".repeat(30), note: "", start: "" }]]),
+  };
+  const unit = "D:2026-12-16";
+  const values = { [unit + ":att:" + id]: "Đúng giờ", [unit + ":lesson:0"]: "Unit 1" };
+  const job = {
+    deliveries: [],
+    publication: {
+      id: "pub-name-suffix",
+      createdAt: "2026-12-16T10:00:00Z",
+      snapshot: {
+        unit,
+        cycle: "c",
+        edition: 0,
+        values,
+        roster: [{ code: id, name: "An" }],
+        summary: { included: [id], skipped: [], problems: [], zalo: false },
+      },
+    },
+  };
+  const out = { deliveries: [] as { channel: string; state: string }[] };
+  cx.cwPublish_(
+    { branch: "NTL", mode: "SEND", bridge: { attendanceId: "A" }, get: () => "Z" },
+    c,
+    {},
+    { board: { cycle: "c", members: [id], values, zalo: false }, tests: [], policy: {} },
+    job,
+    out,
+    Date.now(),
+  );
+  assert.ok(out.deliveries.some((d) => d.channel === "PORTAL" && d.state === "DONE"));
+  assert.ok(out.deliveries.some((d) => d.channel === "ATTENDANCE" && d.state === "DONE"));
+});
+
+test("cwPublish_ follows _ProfileMembershipGate switch identically to WeWINLIB", () => {
+  const cx = vm.createContext({
+    SpreadsheetApp: { openById: () => ({}), flush() {} },
+    Utilities: { formatDate: () => "2026-12-16" },
+  });
+  vm.runInContext(source, cx);
+  const id = "HV1";
+  const c = {
+    code: "WW00001",
+    profileId: "P".repeat(30),
+    name: "STARTERS A",
+    staff: [{ role: "GV1", name: "An" }],
+    students: new Map([[id, { id, name: "An", active: true, file: "F".repeat(30), note: "", start: "" }]]),
+  };
+  // When gate is enforced (!disabled), deferred/mismatched registry rows are still rejected.
+  cx.PROFILE_SEND_check_ = () => ({
+    allowed: true,
+    reason: "DEFERRED_UNCHANGED",
+    classCode: c.code,
+    branchCode: "WeWIN01",
+    profileFileId: c.profileId,
+  });
+  assert.equal(cx.cwVerifiedMember_({ disabled: false }, c, "WeWIN01", id, "2026-12-16"), false);
+  // When gate is disabled (Enforced = FALSE in central Zalo sheet), publish proceeds using Master + Profile verification.
+  cx.PROFILE_SEND_load_ = () => ({ disabled: true });
+  cx.cwStudent_ = () => {};
+  cx.cwPortal_ = () => {};
+  cx.cwAttendance_ = () => {};
+  const unit = "D:2026-12-16";
+  const values = { [unit + ":att:" + id]: "Đúng giờ", [unit + ":lesson:0"]: "Unit 1" };
+  const job = {
+    deliveries: [],
+    publication: {
+      id: "pub-gate-off",
+      createdAt: "2026-12-16T10:00:00Z",
+      snapshot: {
+        unit,
+        cycle: "c",
+        edition: 0,
+        values,
+        roster: [{ code: id, name: "An" }],
+        summary: { included: [id], skipped: [], problems: [], zalo: false },
+      },
+    },
+  };
+  const out = { deliveries: [] as { channel: string; state: string }[] };
+  cx.cwPublish_(
+    { branch: "NTL", mode: "SEND", bridge: { attendanceId: "A" }, get: () => "Z" },
+    c,
+    {},
+    { board: { cycle: "c", members: [id], values, zalo: false }, tests: [], policy: {} },
+    job,
+    out,
+    Date.now(),
+  );
+  assert.ok(out.deliveries.some((d) => d.channel === "PORTAL" && d.state === "DONE"));
+  assert.ok(out.deliveries.some((d) => d.channel === "ATTENDANCE" && d.state === "DONE"));
 });
