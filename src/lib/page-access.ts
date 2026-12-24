@@ -39,6 +39,7 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("home.chats", "Chat History", operator, ["update"]),
       rule("home.sale-pipeline", "Sale Pipeline", canViewSalePipeline(role)),
       rule("home.working-schedule", "Lịch làm việc", general),
+      rule("home.leave-schedule", "Lịch nghỉ", operator),
     ] },
     { label: "Lớp của tôi", href: "/my-classes", items: [rule("my-classes", "Lớp của tôi", admin || role === "ACA" || isTeachingRole(role),
       admin || role === "ACA" ? WRITE_ACTIONS : isTeachingRole(role) ? ["create", "update"] : [])] },

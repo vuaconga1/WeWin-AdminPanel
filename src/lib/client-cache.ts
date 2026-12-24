@@ -166,7 +166,7 @@ function prefetchTarget(href: string): PrefetchTarget | null {
   const path = url.pathname;
   if (path === "/") {
     const tab = url.searchParams.get("tab");
-    if (tab === "sale-pipeline" || tab === "working-schedule") return null;
+    if (tab === "sale-pipeline" || tab === "working-schedule" || tab === "leave-schedule") return null;
     return { url: "/api/dashboard", ttlMs: 45_000 };
   }
   if (path === "/workspace") return { url: "/api/workspace/board", ttlMs: 30_000 };
