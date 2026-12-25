@@ -19,6 +19,7 @@ type NoticeTask = {
   due: string;
   dueTime: string;
   submittedAt: string;
+  reviewNote?: string;
   canComplete: boolean;
   updated: string;
   teamName: string;
@@ -38,7 +39,7 @@ type Payload = {
 const STATUS_LABEL: Record<NoticeTask["status"], string> = {
   todo: "Chưa bắt đầu",
   doing: "Đang thực hiện",
-  blocked: "Trễ deadline",
+  blocked: "Đang vướng",
   done: "Hoàn thành",
 };
 
@@ -205,6 +206,11 @@ export function PanelTaskNotifications({ canComplete, noticeCount, userId }: {
                   {task.submittedAt ? " · Chờ admin xác nhận" : ""}
                   {task.overdue ? " · Quá hạn" : ""}
                 </p>
+                {task.reviewNote && !task.submittedAt ? (
+                  <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                    Cần sửa: {task.reviewNote}
+                  </p>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -271,7 +277,7 @@ export function PanelTaskNotifications({ canComplete, noticeCount, userId }: {
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
           <button
             type="button"
-            className="absolute inset-0 bg-wewin-navy/50"
+            className="wewin-curtain-backdrop absolute inset-0 bg-wewin-navy/50"
             aria-label="Đóng"
             onClick={() => setPopup(false)}
           />
@@ -279,7 +285,7 @@ export function PanelTaskNotifications({ canComplete, noticeCount, userId }: {
             role="dialog"
             aria-modal="true"
             aria-labelledby="task-notify-title"
-            className="relative z-[81] max-h-[calc(100dvh-2rem)] w-[min(100%,28rem)] overflow-y-auto rounded-2xl border border-wewin-border bg-white shadow-2xl"
+            className="wewin-curtain-popup relative z-[81] max-h-[calc(100dvh-2rem)] w-[min(100%,28rem)] overflow-y-auto rounded-2xl border border-wewin-border bg-white shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
               <div>

@@ -14,16 +14,19 @@ const roles: AdminRole[] = ["ADMIN","OFFICE","ACA","MARKETING","ACCOUNTANT","LEA
 async function main() {
   const recipient = prefix + "@example.test";
   emails.push(recipient);
-  await prisma.hrStaff.create({data:{email:recipient,fullName:prefix},select:{id:true}});
+  const recipientRow = await prisma.adminUser.create({
+    data: { email: recipient, username: prefix + "-recipient", fullName: prefix, role: "OFFICE", passwordHash: "disabled" },
+    select: { id: true },
+  });
+  ids.push(recipientRow.id);
   await prisma.workspaceTeam.create({data:{id:teamId,name:prefix,leaderEmail:"",versionToken:"1"},select:{id:true}});
   let firstTask: { id: string; updated: string } | undefined;
   for (const role of roles) {
     const email = role.toLowerCase() + "-" + recipient;
     emails.push(email);
-    const account = await prisma.$transaction(async tx => {
-      const row = await tx.adminUser.create({data:{email,username:prefix+"-"+role,role,passwordHash:"disabled"},select:{id:true}});
-      await tx.hrStaff.create({data:{email,fullName:role},select:{id:true}});
-      return row;
+    const account = await prisma.adminUser.create({
+      data: { email, username: prefix + "-" + role, fullName: role, role, passwordHash: "disabled" },
+      select: { id: true },
     });
     ids.push(account.id);
     const user = await loadViewer(account.id);
@@ -54,6 +57,5 @@ main().finally(async()=>{
   await prisma.workspaceProject.deleteMany({where:{createdById:{in:ids}}});
   await prisma.workspaceTeam.deleteMany({where:{id:teamId}});
   await prisma.adminUser.deleteMany({where:{id:{in:ids}}});
-  await prisma.hrStaff.deleteMany({where:{email:{in:emails}}});
   await prisma.$disconnect();
 }).catch(e=>{console.error(e);process.exitCode=1;});

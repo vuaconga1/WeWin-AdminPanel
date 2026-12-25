@@ -290,8 +290,13 @@ async function main() {
     },
   ];
 
+  const seedHash = hashSync(
+    staffPassword.length >= 8 ? staffPassword : password,
+    12,
+  );
   for (const person of hrPeople) {
-    await prisma.hrStaff.upsert({
+    const fallbackUsername = person.email.split("@")[0] || person.email;
+    await prisma.adminUser.upsert({
       where: { email: person.email },
       update: {
         fullName: person.fullName,
@@ -301,7 +306,11 @@ async function main() {
       },
       create: {
         email: person.email,
+        username: fallbackUsername,
+        passwordHash: seedHash,
         fullName: person.fullName,
+        role: person.email === email ? AdminRole.ADMIN : AdminRole.OFFICE,
+        campus: "XVNT",
         position: person.position,
         hrTeams: person.hrTeams,
         active: true,

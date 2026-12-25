@@ -18,8 +18,8 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 - Hai máy chạy `localhost:3000` với PostgreSQL local riêng có dữ liệu tài khoản riêng. Để dùng chung tài khoản, các máy truy cập cùng ứng dụng tại `admin.wewin.edu.vn`; CRUD tài khoản ghi vào PostgreSQL của server xử lý request, không tự đồng bộ database giữa các máy.
 - Đồng bộ một lần từ production về Docker Postgres local: `node scripts/sync-accounts-from-vps.mjs` xem trước, thêm `--apply` để chạy. Script chỉ đọc production qua SSH, bắt buộc database đích ở localhost, sao lưu toàn bộ DB local bằng `pg_dump` vào `.local-backups/` (gitignored), rồi đồng bộ trường tài khoản, mật khẩu băm, ảnh và quyền. Giữ ID local của tài khoản khớp để giữ liên kết; tài khoản chỉ có ở local được lưu trong backup trước khi loại khỏi bản sao. Cuối cùng đối chiếu toàn bộ trường đã đồng bộ. Đây là bản sao tại thời điểm chạy, không phải đồng bộ liên tục.
 - Danh sách `/admin/accounts` đọc trực tiếp API với `no-store`, tải lại khi quay về tab/cửa sổ và sau CRUD. Request cũ bị huỷ khi đổi bộ lọc; tạo tài khoản xong xoá bộ lọc để tránh ẩn tài khoản vừa tạo.
-- Kiểm tra CRUD local: chạy dev server, sau đó `npx tsx scripts/test-admin-users.ts`. Script tạo tài khoản tạm, kiểm tra API + dữ liệu PostgreSQL và dọn tài khoản/HR thử nghiệm khi kết thúc.
-- Tạo tài khoản bằng `/api/admin/users` luôn tạo/kích hoạt hồ sơ `HrStaff` cho cả 8 vai trò, gồm ADMIN, TEACHER và TA, trong cùng transaction. Đổi email giữ hồ sơ nhân sự và các trường vị trí/team đã nhập; xóa tài khoản sẽ ngưng kích hoạt hồ sơ tương ứng. Không gửi mật khẩu sang `HrStaff`. Giao diện xóa cache Workspace sau thao tác tài khoản, Workspace tải lại khi quay về tab/cửa sổ. Bổ sung hồ sơ cũ bằng `node --conditions=react-server --import tsx scripts/backfill-staff-hr.ts`; chạy theo lô 200 tài khoản, không ghi đè tên/vị trí/team của hồ sơ có sẵn.
+- Kiểm tra CRUD local: chạy dev server, sau đó `npx tsx scripts/test-admin-users.ts`. Script tạo tài khoản tạm, kiểm tra API (gồm `position`, `hrTeams`, `active`) + dữ liệu PostgreSQL và dọn tài khoản thử nghiệm khi kết thúc.
+- Danh sách tài khoản và danh mục nhân sự Workspace dùng chung một bảng `AdminUser` (`position`, `hrTeams`, `active`). Tạo/sửa/xoá tài khoản thực hiện ở `/admin/accounts`; `/workspace?tab=teams` không còn form "Thêm nhân sự" (chỉ sửa trường HR qua modal và ngừng hoạt động `active = false`). `active = false` không khoá đăng nhập. Giao diện `/admin/accounts` xóa cache Workspace sau thao tác tài khoản, Workspace tải lại khi quay về tab/cửa sổ.
 
 ---
 
@@ -27,14 +27,14 @@ import { prisma } from "@/lib/db"; // singleton — không new PrismaClient() th
 
 | Model | Dùng cho | Ghi chú lean |
 |---|---|---|
-| `AdminUser` | Login, accounts, avatar | List: `leanUserSelect` — **không** trả `passwordHash` / `avatarData`; avatar qua `/api/account/avatar` |
+| `AdminUser` | Login, accounts, avatar, Workspace HR (`position`, `hrTeams`, `active`) | List: `leanUserSelect` — **không** trả `passwordHash` / `avatarData`; avatar qua `/api/account/avatar`; index `(active, fullName)` |
 | `AdminAuthEvent` | Audit login/logout | Index `(event, createdAt)`, GIN username/email |
 | `PlacementAttempt` | Chinese local + placement fallback | List lean columns; index `(source, finishedAt)`, `(source, studentName)` |
 | `FastbotsConversation` | Hub chats + webhook | List không `rawPayload`; webhook batch upsert |
 | `BugTicket` / attachments | IT help desk | List không blob ảnh; Drive file id riêng |
 | `FeatureAnnouncement` | Ticket features | Unread / read-all paths có index |
 | `SidebarNoticeCursor` | Sidebar unseen watermark | channel `tickets`: visit `/tickets` → `POST /api/tickets/bugs/seen`; Zalo badge = `_sum(unreadCount)` |
-| `HrStaff`, `Workspace*` | Workspace board | Board **bỏ** `description` Text; hydrate qua `/api/workspace/descriptions` |
+| `Workspace*` | Workspace board | Board dùng `AdminUser` cho danh mục nhân sự; **bỏ** `description` Text; hydrate qua `/api/workspace/descriptions` |
 | `WeWinAcademicSnapshot` | Academic overview | Directory lean `select`; section `metrics` (persist lúc sync theo ngày Bangkok; detail sync chỉ refresh profile liên quan); overview TTL 30s; live `payload` chỉ class thiếu/stale metrics |
 | `ZaloConversation` / `ZaloMessage` | Zalo OA inbox | List lean (`displayName`→`customerName`, `avatarUrl`); hồ sơ/SĐT/nhãn chỉ ở `GET .../info`; enrich `user/detail`; Socket.IO push sau ingest/reply/seen/reaction |
 | Sale / working-schedule tables | Qua `.mjs` servers | GET summary mode — không dump full blob nếu UI chỉ cần tóm tắt |

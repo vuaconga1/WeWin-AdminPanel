@@ -1,0 +1,2 @@
+ALTER TABLE "WorkspaceProject"
+  ADD COLUMN IF NOT EXISTS "notificationTeams" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

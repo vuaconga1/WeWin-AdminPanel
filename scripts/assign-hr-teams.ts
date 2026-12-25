@@ -44,13 +44,14 @@ async function main() {
     ROSTER.map((r) => [r.email.trim().toLowerCase(), normalizeHrTeams(r.teams)]),
   );
 
-  const all = await prisma.hrStaff.findMany({
-    select: { id: true, email: true, fullName: true, hrTeams: true },
+  const all = await prisma.adminUser.findMany({
+    select: { id: true, email: true, fullName: true, username: true, hrTeams: true },
     orderBy: { email: "asc" },
   });
 
   for (const row of all) {
     const email = row.email.trim().toLowerCase();
+    const label = row.fullName?.trim() || row.username;
     const current = normalizeHrTeams(row.hrTeams);
     const kept = current.filter((t) => !MANAGED_TEAMS.has(t));
     const assigned = byEmail.get(email) ?? [];
@@ -60,22 +61,22 @@ async function main() {
       next.length === current.length &&
       next.every((t, i) => t === current[i]);
     if (same) {
-      console.log(`SKIP  ${row.fullName} <${email}> [${current.join(", ") || "—"}]`);
+      console.log(`SKIP  ${label} <${email}> [${current.join(", ") || "—"}]`);
       continue;
     }
 
-    await prisma.hrStaff.update({
+    await prisma.adminUser.update({
       where: { id: row.id },
       data: { hrTeams: next },
     });
     console.log(
-      `OK    ${row.fullName} <${email}>\n      ${current.join(", ") || "—"} → ${next.join(", ") || "—"}`,
+      `OK    ${label} <${email}>\n      ${current.join(", ") || "—"} → ${next.join(", ") || "—"}`,
     );
   }
 
   for (const email of byEmail.keys()) {
     const found = all.some((r) => r.email.trim().toLowerCase() === email);
-    if (!found) console.log(`MISS  ${email} — not in HrStaff`);
+    if (!found) console.log(`MISS  ${email} — not in AdminUser`);
   }
 
   console.log("\nAllowed teams:", HR_TEAM_OPTIONS.join(" | "));

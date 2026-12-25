@@ -118,6 +118,93 @@ body:has(dialog[open]) { overflow: hidden; }
   background-color: var(--wewin-bg);
   overscroll-behavior: contain;
 }
+
+@keyframes wewin-curtain-unveil {
+  0% {
+    opacity: 0.4;
+    clip-path: inset(0 46% 0 46% round 16px);
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0% round 16px);
+    transform: scale(1);
+  }
+}
+
+@keyframes wewin-curtain-drape-left {
+  0% {
+    transform: translateX(0%);
+    opacity: 0.96;
+  }
+  75% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(-103%);
+    opacity: 0;
+  }
+}
+
+@keyframes wewin-curtain-drape-right {
+  0% {
+    transform: translateX(0%);
+    opacity: 0.96;
+  }
+  75% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(103%);
+    opacity: 0;
+  }
+}
+
+@keyframes wewin-curtain-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wewin-curtain-backdrop {
+    animation: wewin-curtain-backdrop-in 280ms ease-out both;
+  }
+  .wewin-curtain-popup {
+    position: relative;
+    overflow: hidden;
+    animation: wewin-curtain-unveil 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .wewin-curtain-popup::before,
+  .wewin-curtain-popup::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 51%;
+    z-index: 40;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      90deg,
+      rgb(13 27 62 / 0.94) 0px,
+      rgb(22 44 92 / 0.94) 16px,
+      rgb(10 21 48 / 0.95) 32px
+    );
+  }
+  .wewin-curtain-popup::before {
+    left: 0;
+    border-right: 1.5px solid rgb(212 175 55 / 0.72);
+    animation: wewin-curtain-drape-left 500ms cubic-bezier(0.65, 0, 0.25, 1) both;
+  }
+  .wewin-curtain-popup::after {
+    right: 0;
+    border-left: 1.5px solid rgb(212 175 55 / 0.72);
+    animation: wewin-curtain-drape-right 500ms cubic-bezier(0.65, 0, 0.25, 1) both;
+  }
+}
 @media (width < 64rem) {
   body:has(#wewin-mobile-nav) { overflow: hidden; }
 }

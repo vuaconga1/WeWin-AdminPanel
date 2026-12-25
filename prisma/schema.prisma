@@ -168,6 +168,12 @@ model AdminUser {
   role            AdminRole @default(ADMIN)
   /// Cơ sở làm việc (NTL / XVNT). Null = chưa gán (legacy rows).
   campus          PlacementBranch?
+  /// Workspace HR job title (single choice from HR_POSITION_OPTIONS or legacy value).
+  position        String    @default("")
+  /// One person may belong to multiple HR teams (sale NTL, IT, …).
+  hrTeams         String[]  @default([])
+  /// Active in Workspace HR directory (false = Ngừng hoạt động). Does not block login.
+  active          Boolean   @default(true)
   hiddenPages     String[]  @default([])
   grantedPages    String[]  @default([])
   /// Profile photo bytes (JPEG/PNG/WebP); never selected on list/auth paths.
@@ -187,6 +193,7 @@ model AdminUser {
   @@index([username])
   @@index([role, createdAt])
   @@index([campus])
+  @@index([active, fullName])
   @@index([createdAt])
 }
 
@@ -340,25 +347,6 @@ model WorkspaceSetting {
   updatedAt             DateTime @updatedAt
 }
 
-/// Staff directory for Workspace (replaces Google Sheet HR).
-model HrStaff {
-  id        String    @id @default(cuid())
-  email     String    @unique
-  fullName  String
-  position  String    @default("")
-  /// One person may belong to multiple HR teams (sale NTL, IT, …).
-  hrTeams   String[]  @default([])
-  active    Boolean   @default(true)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  syncedAt  DateTime?
-
-  @@index([active])
-  @@index([fullName])
-  /// Active staff directory sorted by name.
-  @@index([active, fullName])
-}
-
 model WorkspaceTeam {
   id           String             @id @default(cuid())
   name         String
@@ -380,6 +368,8 @@ model WorkspaceProject {
   team         WorkspaceTeam            @relation(fields: [teamId], references: [id], onDelete: Cascade)
   name         String
   description  String                   @default("") @db.Text
+  bgColor      String?                  @db.VarChar(7)
+  notificationTeams String[]            @default([])
   startDate    DateTime                 @db.Date
   dueDate      DateTime                 @db.Date
   versionToken String
@@ -416,6 +406,11 @@ model WorkspaceTask {
   notificationEmails String[] @default([])
   notificationMails WorkspaceAssignmentMail[]
   submittedAt DateTime?
+  completionNote String @default("") @db.Text
+  reviewNote String @default("") @db.Text
+  reviewedAt DateTime?
+  reviewedByEmail String?
+  approvedAt DateTime?
   children     WorkspaceTask[]           @relation("WorkspaceSubtasks")
   name         String
   description  String                    @default("") @db.Text
@@ -456,6 +451,8 @@ model WorkspaceAssignmentMail {
   actor      String
   taskName   String
   due        String
+  kind       String                @default("assignment")
+  note       String                @default("") @db.Text
   attempts   Int                   @default(0)
   sendAt     DateTime              @default(now())
 

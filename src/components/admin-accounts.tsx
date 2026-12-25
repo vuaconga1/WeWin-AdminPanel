@@ -4,6 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { invalidateCache } from "@/lib/client-cache";
 import {
+  HR_POSITION_OPTIONS,
+  HR_TEAM_OPTIONS,
+  formatHrTeams,
+  type HrTeamOption,
+} from "@/lib/workspace/constants";
+import {
   KeyRound,
   Pencil,
   Plus,
@@ -32,6 +38,9 @@ type AccountRow = {
   fullName: string | null;
   role: AdminRole;
   campus: AdminCampus | null;
+  position: string;
+  hrTeams: string[];
+  active: boolean;
   avatarUpdatedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -53,6 +62,9 @@ type FormState = {
   fullName: string;
   role: AdminRole;
   campus: AdminCampus | "";
+  position: string;
+  hrTeams: HrTeamOption[];
+  active: boolean;
   password: string;
 };
 
@@ -62,6 +74,9 @@ const EMPTY_FORM: FormState = {
   fullName: "",
   role: "OFFICE",
   campus: "",
+  position: "",
+  hrTeams: [],
+  active: true,
   password: "",
 };
 
@@ -100,10 +115,17 @@ const FIELD_ERROR: Record<string, string> = {
   INVALID_CAMPUS: "Vui lòng chọn cơ sở NTL hoặc XVNT.",
 };
 
-function formatWhen(iso: string) {
-  return new Date(iso).toLocaleString("vi-VN", {
-    timeZone: "Asia/Bangkok",
-  });
+function toggleHrTeam(
+  selected: HrTeamOption[],
+  value: HrTeamOption,
+  checked: boolean,
+): HrTeamOption[] {
+  if (checked) {
+    return HR_TEAM_OPTIONS.filter(
+      (opt) => opt === value || selected.includes(opt),
+    );
+  }
+  return selected.filter((opt) => opt !== value);
 }
 
 function messageFromBody(body: { code?: string; message?: string } | null) {
@@ -237,6 +259,11 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
       fullName: row.fullName || "",
       role: row.role,
       campus: row.campus ?? "",
+      position: row.position || "",
+      hrTeams: (row.hrTeams || []).filter((t): t is HrTeamOption =>
+        (HR_TEAM_OPTIONS as readonly string[]).includes(t),
+      ),
+      active: row.active,
       password: "",
     });
     setFieldError(null);
@@ -278,6 +305,9 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
             fullName: form.fullName,
             role: form.role,
             campus: form.campus,
+            position: form.position,
+            hrTeams: form.hrTeams,
+            active: form.active,
             password: form.password,
           }),
         });
@@ -290,7 +320,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
           return;
         }
         invalidateCache("/api/workspace/board");
-        showToast("Đã tạo tài khoản và hồ sơ nhân sự.");
+        showToast("Đã tạo tài khoản.");
         setMode(null);
         setDraftQ("");
         setQ("");
@@ -327,16 +357,23 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
         return;
       }
 
+      const payload: Record<string, unknown> = {
+        email: form.email,
+        username: form.username,
+        fullName: form.fullName,
+        role: form.role,
+        campus: form.campus,
+        hrTeams: form.hrTeams,
+        active: form.active,
+      };
+      if (form.position !== (editing.position || "")) {
+        payload.position = form.position;
+      }
+
       const res = await fetch(`/api/admin/users/${editing.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: form.email,
-          username: form.username,
-          fullName: form.fullName,
-          role: form.role,
-          campus: form.campus,
-        }),
+        body: JSON.stringify(payload),
       });
       const body = (await res.json().catch(() => null)) as {
         code?: string;
@@ -522,7 +559,8 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
                   <th className="px-4 py-3 font-semibold">Tài khoản</th>
                   <th className="px-4 py-3 font-semibold">Role</th>
                   <th className="px-4 py-3 font-semibold">Cơ sở</th>
-                  <th className="px-4 py-3 font-semibold">Tạo lúc</th>
+                  <th className="px-4 py-3 font-semibold">Vị trí</th>
+                  <th className="px-4 py-3 font-semibold">Team HR</th>
                   {canManage && <th className="px-4 py-3 font-semibold text-right">Thao tác</th>}
                 </tr>
               </thead>
@@ -548,6 +586,11 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
                               Bạn
                             </span>
                           ) : null}
+                          {!row.active ? (
+                            <span className="ml-2 inline-flex rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
+                              Ngừng hoạt động
+                            </span>
+                          ) : null}
                         </p>
                         <p className="text-xs text-zinc-500">
                           {row.username} · {row.email}
@@ -565,8 +608,17 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
                           <span className="text-zinc-400">—</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-zinc-600">
-                        {formatWhen(row.createdAt)}
+                      <td className="px-4 py-3 text-zinc-700">
+                        {row.position || (
+                          <span className="text-zinc-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-zinc-700">
+                        {row.hrTeams.length ? (
+                          formatHrTeams(row.hrTeams)
+                        ) : (
+                          <span className="text-zinc-400">—</span>
+                        )}
                       </td>
                       {canManage && <td className="px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-1.5">
@@ -638,7 +690,7 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
 
       <dialog
         ref={dialogRef}
-        className="w-[min(100%,440px)] rounded-2xl border border-wewin-border bg-white p-0 shadow-xl backdrop:bg-wewin-navy/40"
+        className="w-[min(100%,520px)] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-wewin-border bg-white p-0 shadow-xl backdrop:bg-wewin-navy/40"
         onClose={closeDialog}
         onCancel={(e) => {
           if (busy) e.preventDefault();
@@ -738,6 +790,76 @@ export function AdminAccounts({ currentUserId, canViewLogs, canCreate, canUpdate
                     <option value="NTL">NTL</option>
                     <option value="XVNT">XVNT</option>
                   </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-zinc-500">Vị trí</span>
+                  <select
+                    value={form.position}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, position: e.target.value }));
+                      setFieldError(null);
+                    }}
+                    className="w-full rounded-lg border border-wewin-border px-3 py-2 outline-none focus:ring-2 focus:ring-wewin-accent-blue/30"
+                  >
+                    <option value="">— Chưa gán —</option>
+                    {editing?.position &&
+                    !(HR_POSITION_OPTIONS as readonly string[]).includes(
+                      editing.position,
+                    ) ? (
+                      <option value={editing.position}>
+                        {editing.position}
+                      </option>
+                    ) : null}
+                    {HR_POSITION_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="block text-sm">
+                  <span className="mb-1 block text-zinc-500">Team HR</span>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-wewin-border p-2.5 sm:grid-cols-3">
+                    {HR_TEAM_OPTIONS.map((opt) => {
+                      const checked = form.hrTeams.includes(opt);
+                      return (
+                        <label
+                          key={opt}
+                          className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs text-zinc-700 hover:bg-zinc-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setForm((f) => ({
+                                ...f,
+                                hrTeams: toggleHrTeam(
+                                  f.hrTeams,
+                                  opt,
+                                  e.target.checked,
+                                ),
+                              }));
+                              setFieldError(null);
+                            }}
+                            className="h-3.5 w-3.5 rounded border-wewin-border accent-wewin-navy"
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-700">
+                  <input
+                    type="checkbox"
+                    checked={form.active}
+                    onChange={(e) => {
+                      setForm((f) => ({ ...f, active: e.target.checked }));
+                      setFieldError(null);
+                    }}
+                    className="h-4 w-4 rounded border-wewin-border accent-wewin-navy"
+                  />
+                  <span>Đang làm việc</span>
                 </label>
               </>
             ) : null}

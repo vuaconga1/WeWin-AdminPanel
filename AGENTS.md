@@ -80,7 +80,7 @@ docs/
 6. **Structure & data conventions:**
    - Prefer [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md) when adding folders/modules.
    - Prefer [`docs/DATA_AND_API.md`](docs/DATA_AND_API.md) for Prisma selects, indexes, Cache-Control, and workspace description hydration.
-   - Every panel account, including ADMIN/TEACHER/TA, must have an active Workspace `HrStaff` row after account creation. Write account + HR changes in the same DB transaction; preserve HR-managed fields. Account removal deactivates the HR entry.
+   - Accounts and Workspace HR directory share the single `AdminUser` table (`position`, `hrTeams`, `active`). Do not reintroduce a separate `HrStaff` table; account creation/editing lives on `/admin/accounts`. `active = false` marks Workspace inactive without deleting the login account or blocking sign-in.
 7. **Before completing work:**
    - Run `npm run typecheck` and `npm run lint` (plus `npm run test:session` or `npm run build` when relevant to auth/schema/route changes).
    - Keep docs (`docs/SSO.md`, `docs/FRONTEND_DESIGN.md`, `docs/PROJECT_STRUCTURE.md`, `docs/DATA_AND_API.md`, `AGENTS.md`) accurate when routes, roles, or env vars change.

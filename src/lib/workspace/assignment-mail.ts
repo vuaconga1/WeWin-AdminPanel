@@ -19,20 +19,40 @@ export async function deliverAssignments() {
   const jobs = await prisma.workspaceAssignmentMail.updateManyAndReturn({
     where: { id: { in: ready.map(row => row.id) }, sendAt: { lte: now } },
     data: { sendAt: new Date(Date.now() + 120_000), attempts: { increment: 1 } },
-    select: { id: true, email: true, actor: true, taskName: true, due: true, attempts: true },
+    select: { id: true, email: true, actor: true, taskName: true, due: true, kind: true, note: true, attempts: true },
   });
   const origin = process.env.NEXT_PUBLIC_ADMIN_ORIGIN?.trim().replace(/\/+$/, "") || "https://admin.wewin.edu.vn";
   const url = origin + "/workspace?tab=my-tasks";
   for (const job of jobs) {
     const due = job.due.split("-").reverse().join("/");
-    const intro = job.actor + " đã gửi thông báo công việc trên Workspace (giao trực tiếp hoặc qua phòng ban).";
+    const cleanName = job.taskName.replace(/[\r\n]+/g, " ");
+    const cleanNote = (job.note || "").trim();
+    let subject = "[WeWIN] Công việc mới · " + cleanName;
+    let intro = job.actor + " đã gửi thông báo công việc trên Workspace (giao trực tiếp hoặc qua phòng ban).";
+    let extraLabel = "";
+    if (job.kind === "returned") {
+      subject = "[WeWIN] Cần chỉnh sửa công việc · " + cleanName;
+      intro = job.actor + " đã yêu cầu chỉnh sửa lại công việc trên Workspace.";
+      extraLabel = "Lý do yêu cầu sửa";
+    } else if (job.kind === "approved") {
+      subject = "[WeWIN] Đã duyệt hoàn thành · " + cleanName;
+      intro = job.actor + " đã xác nhận hoàn thành công việc trên Workspace.";
+      extraLabel = "Nhận xét";
+    }
+    const textParts = [intro, job.taskName, "Hạn hoàn thành " + due];
+    if (cleanNote && extraLabel) textParts.push(`${extraLabel}: ${cleanNote}`);
+    textParts.push(url);
+    const noteHtml = cleanNote && extraLabel
+      ? `<p><strong>${escapeHtml(extraLabel)}:</strong> ${escapeHtml(cleanNote).replace(/\n/g, "<br/>")}</p>`
+      : "";
     const status = await deliverMail({
       to: job.email,
-      idempotencyKey: "workspace-assignment/" + job.id,
-      subject: "[WeWIN] Công việc mới · " + job.taskName.replace(/[\r\n]+/g, " "),
-      text: [intro, job.taskName, "Hạn hoàn thành " + due, url].join("\n\n"),
+      idempotencyKey: `workspace-${job.kind || "assignment"}/` + job.id,
+      subject,
+      text: textParts.join("\n\n"),
       html: `<p>${escapeHtml(intro)}</p><p><strong>${escapeHtml(job.taskName)}</strong></p>
         <p>Hạn hoàn thành <strong>${escapeHtml(due)}</strong></p>
+        ${noteHtml}
         <p><a href="${escapeHtml(url)}">Mở Workspace</a></p>`,
     });
     const where = { id: job.id, attempts: job.attempts };
@@ -50,7 +70,7 @@ export async function deliverAssignments() {
 async function deliverCompletionRequests() {
   const [jobs, settings, admins] = await Promise.all([
     prisma.workspaceTaskCompletion.findMany({ where: { emailSentAt: null, mailSendAt: { lte: new Date() } }, orderBy: { mailSendAt: "asc" }, take: 10,
-      select: { id: true, taskName: true, actorEmail: true, completedAt: true, mailAttempts: true } }),
+      select: { id: true, taskName: true, actorEmail: true, completedAt: true, mailAttempts: true, task: { select: { completionNote: true } } } }),
     prisma.workspaceSetting.findUnique({ where: { id: "default" }, select: { workspaceAdminEmails: true } }),
     prisma.adminUser.findMany({ where: { role: "ADMIN" }, select: { email: true } }),
   ]);
@@ -62,12 +82,20 @@ async function deliverCompletionRequests() {
       data: { mailAttempts: { increment: 1 }, mailSendAt: new Date(Date.now() + 120_000) },
     });
     if (!claim.count) continue;
+    const note = (job.task?.completionNote || "").trim();
     let accepted = recipients.length > 0;
     for (const email of recipients) {
       const result = await deliverMail({ to: email, idempotencyKey: `workspace-completion/${job.id}/${email}`,
         subject: `[WeWIN] Cần xác nhận hoàn thành · ${job.taskName.replace(/[\r\n]+/g, " ")}`,
-        text: `${job.actorEmail} đã báo hoàn thành: ${job.taskName}.\nThời điểm: ${job.completedAt.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}\nVui lòng mở ${origin}/workspace?tab=tasks để xác nhận hoàn thành.`,
-        html: `<p>${escapeHtml(job.actorEmail)} đã báo hoàn thành <strong>${escapeHtml(job.taskName)}</strong>.</p><p><a href="${escapeHtml(origin)}/workspace?tab=tasks">Admin xác nhận hoàn thành</a></p>`,
+        text: [
+          `${job.actorEmail} đã báo hoàn thành: ${job.taskName}.`,
+          `Thời điểm: ${job.completedAt.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}`,
+          note ? `Ghi chú bàn giao: ${note}` : "",
+          `Vui lòng mở ${origin}/workspace?tab=tasks để xác nhận hoặc yêu cầu chỉnh sửa.`,
+        ].filter(Boolean).join("\n"),
+        html: `<p>${escapeHtml(job.actorEmail)} đã báo hoàn thành <strong>${escapeHtml(job.taskName)}</strong>.</p>${
+          note ? `<p><strong>Ghi chú bàn giao:</strong> ${escapeHtml(note).replace(/\n/g, "<br/>")}</p>` : ""
+        }<p><a href="${escapeHtml(origin)}/workspace?tab=tasks">Mở Workspace để duyệt hoặc trả lại</a></p>`,
       });
       if (result !== "accepted") accepted = false;
     }

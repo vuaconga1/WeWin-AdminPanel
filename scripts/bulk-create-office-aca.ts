@@ -94,43 +94,6 @@ if (!rawPassword || rawPassword.length > 128) {
 const password = rawPassword;
 const prisma = new PrismaClient();
 
-async function ensureHrStaff(input: {
-  email: string;
-  username: string;
-  fullName: string;
-}) {
-  const email = normalizeEmail(input.email);
-  const fullName = (input.fullName.trim() || input.username || email).slice(
-    0,
-    120,
-  );
-  const existing = await prisma.hrStaff.findUnique({
-    where: { email },
-    select: { id: true, fullName: true, active: true },
-  });
-  if (!existing) {
-    await prisma.hrStaff.create({
-      data: {
-        email,
-        fullName,
-        position: "",
-        hrTeams: [],
-        active: true,
-        syncedAt: new Date(),
-      },
-    });
-    return;
-  }
-  await prisma.hrStaff.update({
-    where: { id: existing.id },
-    data: {
-      active: true,
-      syncedAt: new Date(),
-      ...(existing.fullName.trim() ? {} : { fullName }),
-    },
-  });
-}
-
 async function main() {
   console.log(`Creating ${USERS.length} accounts (password set for all).\n`);
 
@@ -171,11 +134,6 @@ async function main() {
           passwordHash: hashSync(password, 12),
         },
         select: { email: true, username: true, role: true },
-      });
-      await ensureHrStaff({
-        email: row.email,
-        username: row.username,
-        fullName,
       });
       console.log(
         `OK    ${row.username} <${row.email}> → ${row.role}${seed.note ? ` (${seed.note})` : ""}`,

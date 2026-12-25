@@ -13,6 +13,7 @@ const NO_STORE = { "Cache-Control": "private, no-store" };
 
 const bodySchema = z.object({
   updated: z.string().trim().min(1).max(64),
+  note: z.string().trim().max(2000).optional().default(""),
 });
 
 type Props = { params: Promise<{ id: string }> };
@@ -48,6 +49,7 @@ export async function POST(request: Request, { params }: Props) {
       auth.user,
       id,
       parsed.data.updated,
+      parsed.data.note,
     );
     after(flushAssignmentMail);
     return NextResponse.json(payload, { headers: NO_STORE });

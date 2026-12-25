@@ -1,6 +1,5 @@
 /**
- * Sync HrStaff.position from HR sheet titles for existing panel accounts,
- * and upsert Phạm Đoàn Kim Ngân.
+ * Sync AdminUser.position from HR sheet titles for existing panel accounts.
  *
  * Usage: npx tsx scripts/sync-hr-positions.ts
  */
@@ -42,7 +41,7 @@ async function main() {
     }
   }
 
-  const staff = await prisma.hrStaff.findMany({
+  const staff = await prisma.adminUser.findMany({
     select: { id: true, email: true, fullName: true, position: true },
   });
 
@@ -53,44 +52,33 @@ async function main() {
     if (!next) continue;
     const position = normalizeHrPosition(next);
     if (!position || position === row.position) continue;
-    await prisma.hrStaff.update({
+    await prisma.adminUser.update({
       where: { id: row.id },
-      data: { position, syncedAt: new Date() },
+      data: { position },
     });
     updated += 1;
     console.log(`updated ${email} → ${position}`);
   }
 
   const kimEmail = normalizeEmail(KIM_NGAN.email);
-  const existingKim = await prisma.hrStaff.findUnique({
+  const existingKim = await prisma.adminUser.findUnique({
     where: { email: kimEmail },
     select: { id: true },
   });
 
   if (existingKim) {
-    await prisma.hrStaff.update({
+    await prisma.adminUser.update({
       where: { id: existingKim.id },
       data: {
         fullName: KIM_NGAN.fullName,
         position: KIM_NGAN.position,
         hrTeams: KIM_NGAN.hrTeams,
         active: true,
-        syncedAt: new Date(),
       },
     });
     console.log(`updated ${kimEmail} (Phạm Đoàn Kim Ngân)`);
   } else {
-    await prisma.hrStaff.create({
-      data: {
-        email: kimEmail,
-        fullName: KIM_NGAN.fullName,
-        position: KIM_NGAN.position,
-        hrTeams: KIM_NGAN.hrTeams,
-        active: true,
-        syncedAt: new Date(),
-      },
-    });
-    console.log(`created ${kimEmail} (Phạm Đoàn Kim Ngân)`);
+    console.log(`skip ${kimEmail} — create account on /admin/accounts first`);
   }
 
   // Also refresh AdminUser fullName when we have a sheet name.

@@ -23,7 +23,6 @@ async function main() {
   try {
     const alice = "alice@example.test";
     const bob = "bob@example.test";
-    const other = "unlinked@example.test";
     const admin = await prisma.adminUser.create({ data: {
       username: "admin", role: "ADMIN", passwordHash: "test", email: "admin@example.test",
     }, select: { id: true, updatedAt: true } });
@@ -45,13 +44,12 @@ async function main() {
       assert.equal(await savePermissions(admin.id, account.id, [], timestamp), "STALE_VERSION");
       assert.deepEqual((await loadViewer(account.id))?.pages, ["workspace.my-tasks", "academic"]);
     }
-    await prisma.hrStaff.createMany({ data: [alice, bob, other].map(email => ({ email, fullName: email })) });
     const team = await prisma.workspaceTeam.create({
       data: { id: "test-team", name: "IT", leaderEmail: actor.email, versionToken: "1" },
       select: { id: true },
     });
     const input = {
-      name: "Review <report> & sign", teamId: team.id, assignees: [alice, alice.toUpperCase(), other],
+      name: "Review <report> & sign", teamId: team.id, assignees: [alice, alice.toUpperCase()],
       start: "2026-12-17", due: "2026-12-19", priority: "normal", status: "todo", description: "",
     } as const;
     const save = (assignees: string[], previous?: { id: string; updated: string }) =>

@@ -48,6 +48,7 @@ export async function PATCH(request: Request, { params }: Props) {
       id,
       parsed.data.status,
       parsed.data.updated,
+      { action: parsed.data.action, note: parsed.data.note },
     );
     after(flushAssignmentMail);
     return NextResponse.json(board, { headers: NO_STORE });

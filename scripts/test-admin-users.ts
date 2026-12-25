@@ -38,24 +38,48 @@ async function main() {
     assert.match(res.headers.get("cache-control") || "", /no-store/);
     return { status: res.status, body: await res.json() };
   }
-  const input = { email, username, fullName: "CRUD test", role: "OFFICE", campus: "NTL", password: "TestPassword123!" };
+  const input = {
+    email,
+    username,
+    fullName: "CRUD test",
+    role: "OFFICE",
+    campus: "NTL",
+    position: "IT",
+    hrTeams: ["IT"],
+    active: true,
+    password: "TestPassword123!",
+  };
   try {
     const created = await request("", "POST", input);
     assert.equal(created.status, 201, JSON.stringify(created.body));
     createdId = created.body.user.id;
     assert.ok(createdId);
-    assert.ok(await prisma.adminUser.findUnique({ where: { id: createdId }, select: { id: true } }));
-    assert.equal((await prisma.hrStaff.findUniqueOrThrow({ where: { email }, select: { active: true } })).active, true);
+    const createdDb = await prisma.adminUser.findUniqueOrThrow({
+      where: { id: createdId },
+      select: { id: true, position: true, hrTeams: true, active: true },
+    });
+    assert.equal(createdDb.position, "IT");
+    assert.deepEqual(createdDb.hrTeams, ["IT"]);
+    assert.equal(createdDb.active, true);
     assert.equal((await request("", "POST", input)).status, 409);
     const list = await request(`?q=${username}`, "GET", undefined, clientB);
     assert.equal(list.status, 200);
     assert.equal(list.body.items.length, 1);
     assert.equal(list.body.items[0].id, createdId);
+    assert.equal(list.body.items[0].position, "IT");
+    assert.deepEqual(list.body.items[0].hrTeams, ["IT"]);
+    assert.equal(list.body.items[0].active, true);
     assert.ok(!("passwordHash" in list.body.items[0]));
-    assert.equal((await request(`/${createdId}`, "PATCH", { fullName: "Updated CRUD test", campus: "XVNT" })).status, 200);
+    assert.equal(
+      (await request(`/${createdId}`, "PATCH", { fullName: "Updated CRUD test", campus: "XVNT", position: "Marketing", hrTeams: ["Marketing"], active: false })).status,
+      200,
+    );
     const updated = await request(`?q=${username}`, "GET", undefined, clientB);
     assert.equal(updated.body.items[0].fullName, "Updated CRUD test");
     assert.equal(updated.body.items[0].campus, "XVNT");
+    assert.equal(updated.body.items[0].position, "Marketing");
+    assert.deepEqual(updated.body.items[0].hrTeams, ["Marketing"]);
+    assert.equal(updated.body.items[0].active, false);
     const newPassword = "ChangedPassword123!";
     assert.equal((await request(`/${createdId}`, "PATCH", { password: newPassword })).status, 200);
     const persisted = await prisma.adminUser.findUniqueOrThrow({ where: { id: createdId }, select: { passwordHash: true } });
@@ -63,40 +87,35 @@ async function main() {
     assert.equal((await request(`/${createdId}`, "DELETE")).status, 200);
     assert.equal((await request(`?q=${username}`, "GET", undefined, clientB)).body.total, 0);
     assert.equal(await prisma.adminUser.findUnique({ where: { id: createdId }, select: { id: true } }), null);
-    assert.equal((await prisma.hrStaff.findUniqueOrThrow({ where: { email }, select: { active: true } })).active, false);
     assert.equal((await request(`/${admin.id}`, "DELETE")).body.code, "CANNOT_DELETE_SELF");
-    console.log("Account create/read/update/password/delete, duplicate checks, DB persistence and independent client reads passed.");
+    console.log("Account create/read/update/HR fields/password/delete, duplicate checks, DB persistence and independent client reads passed.");
     for (const role of ["ADMIN", "OFFICE", "ACA", "MARKETING", "ACCOUNTANT", "LEADER", "TEACHER", "TA"] as const) {
       const roleUsername = `${username}-${role.toLowerCase()}`;
       const roleEmail = roleUsername + "@example.com";
       const nextEmail = roleUsername + "-changed@example.com";
       try {
-        const result = await request("", "POST", { ...input, username: roleUsername, email: roleEmail, role });
+        const result = await request("", "POST", { ...input, username: roleUsername, email: roleEmail, role, position: "", hrTeams: [] });
         assert.equal(result.status, 201, JSON.stringify(result.body));
         const id = result.body.user.id;
-        const staff = await prisma.hrStaff.findUniqueOrThrow({ where: { email: roleEmail }, select: { id: true, active: true } });
-        assert.equal(staff.active, true);
         const board = await fetch(`${base}/api/workspace/board`, { headers: { Cookie: clientA }, signal: AbortSignal.timeout(30_000) });
         assert.equal(board.status, 200);
         assert.ok((await board.json()).people.some((person: { email: string }) => person.email === roleEmail));
-        await prisma.hrStaff.update({ where: { id: staff.id }, data: { position: "HR curated", hrTeams: ["ACA"] } });
+        await prisma.adminUser.update({ where: { id }, data: { position: "ACADEMIC COORDINATOR", hrTeams: ["ACA"] } });
         assert.equal((await request(`/${id}`, "PATCH", { email: nextEmail })).status, 200);
-        const changed = await prisma.hrStaff.findUniqueOrThrow({ where: { email: nextEmail }, select: { id: true, position: true, hrTeams: true } });
-        assert.equal(changed.id, staff.id);
-        assert.equal(changed.position, "HR curated");
+        const changed = await prisma.adminUser.findUniqueOrThrow({ where: { id }, select: { email: true, position: true, hrTeams: true } });
+        assert.equal(changed.email, nextEmail);
+        assert.equal(changed.position, "ACADEMIC COORDINATOR");
         assert.deepEqual(changed.hrTeams, ["ACA"]);
         assert.equal((await request(`/${id}`, "DELETE")).status, 200);
-        assert.equal((await prisma.hrStaff.findUniqueOrThrow({ where: { email: nextEmail }, select: { active: true } })).active, false);
+        assert.equal(await prisma.adminUser.findUnique({ where: { id }, select: { id: true } }), null);
       } finally {
         await prisma.adminUser.deleteMany({ where: { username: roleUsername } });
-        await prisma.hrStaff.deleteMany({ where: { email: { in: [roleEmail, nextEmail] } } });
       }
     }
-    console.log("All eight roles: automatic HR creation, Workspace visibility, email changes, curated field preservation and deactivation passed.");
+    console.log("All eight roles: unified AdminUser HR fields, Workspace visibility, email changes and deletion passed.");
   } finally {
     // Exact random test identity only, including cleanup after a failed assertion.
     await prisma.adminUser.deleteMany({ where: { email, username } });
-    await prisma.hrStaff.deleteMany({ where: { email } });
   }
 }
 

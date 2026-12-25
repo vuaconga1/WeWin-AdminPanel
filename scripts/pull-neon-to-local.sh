@@ -44,7 +44,6 @@ rg '^ERROR:' /tmp/wewin-neon-restore.log | rg -v 'pg_attver' | head -20 || true
 echo "Sample counts:"
 psql "$LOCAL_URL" -c "
 SELECT 'AdminUser' t, count(*) FROM \"AdminUser\"
-UNION ALL SELECT 'HrStaff', count(*) FROM \"HrStaff\"
 UNION ALL SELECT 'WorkspaceTask', count(*) FROM \"WorkspaceTask\"
 UNION ALL SELECT 'wewin_sale_snapshot', count(*) FROM wewin_sale_snapshot
 UNION ALL SELECT 'wewin_working_schedule', count(*) FROM wewin_working_schedule

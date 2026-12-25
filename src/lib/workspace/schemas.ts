@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   HR_POSITION_OPTIONS,
   HR_TEAM_OPTIONS,
+  HEX_COLOR_RE,
   normalizeHrPosition,
   normalizeHrTeams,
 } from "@/lib/workspace/constants";
@@ -46,15 +47,31 @@ export const deleteTeamSchema = z.object({
   id: z.string().trim().min(1).max(64),
 });
 
+const projectBgColorSchema = z
+  .string()
+  .trim()
+  .max(7)
+  .nullish()
+  .transform((value) => {
+    const raw = (value || "").trim();
+    if (!raw) return "";
+    return raw.startsWith("#") ? raw.toUpperCase() : `#${raw.toUpperCase()}`;
+  })
+  .refine((value) => value === "" || HEX_COLOR_RE.test(value), {
+    message: "INVALID_COLOR",
+  });
+
 export const saveProjectSchema = z
   .object({
     id: z.string().trim().max(64).optional().or(z.literal("")),
     updated: z.string().trim().max(64).optional().or(z.literal("")),
     name: z.string().trim().min(1).max(160),
     description: z.string().trim().max(2000).default(""),
+    bgColor: projectBgColorSchema,
     /** Legacy: workspace team id. Prefer `teamName` (Team HR / workspace team name). */
     teamId: z.string().trim().max(64).optional().or(z.literal("")),
     teamName: z.string().trim().max(100).optional().or(z.literal("")),
+    notificationTeams: hrTeamsSchema,
     people: z.array(emailSchema).max(100).default([]),
     start: isoDateSchema,
     due: isoDateSchema,
@@ -81,7 +98,7 @@ export const saveTaskSchema = z
     notificationTeams: hrTeamsSchema,
     dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional().or(z.literal("")),
     priority: z.enum(["normal", "high", "urgent"]),
-    assignees: z.array(emailSchema).min(1).max(100),
+    assignees: z.array(emailSchema).max(100).default([]),
     start: isoDateSchema,
     due: isoDateSchema,
   })
@@ -94,6 +111,8 @@ export const saveTaskSchema = z
 export const updateTaskStatusSchema = z.object({
   status: z.enum(["todo", "doing", "blocked", "done"]),
   updated: z.string().trim().min(1).max(64),
+  action: z.enum(["set_status", "submit", "approve", "return"]).optional(),
+  note: z.string().trim().max(2000).optional().default(""),
 });
 
 export const saveStaffSchema = z.object({
@@ -136,6 +155,9 @@ export function firstZodMessage(error: z.ZodError): string {
   }
   if (issue.message === "INVALID_DATE") {
     return "Ngày bắt đầu hoặc hạn hoàn thành không hợp lệ.";
+  }
+  if (issue.message === "INVALID_COLOR") {
+    return "Mã màu không hợp lệ. Vui lòng nhập theo dạng #RRGGBB (ví dụ: #DBEAFE).";
   }
   return issue.message || "INVALID_INPUT";
 }

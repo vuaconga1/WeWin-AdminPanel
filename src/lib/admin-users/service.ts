@@ -11,11 +11,7 @@ import {
 import { prisma } from "@/lib/db";
 import { sniffImageMime } from "@/lib/image-mime";
 import type { SessionUser } from "@/lib/session";
-import {
-  deactivateHrStaffByEmail,
-  ensureActiveHrStaff,
-  syncHrStaffEmailChange,
-} from "@/lib/workspace/ensure-hr-staff";
+import { normalizeHrTeams } from "@/lib/workspace/constants";
 
 const leanUserSelect = {
   id: true,
@@ -24,6 +20,9 @@ const leanUserSelect = {
   fullName: true,
   role: true,
   campus: true,
+  position: true,
+  hrTeams: true,
+  active: true,
   avatarUpdatedAt: true,
   createdAt: true,
   updatedAt: true,
@@ -36,6 +35,9 @@ export type LeanAdminUser = {
   fullName: string | null;
   role: AdminRole;
   campus: PlacementBranch | null;
+  position: string;
+  hrTeams: string[];
+  active: boolean;
   /** ISO timestamp when an avatar exists; null = initials fallback. */
   avatarUpdatedAt: string | null;
   createdAt: string;
@@ -59,6 +61,9 @@ function toLean(row: {
   fullName: string | null;
   role: AdminRole;
   campus: PlacementBranch | null;
+  position: string;
+  hrTeams: string[];
+  active: boolean;
   avatarUpdatedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -70,6 +75,9 @@ function toLean(row: {
     fullName: row.fullName,
     role: row.role,
     campus: row.campus,
+    position: row.position,
+    hrTeams: normalizeHrTeams(row.hrTeams),
+    active: row.active,
     avatarUpdatedAt: row.avatarUpdatedAt
       ? row.avatarUpdatedAt.toISOString()
       : null,
@@ -149,20 +157,19 @@ export async function createAdminUser(
 ): Promise<LeanAdminUser> {
   const passwordHash = hashSync(input.password, 12);
   try {
-    const row = await prisma.$transaction(async tx => {
-      const account = await tx.adminUser.create({
-        data: {
-          email: input.email,
-          username: input.username,
-          fullName: input.fullName,
-          role: input.role,
-          campus: input.campus,
-          passwordHash,
-        },
-        select: leanUserSelect,
-      });
-      await ensureActiveHrStaff(account, tx);
-      return account;
+    const row = await prisma.adminUser.create({
+      data: {
+        email: input.email,
+        username: input.username,
+        fullName: input.fullName,
+        role: input.role,
+        campus: input.campus,
+        position: input.position,
+        hrTeams: input.hrTeams,
+        active: input.active,
+        passwordHash,
+      },
+      select: leanUserSelect,
     });
     return toLean(row);
   } catch (err) {
@@ -177,13 +184,7 @@ export async function updateAdminUser(
 ): Promise<LeanAdminUser> {
   const existing = await prisma.adminUser.findUnique({
     where: { id },
-    select: {
-      id: true,
-      role: true,
-      email: true,
-      username: true,
-      fullName: true,
-    },
+    select: { id: true, role: true },
   });
   if (!existing) {
     throw new AdminUsersError("NOT_FOUND", "Không tìm thấy tài khoản.");
@@ -205,29 +206,23 @@ export async function updateAdminUser(
 
   const passwordHash = input.password !== undefined ? hashSync(input.password, 12) : undefined;
   try {
-    const row = await prisma.$transaction(async tx => {
-      const account = await tx.adminUser.update({
-        where: { id },
-        data: {
-          ...(input.email !== undefined ? { email: input.email } : {}),
-          ...(input.username !== undefined ? { username: input.username } : {}),
-          ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
-          ...(input.role !== undefined ? { role: input.role } : {}),
-          ...(input.role && input.role !== existing.role ? { grantedPages: [] } : {}),
-          ...(input.campus !== undefined ? { campus: input.campus } : {}),
-          ...(input.password !== undefined
-            ? { passwordHash }
-            : {}),
-        },
-        select: leanUserSelect,
-      });
-      await syncHrStaffEmailChange({
-        previousEmail: existing.email,
-        nextEmail: account.email,
-        username: account.username,
-        fullName: account.fullName,
-      }, tx);
-      return account;
+    const row = await prisma.adminUser.update({
+      where: { id },
+      data: {
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.username !== undefined ? { username: input.username } : {}),
+        ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.role && input.role !== existing.role ? { grantedPages: [] } : {}),
+        ...(input.campus !== undefined ? { campus: input.campus } : {}),
+        ...(input.position !== undefined ? { position: input.position } : {}),
+        ...(input.hrTeams !== undefined ? { hrTeams: input.hrTeams } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+        ...(input.password !== undefined
+          ? { passwordHash }
+          : {}),
+      },
+      select: leanUserSelect,
     });
 
     return toLean(row);
@@ -466,7 +461,7 @@ export async function deleteAdminUser(
 
   const existing = await prisma.adminUser.findUnique({
     where: { id },
-    select: { id: true, role: true, email: true },
+    select: { id: true, role: true },
   });
   if (!existing) {
     throw new AdminUsersError("NOT_FOUND", "Không tìm thấy tài khoản.");
@@ -483,10 +478,7 @@ export async function deleteAdminUser(
   }
 
   try {
-    await prisma.$transaction(async tx => {
-      await tx.adminUser.delete({ where: { id } });
-      await deactivateHrStaffByEmail(existing.email, tx);
-    });
+    await prisma.adminUser.delete({ where: { id } });
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&

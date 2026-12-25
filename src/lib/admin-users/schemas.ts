@@ -5,6 +5,24 @@ import {
   strongPasswordSchema,
   usernameSchema,
 } from "@/lib/auth-credentials";
+import {
+  HR_POSITION_OPTIONS,
+  HR_TEAM_OPTIONS,
+  normalizeHrPosition,
+  normalizeHrTeams,
+} from "@/lib/workspace/constants";
+
+const adminHrTeamsSchema = z
+  .array(z.enum(HR_TEAM_OPTIONS))
+  .max(HR_TEAM_OPTIONS.length)
+  .transform((values) => normalizeHrTeams(values));
+
+const adminPositionSchema = z
+  .string()
+  .trim()
+  .max(160)
+  .transform((value) => normalizeHrPosition(value))
+  .pipe(z.union([z.literal(""), z.enum(HR_POSITION_OPTIONS)]));
 
 export const adminRoleSchema = z.enum([
   "ADMIN",
@@ -49,6 +67,9 @@ export const createAdminUserSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : null)),
   role: adminRoleSchema.default("OFFICE"),
   campus: adminCampusSchema,
+  position: adminPositionSchema.default(""),
+  hrTeams: adminHrTeamsSchema.default([]),
+  active: z.boolean().default(true),
   password: strongPasswordSchema,
 });
 
@@ -69,6 +90,9 @@ export const updateAdminUserSchema = z
       }),
     role: adminRoleSchema.optional(),
     campus: adminCampusSchema.nullable().optional(),
+    position: adminPositionSchema.optional(),
+    hrTeams: adminHrTeamsSchema.optional(),
+    active: z.boolean().optional(),
     password: strongPasswordSchema.optional(),
   })
   .refine(
@@ -78,6 +102,9 @@ export const updateAdminUserSchema = z
       body.fullName !== undefined ||
       body.role !== undefined ||
       body.campus !== undefined ||
+      body.position !== undefined ||
+      body.hrTeams !== undefined ||
+      body.active !== undefined ||
       body.password !== undefined,
     { message: "EMPTY_UPDATE" },
   );

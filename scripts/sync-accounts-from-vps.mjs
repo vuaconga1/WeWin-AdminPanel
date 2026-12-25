@@ -18,7 +18,8 @@ for (const key of ["DATABASE_URL", "DIRECT_URL"]) {
 const apply = process.argv.includes("--apply");
 const select = {
   id: true, email: true, username: true, passwordHash: true, fullName: true,
-  role: true, campus: true, hiddenPages: true, grantedPages: true,
+  role: true, campus: true, position: true, hrTeams: true, active: true,
+  hiddenPages: true, grantedPages: true,
   avatarData: true, avatarMimeType: true, avatarUpdatedAt: true, createdAt: true, updatedAt: true,
 };
 const exportScript = `
@@ -78,13 +79,6 @@ try {
         await tx.adminUser.upsert({ where: { id }, create: { id, ...data }, update: data, select: { id: true } });
       }
       await tx.adminUser.deleteMany({ where: { id: { in: localOnly.map(row => row.id) } } });
-      const people = source.map(row => ({ email: row.email.toLowerCase(),
-        fullName: (row.fullName?.trim() || row.username || row.email).slice(0, 120),
-        position: "", hrTeams: [], active: true, syncedAt: new Date() }));
-      await tx.hrStaff.createMany({ data: people, skipDuplicates: true });
-      await tx.hrStaff.updateMany({ where: { email: { in: people.map(row => row.email) }, active: false }, data: { active: true } });
-      const sourceEmails = new Set(people.map(row => row.email));
-      await tx.hrStaff.updateMany({ where: { email: { in: localOnly.map(row => row.email).filter(email => !sourceEmails.has(email.toLowerCase())) } }, data: { active: false } });
     }, { timeout: 30_000, isolationLevel: "Serializable" });
     const actual = await db.adminUser.findMany({ select, orderBy: { email: "asc" } });
     const fingerprint = rows => createHash("sha256").update(JSON.stringify(rows.map(({ id: _id, ...row }) => ({
