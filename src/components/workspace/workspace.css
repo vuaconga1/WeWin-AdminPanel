@@ -1166,7 +1166,7 @@
   overscroll-behavior: contain;
 }
 
-.workspace-root .workspace-editor :is(.pair, .people-picker, .editor-description) {
+.workspace-root .workspace-editor :is(.pair, .people-picker, .editor-description, .editor-span) {
   grid-column: 1 / -1;
 }
 .workspace-root .workspace-editor .pair { gap: 12px 16px; }
@@ -1182,6 +1182,16 @@
   min-height: 62px;
   align-items: center;
 }
+.workspace-root .workspace-editor .people-filters {
+  display: grid;
+  grid-template-columns: minmax(132px, 0.9fr) minmax(0, 1.2fr);
+  gap: 8px;
+}
+.workspace-root .workspace-editor .people-empty {
+  display: block;
+  color: var(--muted);
+  padding: 6px 4px;
+}
 .workspace-root .workspace-editor .people-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
@@ -1196,6 +1206,9 @@
 @media (max-width: 680px) {
   .workspace-root .workspace-editor .people-options.dept-options {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace-root .workspace-editor .people-filters {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .workspace-root .person-option { overflow-wrap: anywhere; cursor: pointer; }

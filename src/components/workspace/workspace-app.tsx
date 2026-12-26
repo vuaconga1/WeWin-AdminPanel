@@ -4342,6 +4342,7 @@ function RecordEditor({
   const [bgColorDraft, setBgColorDraft] = useState(() => normalizeHexColor(item.bgColor) || "");
   const [people, setPeople] = useState<string[]>(item.people || item.assignees || []);
   const [personQuery, setPersonQuery] = useState("");
+  const [personTeamFilter, setPersonTeamFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const workloadByEmail = useMemo(() => {
@@ -4385,6 +4386,7 @@ function RecordEditor({
     if (checked) {
       const toAdd = activeMembers.map((p) => p.email);
       if (toAdd.length) setPeople((prev) => [...new Set([...prev, ...toAdd])]);
+      if (kind === "tasks") setPersonTeamFilter(team);
     } else {
       const nextKeys = new Set(nextDepts.map(normalizeVi));
       const toRemove = new Set(
@@ -4433,6 +4435,48 @@ function RecordEditor({
     });
     return list;
   }, [board.people, board.creation, board.user.email, people, teamName, kind]);
+
+  const personTeamFilterOptions = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const name of HR_TEAM_OPTIONS) names.set(normalizeVi(name), name);
+    for (const person of board.people) {
+      for (const team of person.hrTeams) {
+        const key = normalizeVi(team);
+        if (key && !names.has(key)) names.set(key, team);
+      }
+    }
+    return [...names.values()];
+  }, [board.people]);
+
+  const personQueryKey = personQuery.trim().toLocaleLowerCase("vi");
+  const projectTeamKey = kind === "projects" ? normalizeVi(teamName) : "";
+  const projectTeamMapsToHr = Boolean(
+    projectTeamKey &&
+      (personTeamFilterOptions.some((name) => normalizeVi(name) === projectTeamKey) ||
+        candidates.some((person) =>
+          person.hrTeams.some((ht) => normalizeVi(ht) === projectTeamKey),
+        )),
+  );
+  const personTeamFilterKey =
+    kind === "projects"
+      ? projectTeamMapsToHr
+        ? projectTeamKey
+        : ""
+      : personTeamFilter
+        ? normalizeVi(personTeamFilter)
+        : "";
+  const visibleCandidates = candidates.filter((person) => {
+    const matchesTeam =
+      !personTeamFilterKey ||
+      people.includes(person.email) ||
+      person.hrTeams.some((ht) => normalizeVi(ht) === personTeamFilterKey);
+    const matchesQuery =
+      !personQueryKey ||
+      `${person.name} ${person.email} ${person.position}`
+        .toLocaleLowerCase("vi")
+        .includes(personQueryKey);
+    return matchesTeam && matchesQuery;
+  });
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -4509,7 +4553,7 @@ function RecordEditor({
         </button>
       </div>
       <div className="dialog-body">
-        <label className="field">
+        <label className={kind === "projects" ? "field editor-span" : "field"}>
           {kind === "tasks" ? "Tên công việc *" : `Tên ${labels[kind]}`}
           <input
             required
@@ -4544,27 +4588,6 @@ function RecordEditor({
           </label>
         ) : (
           <>
-            {kind === "projects" ? (
-              <label className="field">
-                Team
-                <select
-                  required
-                  value={teamName}
-                  onChange={(e) => {
-                    setTeamName(e.target.value);
-                    setProjectId("");
-                    setParentId("");
-                  }}
-                >
-                  {taskTeamOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-
             <fieldset className="people-picker">
               <legend>Phòng ban / Team nhận việc và thông báo</legend>
               <div className="people-options dept-options">
@@ -4588,24 +4611,53 @@ function RecordEditor({
               <legend>
                 {kind === "tasks"
                   ? `Nhân sự phụ trách (${people.length} đã chọn)`
-                  : "Nhân sự tham gia"}
+                  : `Nhân sự tham gia (${people.length} đã chọn)`}
               </legend>
-              <input
-                type="search"
-                aria-label="Tìm nhân sự theo tên hoặc email"
-                placeholder="Tìm theo tên hoặc email"
-                value={personQuery}
-                onChange={(e) => setPersonQuery(e.target.value)}
-              />
+              <div className="people-filters">
+                {kind === "projects" ? (
+                  <select
+                    required
+                    aria-label="Team"
+                    value={teamName}
+                    onChange={(e) => {
+                      setTeamName(e.target.value);
+                      setProjectId("");
+                      setParentId("");
+                    }}
+                  >
+                    {taskTeamOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    aria-label="Lọc nhân sự theo team"
+                    value={personTeamFilter}
+                    onChange={(e) => setPersonTeamFilter(e.target.value)}
+                  >
+                    <option value="">Tất cả team</option>
+                    {personTeamFilterOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="search"
+                  aria-label="Tìm nhân sự theo tên hoặc email"
+                  placeholder="Tìm theo tên hoặc email"
+                  value={personQuery}
+                  onChange={(e) => setPersonQuery(e.target.value)}
+                />
+              </div>
               <div className="people-options">
-                {candidates.map((person) => {
-                  const q = personQuery.trim().toLocaleLowerCase("vi");
-                  const hidden =
-                    !!q &&
-                    !`${person.name} ${person.email} ${person.position}`
-                      .toLocaleLowerCase("vi")
-                      .includes(q);
-                  if (hidden) return null;
+                {visibleCandidates.length === 0 ? (
+                  <small className="people-empty">Không có nhân sự phù hợp.</small>
+                ) : null}
+                {visibleCandidates.map((person) => {
                   const load = kind === "tasks" ? workloadByEmail.get(person.email) : undefined;
                   return (
                     <label key={person.email} className="person-option">
