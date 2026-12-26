@@ -5,7 +5,7 @@
 Admin Panel uses a local login form against its own Postgres `AdminUser` table.
 Successful login sets `wewin_session` (HMAC-SHA256, same shape as IELTS).
 
-The Admin Panel automatically signs out other panel roles after 10 minutes of browser inactivity. ADMIN is exempt from this timer. The normal session expiration still applies to every role.
+The Admin Panel automatically signs out other panel roles after 20 minutes of browser inactivity. ADMIN is exempt from this timer. The normal session expiration still applies to every role.
 
 On protected requests the panel resolves the signed account ID against current role, campus and page permissions. The following role descriptions specify defaults. ADMIN can grant any listed page/tab to any panel account, including product access for teaching roles. Product APIs and SSO bridges honor these current grants and check the specific product before minting a token. IELTS and Cambridge Placement have separate permissions. Changes apply on the next server request. They do not revoke native sessions already issued by other products. Account mutations and editing permissions remain ADMIN-only even when another role has accounts read access.
 
@@ -22,6 +22,13 @@ with their own account. MARKETING has no default access to
 Zalo, Sale Pipeline, Contracts or the accounts list. Explicit page grants can enable them. Existing product SSO
 guards remain in effect. This page launches each custom GPT in the member's own
 ChatGPT account; it does not share conversation history between panel users.
+
+Contracts legal assistance (`/contracts?tab=legal`) uses the panel session and
+`contracts.legal` grant (ADMIN, OFFICE and ACCOUNTANT by default). Its API uses
+the server's Anthropic key. It has no access to a member's Claude login, projects
+or chat history. A separately curated LEGAL DEPARTMENT folder is available only
+to panel user IDs listed in `CONTRACTS_LEGAL_CONTEXT_USER_IDS` with the tab grant.
+See [API configuration](DATA_AND_API.md).
 
 Cookie flags: `HttpOnly`, `SameSite=Lax`, `Secure` (prod / when Domain set), `Path=/`, `Max-Age=14d`.
 

@@ -319,12 +319,12 @@ export function ZaloOaInfoPanel({
             <Field label="Tên chia sẻ" value={info?.sharedName} />
             <Field label="Ngày sinh" value={info?.userDob} />
             <Field
-              label="Cửa sổ tư vấn"
+              label="Tư vấn OpenAPI (ước tính)"
               value={
                 info
                   ? info.csWindowOpen
                     ? `Còn mở${info.csWindowEndsAt ? ` đến ${new Date(info.csWindowEndsAt).toLocaleString("vi-VN")}` : ""}`
-                    : "Hết 48 giờ — gửi ZBS nếu có mẫu"
+                    : info.lastInboundAt ? "Đã qua 7 ngày từ tin khách gần nhất" : "Chưa rõ lần tương tác cuối"
                   : null
               }
             />

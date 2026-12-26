@@ -111,7 +111,7 @@ export async function fetchMemberProfiles(
     try {
       const res = await withSyncTimeout(api.getGroupMembersInfo(batch), 8000);
       for (const [key, p] of Object.entries(res?.profiles ?? {})) {
-        const id = String(p?.id || key || "").trim();
+        const id = memVerToUid(String(p?.id || key || "").trim());
         if (!id) continue;
         byId.set(id, {
           id,
@@ -121,9 +121,12 @@ export async function fetchMemberProfiles(
       }
     } catch (error) {
       if (await onFailure?.(error)) break;
+    }
+    const missing = batch.filter(id => !byId.has(id) || byId.get(id)?.displayName === id);
+    if (missing.length) {
       try {
-        const info = await withSyncTimeout(api.getUserInfo(batch), 8000);
-        for (const id of batch) {
+        const info = await withSyncTimeout(api.getUserInfo(missing), 8000);
+        for (const id of missing) {
           const picked = pickProfile(info, id);
           if (!picked) continue;
           byId.set(id, {
@@ -216,32 +219,33 @@ export async function fetchGroupDetail(
         }))
         .filter((m) => m.id);
 
-      const memVerRaw = (g as { memVerList?: unknown }).memVerList;
-      const memVerIds = (Array.isArray(memVerRaw) ? memVerRaw : [])
-        .map((raw) => memVerToUid(String(raw)))
-        .filter(Boolean);
-      const memberCount =
-        typeof g.totalMember === "number" && g.totalMember > 0
-          ? g.totalMember
-          : memVerIds.length || members.length;
-
-      if (
-        memberPage === 1 &&
-        members.length < Math.min(memberLimit, memberCount) &&
-        memVerIds.length > 0
-      ) {
-        const need = memVerIds
-          .filter((id) => !members.some((m) => m.id === id))
-          .slice(0, memberLimit - members.length);
-        if (need.length > 0) {
-          const extra = await fetchMemberProfiles(api, need);
-          members = [...members, ...extra].slice(0, memberLimit);
+      const idsFrom = (list: unknown) => Array.isArray(list)
+        ? list.map(raw => memVerToUid(String(raw))).filter(id => /^[1-9]\d*$/.test(id)) : [];
+      let ids = [...new Set([...idsFrom(g.memberIds), ...idsFrom(g.memVerList)])];
+      const start = (memberPage - 1) * memberLimit;
+      let memberCount = Math.max(Number(g.totalMember) || 0, ids.length, members.length);
+      // Some V2 responses contain only a short preview, even when mcount is larger.
+      if (ids.length < memberCount && members.length < Math.min(memberLimit, memberCount - start)) {
+        try {
+          const info = await withSyncTimeout(api.getGroupInfo(groupId), 8000);
+          const full = idsFrom(info?.gridInfoMap?.[groupId]?.memVerList);
+          if (full.length > ids.length) ids = [...new Set(full)];
+          memberCount = Math.max(memberCount, ids.length);
+        } catch {
+          // Still expose the V2 page if the full directory is unavailable.
         }
       }
-
-      const hasMoreMembers =
-        Number(g.hasMoreMember) === 1 ||
-        memberPage * memberLimit < memberCount;
+      const complete = ids.length >= memberCount && memberCount > 0;
+      const pageIds = complete ? ids.slice(start, start + memberLimit) : members.map(m => m.id);
+      const profiles = new Map(members.map(m => [m.id, m]));
+      const missing = pageIds.filter(id => !profiles.has(id) || profiles.get(id)?.displayName === id);
+      if (missing.length) {
+        for (const profile of await fetchMemberProfiles(api, missing)) profiles.set(profile.id, profile);
+      }
+      members = pageIds.map(id => profiles.get(id)!);
+      const hasMoreMembers = complete
+        ? start + memberLimit < memberCount
+        : Number(g.hasMoreMember) === 1 || (members.length > 0 && memberPage * members.length < memberCount);
 
       return {
         displayName: String(g.name || "").trim() || null,
@@ -473,8 +477,8 @@ async function mergeConversationInto(
   // Serialize merges against new messages. Only discard a source row when
   // the destination already contains that exact ID in this same account.
   await prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<Array<{ id: string; nickname: string | null; lastMessageAt: Date; lastPreview: string; unreadCount: number }>>`
-      SELECT id, nickname, "lastMessageAt", "lastPreview", "unreadCount"
+    const locked = await tx.$queryRaw<Array<{ id: string; nickname: string | null; lastMessageAt: Date; lastPreview: string; lastPreviewAuthor: string | null; unreadCount: number; unresolved: boolean }>>`
+      SELECT id, nickname, "lastMessageAt", "lastPreview", "lastPreviewAuthor", "unreadCount", unresolved
       FROM "ZaloDeskConversation"
       WHERE "accountId" = ${accountId} AND id IN (${sourceId}, ${targetId})
       ORDER BY id FOR UPDATE`;
@@ -495,14 +499,22 @@ async function mergeConversationInto(
     await tx.zaloDeskMessage.updateMany({
       where: { conversationId: sourceId }, data: { conversationId: targetId },
     });
+    const latest = source.unreadCount || target.unreadCount
+      ? await tx.zaloDeskMessage.findFirst({
+          where: { conversationId: targetId },
+          orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+          select: { direction: true },
+        })
+      : null;
     await tx.zaloDeskConversation.update({
       where: { id: targetId },
       data: {
         nickname: target.nickname ?? source.nickname,
+        unresolved: target.unresolved || source.unresolved,
         ...(source.lastMessageAt > target.lastMessageAt
-          ? { lastMessageAt: source.lastMessageAt, lastPreview: source.lastPreview }
+          ? { lastMessageAt: source.lastMessageAt, lastPreview: source.lastPreview, lastPreviewAuthor: source.lastPreviewAuthor }
           : {}),
-        unreadCount: { increment: source.unreadCount },
+        unreadCount: latest?.direction === "OUT" ? 0 : target.unreadCount + source.unreadCount,
       },
     });
     await tx.zaloDeskConversation.delete({ where: { id: sourceId } });

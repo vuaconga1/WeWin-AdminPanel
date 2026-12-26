@@ -18,6 +18,7 @@ for (const role of roles) {
   if (role === "TEACHER" || role === "TA") {
     assert.deepEqual(tabsFor(user, "home"), ["placement", "working-schedule"]);
     assert.deepEqual(tabsFor(user, "workspace"), ["projects", "tasks"]);
+    assert.deepEqual(tabsFor(user, "wework"), ["my-tasks", "spaces", "reports"]);
   }
   if (role === "ACCOUNTANT") assert.deepEqual(tabsFor(user, "home"), ["sale-pipeline"]);
   for (const key of granted.pages) {
@@ -29,7 +30,7 @@ for (const role of roles) {
 const office = { role: "OFFICE", campus: "NTL" };
 assert.equal(effectivePages(office).includes("academic"), false);
 assert.equal(effectivePages({ ...office, workspaceAdmin: true }).includes("workspace.tasks"), true);
-assert.deepEqual(tabsFor({ pages: effectivePages({ ...office, grantedPages: keys }) }, "zalo"), ["oa", "xvnt", "ntl"]);
+assert.deepEqual(tabsFor({ pages: effectivePages({ ...office, grantedPages: keys }) }, "zalo"), ["oa", "xvnt", "ntl", "personal", "messenger", "history"]);
 assert.deepEqual(effectivePages({ role: "UNKNOWN", grantedPages: keys }), []);
 assert.deepEqual(effectivePages({ role: "OFFICE", grantedPages: ["unknown", "accounts"], hiddenPages: keys }), []);
 assert.equal(pageKey("/p/ielts/test-id"), "ielts.ielts");
@@ -51,7 +52,7 @@ assert.ok(!canWrite(limited, "accounts", "update"));
 assert.ok(!canWrite(limited, "tickets.features", "create"));
 assert.ok(!canWrite(limited, "zalo.ntl", "create"));
 assert.ok(canWrite(limited, "zalo.xvnt", "create"));
-assert.deepEqual(tabsFor(limited, "zalo"), ["oa", "xvnt", "ntl"]);
+assert.deepEqual(tabsFor(limited, "zalo"), ["oa", "xvnt", "ntl", "personal", "messenger", "history"]);
 for (const role of roles.slice(1)) {
   const permissions = effectiveAccess({ role, grantedPages: keys });
   assert.ok(canSee(permissions, "accounts"));

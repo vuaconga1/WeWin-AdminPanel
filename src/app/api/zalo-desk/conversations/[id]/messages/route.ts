@@ -65,6 +65,7 @@ export async function GET(request: Request, ctx: Ctx) {
       title: true,
       avatarUrl: true,
       lastMessageAt: true,
+      lastPreviewAuthor: true,
     },
   });
   if (!conversation) return jsonError("NOT_FOUND", 404);
@@ -274,6 +275,20 @@ export async function GET(request: Request, ctx: Ctx) {
       for (const message of messages) {
         const name = names.get(message.fromId);
         if (name && message.direction === "IN") message.fromName = name;
+      }
+      // A phone backup can contain only a sender ID. Keep the resolved name
+      // for the list even after the member profiles leave the open chat.
+      const latest = messages.at(-1);
+      if (!parsed.data.before && !conversation.lastPreviewAuthor && latest?.direction === "IN" &&
+          latest.sentAt === conversation.lastMessageAt.toISOString()) {
+        const name = readableName(latest.fromName);
+        if (name) {
+          const [updated] = await prisma.zaloDeskConversation.updateManyAndReturn({
+            where: { id, lastMessageAt: conversation.lastMessageAt, lastPreviewAuthor: null },
+            data: { lastPreviewAuthor: name.slice(0, 120) },
+          });
+          if (updated) publishDeskConversationUpsert(toConversationDto(updated));
+        }
       }
     }
   } else if (

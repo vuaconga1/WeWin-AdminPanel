@@ -1,11 +1,13 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 
 export type PanelTopbarTab = {
   id: string;
   label: string;
   badge?: number;
+  icon?: ReactNode;
 };
 
 type Props = {
@@ -56,10 +58,11 @@ export function PanelTopbar({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onChange(tab.id)}
-                className={`inline-flex shrink-0 items-center justify-center whitespace-nowrap border-b-2 px-2.5 py-2 text-[13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-wewin-gold aria-selected:border-wewin-gold-soft sm:px-3.5 ${
+                className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2 text-[13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-wewin-gold aria-selected:border-wewin-gold-soft sm:px-3.5 ${
                   active ? activeTab : idleTab
                 }`}
               >
+                {tab.icon}
                 {tab.label}
                 {tab.badge && tab.badge > 0 ? (
                   <span className="ml-1.5 rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-wewin-navy">

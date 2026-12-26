@@ -1,6 +1,7 @@
 import "server-only";
 import { looksLikeProtocolGarbage } from "./message-body";
-import { extractHttpUrls, parseDeskMessageContent, type ParsedDeskMedia } from "./media-parse";
+import { extractHttpUrls, findCaretSticker, parseDeskMessageContent, type ParsedDeskMedia } from "./media-parse";
+import { stickerCdnUrl } from "./sticker-url";
 
 const backupKinds: Record<number, string> = {
   2: "chat.photo", 3: "chat.photo", 4: "chat.photo", 5: "chat.video.msg",
@@ -48,6 +49,25 @@ export function parseBackupMedia(
       const tuple = parseDeskMessageContent({ content: value });
       if (tuple.stickerId) sticker = tuple;
       else for (const part of value.slice(0, 12)) collect(part, depth + 1);
+    } else if (typeof value === "string") {
+      const tuple = parseDeskMessageContent({ content: value });
+      if (tuple.stickerId) {
+        sticker = tuple;
+        return;
+      }
+      const embedded = findCaretSticker(value);
+      if (embedded) {
+        sticker = {
+          body: "[Sticker]",
+          mediaType: "sticker",
+          mediaUrl: stickerCdnUrl(embedded.stickerId),
+          stickerId: embedded.stickerId,
+          stickerCateId: embedded.cateId,
+        };
+        return;
+      }
+      const matches = extractHttpUrls(value.replaceAll("\\/", "/"));
+      if (matches.length) urls.push(...matches.slice(0, 6));
     } else if (typeof value === "object") {
       const obj = value as Record<string, unknown>;
       for (const key of ["content", "attachment", "attach", "attachments", "data", "params", "media", "image", "photo", "video"]) {
@@ -57,9 +77,6 @@ export function parseBackupMedia(
       for (const [key, entry] of Object.entries(obj)) {
         if (entry != null && entry !== "" && key !== "__proto__") fields[key] = entry;
       }
-    } else if (typeof value === "string") {
-      const matches = extractHttpUrls(value.replaceAll("\\/", "/"));
-      if (matches.length) urls.push(...matches.slice(0, 6));
     }
   }
 

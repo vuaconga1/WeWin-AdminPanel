@@ -12,9 +12,11 @@ import {
   Copy,
   Forward,
   MoreHorizontal,
+  Loader2,
   Pin,
   Quote,
   RotateCcw,
+  ThumbsUp,
   Trash2,
 } from "lucide-react";
 
@@ -58,6 +60,7 @@ type Props = {
   onDelete: () => void;
   onUndo: () => void;
   onReact: (icon: DeskReactionIcon) => void;
+  checkReaction?: () => Promise<boolean | null>;
 };
 
 export function DeskMessageHover({
@@ -79,15 +82,19 @@ export function DeskMessageHover({
   onDelete,
   onUndo,
   onReact,
+  checkReaction,
 }: Props) {
+  const [checking, setChecking] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showChrome = hovered || menuOpen;
-  const showPicker = showChrome && canAct && canEdit && !menuOpen;
+  const showPicker = pickerOpen && canAct && canEdit && !menuOpen;
 
   useLayoutEffect(() => {
     if (!showPicker) return;
@@ -106,9 +113,9 @@ export function DeskMessageHover({
       const bottomEdge = topEdge + scroller.clientHeight;
       picker.style.maxWidth = `${Math.max(0, rightEdge - leftEdge)}px`;
       const { width, height } = picker.getBoundingClientRect();
-      const preferredLeft = outbound ? anchor.right - width : anchor.left;
+      const preferredLeft = anchor.right - width;
       const left = Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width));
-      const above = anchor.top - height;
+      const above = anchor.bottom - 14 - height;
       const preferredTop = above >= topEdge ? above : anchor.bottom;
       const top = Math.max(topEdge, Math.min(preferredTop, bottomEdge - height));
       picker.style.left = `${left - anchor.left}px`;
@@ -135,15 +142,21 @@ export function DeskMessageHover({
   }, []);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !pickerOpen && !unavailable && !checking) return;
     const onDoc = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) {
+        setUnavailable(false);
+        checkVersion.current++;
+        setPickerOpen(false);
         setMenuOpen(false);
         setHovered(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        setUnavailable(false);
+        checkVersion.current++;
+        setPickerOpen(false);
         setMenuOpen(false);
         setHovered(false);
       }
@@ -154,7 +167,27 @@ export function DeskMessageHover({
       document.removeEventListener("mousedown", onDoc);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, pickerOpen, unavailable, checking]);
+
+  const checkVersion = useRef(0);
+
+  async function togglePicker() {
+    setMenuOpen(false);
+    setUnavailable(false);
+    if (pickerOpen) return setPickerOpen(false);
+    if (checkReaction) {
+      const version = ++checkVersion.current;
+      setChecking(true);
+      try {
+        const available = await checkReaction();
+        if (version !== checkVersion.current || available === null) return;
+        if (!available) return setUnavailable(true);
+      } finally {
+        setChecking(false);
+      }
+    }
+    setPickerOpen(true);
+  }
 
   function clearLeaveTimer() {
     if (leaveTimer.current) {
@@ -170,7 +203,7 @@ export function DeskMessageHover({
 
   function onLeave() {
     clearLeaveTimer();
-    // Keep chrome alive briefly so the cursor can reach emoji / menu.
+    // Keep the action buttons reachable across the gap.
     leaveTimer.current = setTimeout(() => {
       if (!menuOpen) setHovered(false);
     }, 220);
@@ -182,7 +215,7 @@ export function DeskMessageHover({
   return (
     <div
       ref={rootRef}
-      className={`group relative flex max-w-full min-w-0 items-end gap-1 ${
+      className={`group relative flex max-w-full min-w-0 items-end gap-1 ${canAct && canEdit ? "mb-2" : ""} ${
         outbound ? "flex-row-reverse" : "flex-row"
       }`}
       onMouseEnter={onEnter}
@@ -213,7 +246,10 @@ export function DeskMessageHover({
                   disabled={busy}
                   className="grid size-8 shrink-0 place-items-center rounded-full text-lg leading-none hover:bg-wewin-accent-blue-bg focus-visible:outline-2 focus-visible:outline-wewin-accent-blue disabled:opacity-40"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onReact(r.key)}
+                  onClick={() => {
+                    setPickerOpen(false);
+                    onReact(r.key);
+                  }}
                 >
                   {r.emoji}
                 </button>
@@ -221,9 +257,31 @@ export function DeskMessageHover({
             </div>
           </div>
         ) : null}
-        {children}
+        <div className="relative min-w-0 max-w-full">
+          {children}
+          {canAct && canEdit && (
+            <button
+              type="button"
+              aria-label="Chọn cảm xúc"
+              title="Thả cảm xúc"
+              aria-expanded={showPicker}
+              disabled={busy || checking}
+              className="absolute -bottom-2 right-1 grid size-6 place-items-center rounded-full border border-zinc-100 bg-white text-zinc-500 shadow-sm hover:text-[#005ae0] aria-expanded:text-[#005ae0] disabled:opacity-40"
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => void togglePicker()}
+            >
+              {checking ? <Loader2 className="size-3.5 animate-spin" /> : <ThumbsUp className="size-3.5" />}
+            </button>
+          )}
+          {unavailable && checkReaction && (
+            <div role="status" className={`absolute bottom-5 z-20 w-52 rounded-lg border border-wewin-border bg-white p-2 text-xs text-zinc-700 shadow-md ${outbound ? "right-0" : "left-0"}`}>
+              Chưa có mã gốc của tin này. Hãy thả cảm xúc trên ứng dụng Zalo.
+              <button type="button" className="ml-2 text-wewin-accent-blue" onClick={() => setUnavailable(false)}>Đóng</button>
+            </div>
+          )}
+        </div>
         {reactions.length > 0 ? (
-          <div className="mt-0.5 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-wewin-border bg-white px-1.5 py-0.5 text-xs shadow-sm">
+          <div className="mt-2 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-wewin-border bg-white px-1.5 py-0.5 text-xs shadow-sm">
             {groupDeskReactions(reactions).map((item) => (
               <span key={item.icon} title={item.names.join(", ") || item.label}>
                 {item.emoji}
@@ -263,7 +321,10 @@ export function DeskMessageHover({
             className={actionBtn}
             title="Tuỳ chọn"
             disabled={busy}
-            onClick={() => setMenuOpen((v) => !v)}
+            onClick={() => {
+              setPickerOpen(false);
+              setMenuOpen(v => !v);
+            }}
           >
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>

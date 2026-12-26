@@ -17,6 +17,8 @@ export type MailInput = {
   html: string;
   text: string;
   idempotencyKey?: string;
+  /** Optional Reply-To so staff can answer the sender directly. */
+  replyTo?: string;
 };
 
 export function escapeHtml(value: string): string {
@@ -53,6 +55,7 @@ export async function deliverMail(input: MailInput): Promise<"accepted" | "retry
       body: JSON.stringify({
         from,
         to: Array.isArray(input.to) ? input.to : [input.to],
+        ...(input.replyTo ? { reply_to: input.replyTo } : {}),
         subject: input.subject.slice(0, 200),
         html: input.html,
         text: input.text,

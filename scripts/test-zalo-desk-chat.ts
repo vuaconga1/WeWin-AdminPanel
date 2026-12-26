@@ -1,10 +1,11 @@
 // Run with node --conditions=react-server --import tsx scripts/test-zalo-desk-chat.ts
 import assert from "node:assert/strict";
 import { parseDeskMessageContent } from "../src/lib/zalo-desk/media-parse";
-import { formatDeskMessageBody } from "../src/lib/zalo-desk/message-body";
-import { editMentions, readableName, splitMentions } from "../src/lib/zalo-desk/mentions";
+import { deskFriendNotice, formatDeskMessageBody } from "../src/lib/zalo-desk/message-body";
+import { editMentions, mentionSuggestions, readableName, splitMentions } from "../src/lib/zalo-desk/mentions";
 import { isDeskSessionExpired } from "../src/lib/zalo-desk/session-error";
-import { sendTextBodySchema, stickersQuerySchema } from "../src/lib/zalo-desk/schemas";
+import { conversationActionBodySchema, sendTextBodySchema, stickersQuerySchema } from "../src/lib/zalo-desk/schemas";
+import { deskAction } from "../src/lib/zalo-desk/action-permission";
 import {
   DESK_TEXT_CHUNK_LIMIT,
   DESK_TEXT_TOTAL_LIMIT,
@@ -29,6 +30,39 @@ import {
 import { parseDeskInbound } from "../src/lib/zalo-desk/media-parse";
 import { parseDeskMessageMeta } from "../src/lib/zalo-desk/message-meta";
 
+assert.equal(deskAction("setUnresolved"), "update");
+const friendship = { body: "Bạn vừa kết bạn với Nhàn", direction: "IN" as const, fromName: "Thanh Nhàn Ngô", mediaType: null, mediaUrl: null };
+assert.equal(deskFriendNotice(friendship, "Nhàn"), friendship.body);
+assert.equal(deskFriendNotice(friendship, "Thanh Nhàn Ngô"), friendship.body);
+assert.equal(deskFriendNotice({ ...friendship, body: "Bạn vừa kết bạn với Nhàn chưa?" }, "Nhàn"), null);
+assert.equal(deskFriendNotice({ ...friendship, direction: "OUT" }, "Nhàn"), null);
+assert.equal(deskFriendNotice({ ...friendship, recalled: true }, "Nhàn"), null);
+assert.equal(deskFriendNotice({ ...friendship, meta: { quote: { body: "Tin gốc" } } }, "Nhàn"), null);
+const ecard = { kind: "friend" as const, title: "đã đồng ý kết bạn", description: "" };
+assert.equal(deskFriendNotice({ ...friendship, mediaType: "ecard", meta: { ecard } }, "Nhàn"), "Nhàn đã đồng ý kết bạn");
+assert.equal(deskFriendNotice({ ...friendship, mediaType: "ecard", meta: { ecard: { ...ecard, stickerId: 42 } } }, "Nhàn"), null);
+const roster = Array.from({ length: 20 }, (_, index) => ({
+  id: String(index + 1), displayName: "Thành viên " + (index + 1), avatarUrl: null, isSelf: index === 0,
+}));
+assert.equal(mentionSuggestions(roster, "").filter(m => m.id !== "-1").length, 19);
+assert.equal(mentionSuggestions(roster, "thanh vien 20")[0].id, "20");
+for (const alias of ["all", "mọi người", "moi nguoi"]) {
+  const target = mentionSuggestions(roster, alias)[0];
+  assert.equal(target.id, "-1");
+  const label = "@" + target.displayName;
+  const payload = trimDeskSendPayload("  🙂 " + label + " ", [], [{ uid: target.id, pos: 5, len: label.length }]);
+  assert.equal(payload.mentions[0].pos, 3);
+  assert.ok(sendTextBodySchema.safeParse(payload).success);
+}
+assert.equal(sendTextBodySchema.safeParse({ text: "@An", mentions: [{ uid: "-1", pos: 0, len: 3 }] }).success, false);
+for (const unresolved of [true, false]) {
+  const action = { action: "setUnresolved", unresolved };
+  assert.deepEqual(conversationActionBodySchema.parse(action), action);
+}
+for (const unresolved of ["false", 1, null, undefined]) {
+  assert.equal(conversationActionBodySchema.safeParse({ action: "setUnresolved", unresolved }).success, false);
+}
+
 assert.equal(formatDeskMessageBody("1:7", "phone-sync").display, "Cuộc gọi Zalo · 1:07");
 assert.equal(formatDeskMessageBody("0:19", "phone-sync").display, "Cuộc gọi Zalo · 0:19");
 assert.equal(formatDeskMessageBody("Cuộc gọi video · 2:15").call?.durationSec, 135);
@@ -41,11 +75,17 @@ for (const body of ["10:14", "0:60", "Tỉ số 1:7"]) {
 for (const content of [
   25594, "25594", "10601,25594", ["10601,25594"], [10601, 25594],
   { sticker_id: 25594 }, { params: '{"stickerId":25594}' },
+  "[^10601,25594^]", "^10601,25594^",
+  { title: "", href: "", thumb: "", params: "[^10601,25594^]", type: "" },
 ]) {
   const parsed = parseDeskMessageContent({ msgType: "chat.sticker", content });
   assert.equal(parsed.stickerId, 25594);
   assert.match(parsed.mediaUrl ?? "", /eid=25594/);
 }
+assert.equal(parseDeskMessageContent({ content: "[^10601,25594^]" }).stickerId, 25594);
+assert.equal(parseDeskMessageContent({
+  msgType: "chat.sticker", content: "\u0001[^10601,25594^]\u0002",
+}).stickerId, 25594);
 const stickerUrl = "https://example.org/25594.webp";
 assert.equal(parseDeskMessageContent({
   msgType: "chat.sticker", content: { stickerWebpUrl: stickerUrl },

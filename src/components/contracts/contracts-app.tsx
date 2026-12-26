@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   Building2,
@@ -13,37 +14,51 @@ import {
   FolderOpen,
   Layers,
   PencilLine,
+  Scale,
   Search,
   Users,
 } from "lucide-react";
+import { PanelTopbar } from "@/components/panel-topbar";
+import { useAllowedTab } from "@/hooks/use-allowed-tab";
 
-type Tab = "overview" | "contracts" | "partners";
+const LegalAssistant = dynamic(() => import("./legal-assistant"), {
+  loading: () => (
+    <div className="rounded-xl border border-wewin-border bg-white px-5 py-10 text-center text-sm text-zinc-500 shadow-sm">
+      Đang tải trợ lý pháp lý…
+    </div>
+  ),
+});
+
+type Tab = "overview" | "contracts" | "partners" | "legal";
 type Range = "7d" | "30d" | "month";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Tổng quan" },
+  { id: "contracts", label: "Hợp đồng" },
+  { id: "partners", label: "Đối tác" },
+  { id: "legal", label: "Tư vấn luật và hợp đồng" },
+];
 
 const KPI = [
   {
     label: "Mẫu hợp đồng",
     Icon: FolderOpen,
-    tone: "border-sky-200 bg-sky-50/70 text-sky-800",
-    iconBg: "bg-sky-100 text-sky-700",
+    iconBg: "bg-wewin-accent-blue-bg text-wewin-navy",
   },
   {
     label: "Hợp đồng đang hiệu lực",
     Icon: CheckCircle2,
-    tone: "border-emerald-200 bg-emerald-50/70 text-emerald-800",
-    iconBg: "bg-emerald-100 text-emerald-700",
+    iconBg: "bg-emerald-50 text-emerald-700",
   },
   {
     label: "Sắp hết hạn",
     Icon: CalendarClock,
-    tone: "border-amber-200 bg-amber-50/70 text-amber-900",
-    iconBg: "bg-amber-100 text-amber-800",
+    iconBg: "bg-amber-50 text-amber-800",
   },
   {
     label: "Đối tác",
     Icon: Users,
-    tone: "border-violet-200 bg-violet-50/70 text-violet-800",
-    iconBg: "bg-violet-100 text-violet-700",
+    iconBg: "bg-sky-50 text-sky-700",
   },
 ] as const;
 
@@ -52,29 +67,21 @@ const QUICK_ACTIONS = [
     id: "create",
     label: "Tạo hợp đồng",
     Icon: FilePlus2,
-    tone: "border-sky-200 bg-sky-50/80 text-sky-900 hover:bg-sky-100/80",
-    icon: "bg-sky-100 text-sky-700",
   },
   {
     id: "pdf",
     label: "Xuất PDF",
     Icon: FileText,
-    tone: "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:bg-emerald-100/80",
-    icon: "bg-emerald-100 text-emerald-700",
   },
   {
     id: "partners",
     label: "Quản lý đối tác",
     Icon: Building2,
-    tone: "border-violet-200 bg-violet-50/80 text-violet-900 hover:bg-violet-100/80",
-    icon: "bg-violet-100 text-violet-700",
   },
   {
     id: "addendum",
     label: "Tạo phụ lục",
     Icon: Layers,
-    tone: "border-amber-200 bg-amber-50/80 text-amber-950 hover:bg-amber-100/80",
-    icon: "bg-amber-100 text-amber-800",
   },
 ] as const;
 
@@ -86,7 +93,7 @@ const RANGE_LABEL: Record<Range, string> = {
 
 const card = "rounded-xl border border-wewin-border bg-white shadow-sm";
 const sectionHead =
-  "flex items-center justify-between gap-3 border-b border-wewin-border/80 px-4 py-3";
+  "flex items-center justify-between gap-3 border-b border-wewin-border/80 px-4 py-3 sm:px-5";
 
 function EmptyBlock({ message }: { message: string }) {
   return (
@@ -94,138 +101,171 @@ function EmptyBlock({ message }: { message: string }) {
   );
 }
 
-export function ContractsApp({ allowed }: { allowed: string[] }) {
-  const [activeTab, setTab] = useState<Tab>(allowed[0] as Tab);
-  const tab = allowed.includes(activeTab) ? activeTab : allowed[0];
+function RangeSelect({
+  range,
+  onChange,
+}: {
+  range: Range;
+  onChange: (next: Range) => void;
+}) {
+  return (
+    <label className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-wewin-border bg-white px-3 py-1.5 text-sm shadow-sm focus-within:border-wewin-accent-blue">
+      <span className="sr-only">Khoảng thời gian</span>
+      <select
+        value={range}
+        onChange={(e) => onChange(e.target.value as Range)}
+        className="bg-transparent text-xs font-semibold text-wewin-navy outline-none sm:text-sm"
+      >
+        {(Object.keys(RANGE_LABEL) as Range[]).map((key) => (
+          <option key={key} value={key}>
+            {RANGE_LABEL[key]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function ContractsApp({
+  allowed,
+  legalReady,
+  legalContext,
+}: {
+  allowed: string[];
+  legalReady: boolean;
+  legalContext: boolean;
+}) {
+  const [tab, changeTab] = useAllowedTab<Tab>(allowed);
+  const [keepChat, setKeepChat] = useState(() => tab === "legal");
   const [range, setRange] = useState<Range>("30d");
   const [query, setQuery] = useState("");
 
+  useEffect(() => {
+    if (tab === "legal") setKeepChat(true);
+  }, [tab]);
+
+  function setTab(id: Tab) {
+    if (tab === "legal") setKeepChat(true);
+    changeTab(id);
+    setQuery("");
+  }
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-start gap-3">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-wewin-accent-blue-bg text-wewin-navy">
-              <FileSignature className="h-5 w-5" aria-hidden />
-            </span>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-wewin-navy sm:text-3xl">
-                Contracts
-              </h1>
-              <p className="mt-1 text-sm text-zinc-500">
-                Quản lý hợp đồng, đối tác và vòng đời hợp đồng.
-              </p>
-            </div>
+    <div className="overflow-hidden rounded-2xl border border-white/70 shadow-[inset_-1px_0_0_rgb(37_64_160/0.06),0_8px_28px_rgb(13_27_62/0.06)]">
+      <PanelTopbar
+        kicker="Contracts"
+        ariaLabel="Phạm vi Contracts"
+        tabs={TABS.filter((item) => allowed.includes(item.id)).map((item) => ({
+          id: item.id,
+          label: item.label,
+          icon:
+            item.id === "legal" ? (
+              <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            ) : undefined,
+        }))}
+        activeId={tab}
+        onChange={(id) => setTab(id as Tab)}
+      />
+
+      <div className="space-y-5 bg-[radial-gradient(120%_40%_at_0%_100%,rgb(212_175_55/0.1),transparent_70%),linear-gradient(180deg,rgb(255_255_255/0.92)_0%,rgb(236_241_255/0.9)_45%,rgb(214_223_249/0.88)_100%)] p-4 sm:p-6">
+        {tab === "overview" ? (
+          <OverviewTab
+            allowed={allowed}
+            range={range}
+            onRangeChange={setRange}
+            onOpenTab={setTab}
+          />
+        ) : null}
+
+        {allowed.includes("legal") && (tab === "legal" || keepChat) && (
+          <div hidden={tab !== "legal"}>
+            <LegalAssistant
+              ready={legalReady}
+              useContext={legalContext}
+              isActive={tab === "legal"}
+            />
           </div>
-        </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <nav
-            role="tablist"
-            aria-label="Phạm vi Contracts"
-            className="inline-flex flex-wrap gap-1 rounded-xl border border-wewin-border bg-white p-1 shadow-sm"
+        {tab === "contracts" ? (
+          <ListPanel
+            title="Danh sách hợp đồng"
+            hint={`Chưa có nguồn dữ liệu · ${RANGE_LABEL[range]}`}
+            query={query}
+            onQuery={setQuery}
+            range={range}
+            onRangeChange={setRange}
+            placeholder="Tìm mã HĐ, đối tác, loại…"
           >
-            {(
-              [
-                ["overview", "Tổng quan"],
-                ["contracts", "Hợp đồng"],
-                ["partners", "Đối tác"],
-              ] as const
-            ).filter(([id]) => allowed.includes(id)).map(([id, label]) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setTab(id);
-                    setQuery("");
-                  }}
-                  className={`rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
-                    active
-                      ? "bg-wewin-navy text-white"
-                      : "text-zinc-600 hover:bg-zinc-50 hover:text-wewin-navy"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </nav>
+            <EmptyBlock message="Chưa có hợp đồng. Kết nối API/DB khi sẵn sàng." />
+          </ListPanel>
+        ) : null}
 
-          <label className="inline-flex items-center gap-2 rounded-xl border border-wewin-border bg-white px-3 py-2 text-sm shadow-sm">
-            <span className="sr-only">Khoảng thời gian</span>
-            <select
-              value={range}
-              onChange={(e) => setRange(e.target.value as Range)}
-              className="bg-transparent font-semibold text-wewin-navy outline-none"
-            >
-              {(Object.keys(RANGE_LABEL) as Range[]).map((key) => (
-                <option key={key} value={key}>
-                  {RANGE_LABEL[key]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        {tab === "partners" ? (
+          <ListPanel
+            title="Danh sách đối tác"
+            hint={`Chưa có nguồn dữ liệu · ${RANGE_LABEL[range]}`}
+            query={query}
+            onQuery={setQuery}
+            range={range}
+            onRangeChange={setRange}
+            placeholder="Tìm đối tác, mã, email…"
+          >
+            <EmptyBlock message="Chưa có đối tác. Kết nối API/DB khi sẵn sàng." />
+          </ListPanel>
+        ) : null}
       </div>
-
-      {tab === "overview" ? <OverviewTab allowed={allowed} onOpenTab={setTab} /> : null}
-
-      {tab === "contracts" ? (
-        <ListPanel
-          title="Danh sách hợp đồng"
-          hint={`Chưa có nguồn dữ liệu · ${RANGE_LABEL[range]}`}
-          query={query}
-          onQuery={setQuery}
-          placeholder="Tìm mã HĐ, đối tác, loại…"
-        >
-          <EmptyBlock message="Chưa có hợp đồng. Kết nối API/DB khi sẵn sàng." />
-        </ListPanel>
-      ) : null}
-
-      {tab === "partners" ? (
-        <ListPanel
-          title="Danh sách đối tác"
-          hint={`Chưa có nguồn dữ liệu · ${RANGE_LABEL[range]}`}
-          query={query}
-          onQuery={setQuery}
-          placeholder="Tìm đối tác, mã, email…"
-        >
-          <EmptyBlock message="Chưa có đối tác. Kết nối API/DB khi sẵn sàng." />
-        </ListPanel>
-      ) : null}
     </div>
   );
 }
 
-function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (tab: Tab) => void }) {
+function OverviewTab({
+  allowed,
+  range,
+  onRangeChange,
+  onOpenTab,
+}: {
+  allowed: string[];
+  range: Range;
+  onRangeChange: (next: Range) => void;
+  onOpenTab: (tab: Tab) => void;
+}) {
   return (
     <>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-wewin-navy sm:text-3xl">
+            Tổng quan hợp đồng
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            Quản lý hợp đồng, đối tác và vòng đời hợp đồng.
+          </p>
+        </div>
+        <RangeSelect range={range} onChange={onRangeChange} />
+      </div>
+
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {KPI.map((item) => (
           <article
             key={item.label}
-            className={`relative min-h-[118px] overflow-hidden rounded-xl border px-4 py-3 shadow-sm ${item.tone}`}
+            className="relative overflow-hidden rounded-xl border border-wewin-border bg-white px-4 py-3.5 shadow-sm"
           >
             <div className="flex items-start justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-500">
+                {item.label}
+              </span>
               <span
-                className={`grid h-9 w-9 place-items-center rounded-full ${item.iconBg}`}
+                className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${item.iconBg}`}
               >
                 <item.Icon className="h-4 w-4" aria-hidden />
               </span>
-              <span className="text-xs font-bold tabular-nums text-zinc-400">
-                —
-              </span>
             </div>
-            <p className="mt-3 text-xs font-semibold text-zinc-600">
-              {item.label}
-            </p>
-            <strong className="mt-1 block text-3xl font-bold tabular-nums text-wewin-navy">
+            <strong className="mt-2 block text-2xl font-bold tabular-nums text-wewin-navy sm:text-3xl">
               —
             </strong>
+            <span className="mt-1 block text-[11px] text-zinc-500">
+              Chưa có dữ liệu · {RANGE_LABEL[range]}
+            </span>
           </article>
         ))}
       </section>
@@ -241,7 +281,8 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
             </div>
             <button
               type="button"
-              hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
+              hidden={!allowed.includes("contracts")}
+              onClick={() => onOpenTab("contracts")}
               className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-accent-blue hover:underline"
             >
               Xem tất cả
@@ -264,7 +305,7 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
         </article>
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(260px,1fr)]">
+      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]">
         <article className={card}>
           <div className={sectionHead}>
             <div className="flex items-center gap-2">
@@ -275,7 +316,8 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
             </div>
             <button
               type="button"
-              hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
+              hidden={!allowed.includes("contracts")}
+              onClick={() => onOpenTab("contracts")}
               className="inline-flex items-center gap-1 text-sm font-semibold text-wewin-accent-blue hover:underline"
             >
               Xem tất cả
@@ -292,23 +334,30 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
             </h2>
           </div>
           <div className="grid grid-cols-2 gap-3 p-4">
-            {QUICK_ACTIONS.filter(action => action.id === "pdf" || allowed.includes(action.id === "partners" ? "partners" : "contracts")).map((action) => (
+            {QUICK_ACTIONS.filter(
+              (action) =>
+                action.id === "pdf" ||
+                allowed.includes(
+                  action.id === "partners" ? "partners" : "contracts",
+                ),
+            ).map((action) => (
               <button
                 key={action.id}
                 type="button"
                 onClick={() => {
                   if (action.id === "partners") onOpenTab("partners");
-                  else if (action.id === "create" || action.id === "addendum") {
+                  else if (
+                    action.id === "create" ||
+                    action.id === "addendum"
+                  ) {
                     onOpenTab("contracts");
                   } else if (action.id === "pdf") {
                     window.print();
                   }
                 }}
-                className={`flex min-h-[104px] flex-col items-center justify-center gap-2 rounded-xl border px-3 py-4 text-center text-sm font-semibold transition ${action.tone}`}
+                className="flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-xl border border-wewin-border bg-wewin-bg/50 px-3 py-4 text-center text-sm font-semibold text-wewin-navy transition hover:border-wewin-accent-blue hover:bg-wewin-accent-blue-bg/60"
               >
-                <span
-                  className={`grid h-10 w-10 place-items-center rounded-full ${action.icon}`}
-                >
+                <span className="grid h-10 w-10 place-items-center rounded-full bg-wewin-accent-blue-bg text-wewin-navy">
                   <action.Icon className="h-5 w-5" aria-hidden />
                 </span>
                 {action.label}
@@ -346,7 +395,7 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
             ].map((line) => (
               <li key={line} className="flex items-center gap-2">
                 <Check
-                  className="h-4 w-4 shrink-0 text-emerald-300"
+                  className="h-4 w-4 shrink-0 text-wewin-gold-soft"
                   aria-hidden
                 />
                 {line}
@@ -355,8 +404,9 @@ function OverviewTab({ allowed, onOpenTab }: { allowed: string[]; onOpenTab: (ta
           </ul>
           <button
             type="button"
-            hidden={!allowed.includes("contracts")} onClick={() => onOpenTab("contracts")}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-wewin-navy hover:bg-wewin-accent-blue-bg"
+            hidden={!allowed.includes("contracts")}
+            onClick={() => onOpenTab("contracts")}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-wewin-navy transition hover:bg-wewin-accent-blue-bg"
           >
             <PencilLine className="h-4 w-4" aria-hidden />
             Xem trước hợp đồng
@@ -373,6 +423,8 @@ function ListPanel({
   hint,
   query,
   onQuery,
+  range,
+  onRangeChange,
   placeholder,
   children,
 }: {
@@ -380,6 +432,8 @@ function ListPanel({
   hint: string;
   query: string;
   onQuery: (value: string) => void;
+  range: Range;
+  onRangeChange: (next: Range) => void;
   placeholder: string;
   children: ReactNode;
 }) {
@@ -390,18 +444,21 @@ function ListPanel({
           <h2 className="text-base font-bold text-wewin-navy">{title}</h2>
           <p className="mt-0.5 text-xs text-zinc-500">{hint}</p>
         </div>
-        <label className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
-            aria-hidden
-          />
-          <input
-            value={query}
-            onChange={(e) => onQuery(e.target.value)}
-            placeholder={placeholder}
-            className="w-full rounded-lg border border-wewin-border bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-wewin-accent-blue"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <RangeSelect range={range} onChange={onRangeChange} />
+          <label className="relative min-w-[220px] flex-1 sm:max-w-xs">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+              aria-hidden
+            />
+            <input
+              value={query}
+              onChange={(e) => onQuery(e.target.value)}
+              placeholder={placeholder}
+              className="min-h-10 w-full rounded-lg border border-wewin-border bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-wewin-accent-blue"
+            />
+          </label>
+        </div>
       </div>
       <div className="overflow-x-auto p-2 sm:p-3">{children}</div>
     </article>

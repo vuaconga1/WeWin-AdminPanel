@@ -28,6 +28,11 @@ assert.deepEqual(parseBackupMedia(4, caption, [JSON.stringify({ videoUrl: video,
   body: caption, mediaUrl: video, mediaType: "video",
 });
 assert.equal(parseBackupMedia(36, '["100,25594"]', [], {}).stickerId, 25594);
+assert.equal(parseBackupMedia(10, "[^100,25594^]", [], {}).stickerId, 25594);
+assert.match(parseBackupMedia(10, "[^100,25594^]", [], {}).mediaUrl ?? "", /eid=25594/);
+assert.equal(parseBackupMedia(36, "", ["[^100,25594^]"], {}).stickerId, 25594);
+assert.equal(parseBackupMedia(10, "", ["\u0001\u0002[^100,25594^]\u0003"], {}).stickerId, 25594);
+assert.match(parseBackupMedia(10, "\u0001[^100,25594^]", [], {}).mediaUrl ?? "", /eid=25594/);
 assert.equal(parseDeskMessageContent({ msgType: "chat.video.msg", content: { thumb } }).mediaUrl, undefined);
 assert.deepEqual(parseDeskMessageContent({ msgType: "share.file", content: {
   thumb, params: JSON.stringify({ fileUrl: file, fileName: "Bài tập.pdf" }),
@@ -77,10 +82,21 @@ assert.equal(parseDeskMessageContent({
   msgType: "chat.doodle",
   content: { href: image },
 }).mediaType, "doodle");
+const contactCard = parseDeskMessageContent({
+  msgType: "chat.recommended",
+  content: { contactUid: "555", title: "Minh", phone: "0901", thumb, qrCodeUrl: image },
+});
+assert.equal(contactCard.mediaType, "contact");
+assert.equal(contactCard.mediaUrl, thumb);
+assert.equal(contactCard.thumbUrl, image);
+assert.equal(parseDeskMessageContent({ content: { contactUid: "555", thumb } }).thumbUrl, undefined);
+const phoneCard = parseBackupMedia(38, "", [JSON.stringify({ msgInfo: JSON.stringify({ contactUid: "555", qrCodeUrl: image }) })], {});
+assert.equal(phoneCard.meta?.contact?.uid, "555");
+assert.equal(phoneCard.thumbUrl, image);
 assert.equal(parseDeskMessageContent({
   msgType: "chat.recommended",
-  content: { contactUid: "555", title: "Minh", phone: "0901", qrCodeUrl: image },
-}).mediaType, "contact");
+  content: { msgInfo: JSON.stringify({ contactUid: "555", qrCodeUrl: image }) },
+}).meta?.contact?.uid, "555");
 assert.equal(parseDeskMessageContent({
   msgType: "chat.recommended",
   content: { binBank: "9704", numAccBank: "012345", bankName: "VCB", nameAccBank: "WEWIN" },

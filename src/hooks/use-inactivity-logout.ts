@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 /** Auto-logout after this much idle time on the client. */
-export const INACTIVITY_LOGOUT_MS = 10 * 60 * 1000;
+export const INACTIVITY_LOGOUT_MS = 20 * 60 * 1000;
 
 const ACTIVITY_THROTTLE_MS = 1000;
 

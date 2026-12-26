@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { prisma } from "../src/lib/db";
 import { assertAccountAccess, listAccessibleAccountIds, canCreateZaloDeskAccount } from "../src/lib/zalo-desk/access";
 import { parseZaloHubTab, matchDeskAccountForBranch, listDeskAccountsForBranch } from "../src/lib/zalo-desk/branch-slot";
-import { publishDeskMessageNew } from "../src/lib/zalo-desk/realtime";
+import { publishDeskFriendChange, publishDeskMessageNew } from "../src/lib/zalo-desk/realtime";
 import { canAccessWeWinAgent } from "../src/lib/wewin-agent-access";
 import type { SessionUser } from "../src/lib/session";
 
@@ -83,6 +83,10 @@ async function main() {
     publishDeskMessageNew({ conversation: { accountId: "nick-NTL-2" } } as Parameters<typeof publishDeskMessageNew>[0]);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(received.sort(), ["admin", "minh", "tan"], "Extra campus nicks still reach the same campus staff");
+    received.length = 0;
+    publishDeskFriendChange("nick-NTL");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received.sort(), ["admin", "minh", "tan"], "Friend changes reach only staff with nick access");
     campuses.set("tan", "XVNT");
     received.length = 0;
     publishDeskMessageNew(message);

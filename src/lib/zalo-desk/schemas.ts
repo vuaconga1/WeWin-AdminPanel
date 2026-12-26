@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EVERYONE_UID } from "./mentions";
 import {
   DESK_TEXT_MAX_STYLES,
   DESK_TEXT_TOTAL_LIMIT,
@@ -68,13 +69,14 @@ export const sendTextBodySchema = z.object({
   // Keep interior spaces so chunk offsets, styles, and mentions stay aligned.
   text: z.string().min(1).max(DESK_TEXT_TOTAL_LIMIT).refine((value) => value.trim().length > 0),
   mentions: z.array(z.object({
-    uid: z.string().regex(/^[1-9]\d{0,19}$/),
+    uid: z.union([z.literal(EVERYONE_UID), z.string().regex(/^[1-9]\d{0,19}$/)]),
     pos: z.number().int().nonnegative(),
     len: z.number().int().min(2).max(121),
   })).max(50).optional(),
   styles: z.array(sendTextStyleSchema).max(DESK_TEXT_MAX_STYLES).optional(),
   quote: sendQuoteSchema.optional(),
-}).refine(({ text, mentions }) => mentions?.every(({ pos, len }, index) =>
+}).refine(({ text, mentions }) => mentions?.every(({ uid, pos, len }, index) =>
+  (uid !== EVERYONE_UID || /^@(all|mọi người)$/iu.test(text.slice(pos, pos + len))) &&
   text[pos] === "@" && pos + len <= text.length &&
   (index === 0 || pos >= mentions[index - 1].pos + mentions[index - 1].len)
 ) ?? true).refine(({ text, styles }) =>
@@ -91,6 +93,7 @@ const messageActionBaseSchema = z.object({
 });
 
 export const messageActionBodySchema = z.discriminatedUnion("action", [
+  messageActionBaseSchema.pick({ messageId: true }).extend({ action: z.literal("checkReaction") }),
   messageActionBaseSchema.pick({ messageId: true }).extend({
     action: z.literal("react"),
     icon: z.enum(["LIKE", "HEART", "HAHA", "WOW", "CRY", "ANGRY"]),
@@ -189,6 +192,7 @@ export const friendsQuerySchema = z.object({
 });
 
 export const conversationActionBodySchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("setUnresolved"), unresolved: z.boolean() }),
   z.object({
     action: z.literal("mute"),
     muted: z.boolean(),

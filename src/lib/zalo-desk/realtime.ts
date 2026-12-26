@@ -62,6 +62,10 @@ export function publishDeskMessageNew(payload: ZaloDeskMessageNewPayload): void 
   publish(payload.conversation.accountId, ZALO_DESK_SOCKET_EVENTS.messageNew, payload);
 }
 
+export function publishDeskFriendChange(accountId: string) {
+  publish(accountId, ZALO_DESK_SOCKET_EVENTS.friendChange, { accountId });
+}
+
 export function publishDeskPollChange(accountId: string): void {
   publish(accountId, ZALO_DESK_SOCKET_EVENTS.pollChange, undefined);
 }

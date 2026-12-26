@@ -1,0 +1,52 @@
+.wework-root {
+  --ink: var(--wewin-navy, #0d1b3e);
+  --muted: #64748b;
+  --line: var(--wewin-border, #e5e7eb);
+  color: var(--ink);
+  min-height: 70vh;
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 16px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 40% at 0% 100%, rgb(212 175 55 / 0.1), transparent 70%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.92) 0%, rgb(236 241 255 / 0.9) 45%, rgb(214 223 249 / 0.88) 100%);
+}
+.wework-root * { box-sizing: border-box; }
+.wework-root button, .wework-root input, .wework-root select, .wework-root textarea { font: inherit; }
+.wework-root button { cursor: pointer; }
+.wework-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); background: rgb(255 255 255 / 0.7); }
+.wework-nav button, .wework-root .primary, .wework-root .secondary, .wework-root .ghost {
+  border-radius: 999px; border: 1px solid var(--line); padding: 7px 12px; background: white; color: var(--ink);
+}
+.wework-nav button[aria-current="page"], .wework-root .primary { background: var(--ink); color: white; border-color: var(--ink); }
+.wework-main { padding: 16px; }
+.wework-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.wework-head h1 { margin: 0; font-size: 22px; }
+.wework-head p { margin: 4px 0 0; color: var(--muted); }
+.wework-toolbar, .wework-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.wework-filters input, .wework-filters select, .wework-root .field input, .wework-root .field select, .wework-root .field textarea {
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: white;
+}
+.wework-panel { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+.wework-panel h2 { margin: 0 0 8px; font-size: 15px; }
+.wework-table { width: 100%; border-collapse: collapse; }
+.wework-table th, .wework-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.wework-table button.link { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 600; }
+.wework-tag { display: inline-flex; border-radius: 999px; padding: 2px 8px; font-size: 12px; background: #eef2ff; }
+.wework-tag.overdue, .wework-tag.failed { background: #ffe4e6; color: #9f1239; }
+.wework-tag.done, .wework-tag.done-late { background: #dcfce7; color: #166534; }
+.wework-tag.review { background: #fef3c7; color: #92400e; }
+.wework-kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: 10px; overflow-x: auto; }
+.wework-col { background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 8px; min-height: 180px; }
+.wework-card { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 8px; }
+.wework-gantt { overflow-x: auto; }
+.wework-gantt-row { display: grid; grid-template-columns: 180px 1fr; gap: 8px; align-items: center; margin-bottom: 6px; }
+.wework-bar { height: 16px; border-radius: 999px; background: #2d74da; }
+.wework-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.wework-cal div { min-height: 72px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: white; font-size: 12px; }
+.wework-dialog { border: 0; border-radius: 16px; padding: 0; width: min(720px, 96vw); }
+.wework-dialog::backdrop { background: rgb(13 27 62 / 0.35); }
+.wework-dialog form, .wework-dialog .body { padding: 16px; display: grid; gap: 10px; }
+.wework-people { max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.wework-empty { color: var(--muted); padding: 16px 4px; }
+.wework-alert { color: #9f1239; }

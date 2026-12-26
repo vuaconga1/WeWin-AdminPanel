@@ -13,7 +13,8 @@ import {
   publishDeskConversationUpsert,
   publishDeskMessageNew,
 } from "@/lib/zalo-desk/realtime";
-import { isWeakOrGarbageDeskBody } from "@/lib/zalo-desk/message-body";
+import { deskMediaSnippet, isWeakOrGarbageDeskBody } from "@/lib/zalo-desk/message-body";
+import { readableName } from "@/lib/zalo-desk/mentions";
 import { defaultDeskOperatorColor, type DeskOperatorDto } from "@/lib/zalo-desk/operator-appearance";
 import { getDeskOperatorProfile } from "@/lib/zalo-desk/operator-profile";
 import { deskLinkSnippet, parseDeskMessageMeta, type DeskMessageMeta } from "@/lib/zalo-desk/message-meta";
@@ -97,7 +98,7 @@ export function toAccountDto(
   };
 }
 
-export function toConversationDto(row: ZaloDeskConversation): ZaloDeskConversationDto {
+export function toConversationDto(row: Omit<ZaloDeskConversation, "createdAt" | "updatedAt">): ZaloDeskConversationDto {
   return {
     id: row.id,
     accountId: row.accountId,
@@ -107,8 +108,10 @@ export function toConversationDto(row: ZaloDeskConversation): ZaloDeskConversati
     nickname: row.nickname,
     avatarUrl: row.avatarUrl,
     preview: row.lastPreview,
+    previewAuthor: row.lastPreviewAuthor,
     updatedAt: row.lastMessageAt.toISOString(),
     unread: row.unreadCount,
+    unresolved: row.unresolved,
     peerSeenMsgId: row.peerSeenMsgId ?? null,
     peerDeliveredMsgId: row.peerDeliveredMsgId ?? null,
   };
@@ -192,6 +195,7 @@ export async function listAccountsForAccess(
 
 const existingMessageSelect = {
   id: true,
+  sentAt: true,
   mediaUrl: true,
   mediaType: true,
   thumbUrl: true,
@@ -351,7 +355,7 @@ function conversationPreview(input: {
   if (input.mediaType === "link") {
     return deskLinkSnippet({ body: input.body, url: input.mediaUrl, link: input.meta?.link });
   }
-  return input.body.slice(0, 500);
+  return (deskMediaSnippet(input.body, input.mediaType) || input.body).slice(0, 500);
 }
 
 export async function upsertInboundMessage(input: {
@@ -386,6 +390,7 @@ export async function upsertInboundMessage(input: {
   const avatarUrl = input.avatarUrl?.trim() || undefined;
   const rawTitle = (input.title || "").trim();
   const isGroup = input.threadType === ZaloDeskThreadType.GROUP;
+  const lastPreviewAuthor = input.isSelf ? "Bạn" : isGroup ? readableName(input.fromName).slice(0, 120) || null : null;
   // Groups: only accept an explicit group title — never the sender display name.
   // DMs: never persist own-name / bare threadId as the peer label when we have better.
   const meaningfulTitle = isGroup
@@ -439,6 +444,7 @@ export async function upsertInboundMessage(input: {
       avatarUrl: avatarUrl ?? null,
       lastMessageAt: input.sentAt,
       lastPreview: preview,
+      lastPreviewAuthor,
       unreadCount: 0,
     },
     update: { threadType: input.threadType },
@@ -448,7 +454,15 @@ export async function upsertInboundMessage(input: {
   const lookup = () => findStoredMessage(conversation.id, input.zaloMsgId, input.cliMsgId);
   async function enrich(existing: NonNullable<Awaited<ReturnType<typeof lookup>>>) {
     const updated = await backfillExistingMessage(existing, input);
-    if (updated && !silent && input.mediaUrl) {
+    const correctedSelf = updated && input.isSelf && existing.direction === "IN";
+    if (updated && existing.sentAt.getTime() === conversation.lastMessageAt.getTime() &&
+        (correctedSelf || (isGroup && !existing.sentByUserId && lastPreviewAuthor))) {
+      await prisma.zaloDeskConversation.updateMany({
+        where: { id: conversation.id, lastMessageAt: existing.sentAt },
+        data: { lastPreviewAuthor, ...(correctedSelf ? { unreadCount: 0 } : {}) },
+      });
+    }
+    if (updated && !silent && (input.mediaUrl || correctedSelf)) {
       const fresh = await prisma.zaloDeskMessage.findUnique({
         where: { id: existing.id },
         include: { conversation: true },
@@ -484,22 +498,28 @@ export async function upsertInboundMessage(input: {
   });
   let message: ZaloDeskMessage;
   try {
-    // Roll back the unread increment if another listener wins this insert.
-    // A late historical row must never replace a newer live preview.
+    // Change the preview and badge together. A delayed event must not undo a newer reply.
     const bump = direction === ZaloDeskMsgDirection.IN && countAsUnread;
     const newer = input.sentAt >= conversation.lastMessageAt;
-    if (bump || newer) {
+    if (newer || bump) {
       [message] = await prisma.$transaction([
         create,
-        ...(bump ? [prisma.zaloDeskConversation.update({
-          where: { id: conversation.id }, data: { unreadCount: { increment: 1 } }, select: { id: true },
-        })] : []),
         ...(newer ? [prisma.zaloDeskConversation.updateMany({
           where: { id: conversation.id, lastMessageAt: { lte: input.sentAt } },
           data: {
-            lastMessageAt: input.sentAt, lastPreview: preview,
+            lastMessageAt: input.sentAt, lastPreview: preview, lastPreviewAuthor,
+            unreadCount: input.isSelf ? 0 : bump ? { increment: 1 } : undefined,
             title: meaningfulTitle || undefined, avatarUrl,
           },
+        })] : []),
+        // A concurrent incoming message may have won the preview. Only count
+        // an older one if it's part of the same unread run after our last reply.
+        ...(bump ? [prisma.zaloDeskConversation.updateMany({
+          where: {
+            id: conversation.id, lastMessageAt: { gt: input.sentAt }, unreadCount: { gt: 0 },
+            messages: { none: { conversationId: conversation.id, direction: "OUT", sentAt: { gt: input.sentAt } } },
+          },
+          data: { unreadCount: { increment: 1 } },
         })] : []),
       ]);
     } else {
@@ -566,6 +586,7 @@ export async function recordOutboundMessage(input: {
   sentByUserId: string;
   body: string;
   mediaUrl?: string | null;
+  thumbUrl?: string | null;
   mediaType?: string | null;
   zaloMsgId?: string | null;
   cliMsgId?: string | null;
@@ -592,6 +613,7 @@ export async function recordOutboundMessage(input: {
           sentByName: input.fromName,
           body: input.body,
           mediaUrl: input.mediaUrl || null,
+          thumbUrl: input.thumbUrl || null,
           mediaType: input.mediaType || null,
           meta: input.meta ? (input.meta as Prisma.InputJsonValue) : undefined,
           sentAt,
@@ -606,6 +628,7 @@ export async function recordOutboundMessage(input: {
   if (existing) {
     await backfillExistingMessage(existing, {
       mediaUrl: input.mediaUrl || undefined,
+      thumbUrl: input.thumbUrl || undefined,
       mediaType: input.mediaType || undefined,
       zaloMsgId: input.zaloMsgId || undefined,
       cliMsgId: input.cliMsgId || undefined,
@@ -614,18 +637,28 @@ export async function recordOutboundMessage(input: {
     });
     await prisma.zaloDeskMessage.updateMany({
       where: { id: existing.id, sentByUserId: null },
-      data: { direction: ZaloDeskMsgDirection.OUT, sentByUserId: input.sentByUserId, sentByName: input.fromName },
+      data: { direction: ZaloDeskMsgDirection.OUT, sentByUserId: input.sentByUserId, sentByName: input.fromName,
+        ...(input.mediaType === "contact" && input.meta?.contact ? {
+          body: input.body, mediaType: "contact", meta: input.meta as Prisma.InputJsonValue,
+        } : {}),
+      },
     });
     message = await prisma.zaloDeskMessage.findUniqueOrThrow({ where: { id: existing.id } });
   }
   if (!message) throw new Error("MESSAGE_NOT_STORED");
 
-  const conversation = await prisma.zaloDeskConversation.update({
-    where: { id: input.conversationId },
+  // An echo may have been stored before the send request returned.
+  const [updated] = await prisma.zaloDeskConversation.updateManyAndReturn({
+    where: { id: input.conversationId, lastMessageAt: { lte: message.sentAt } },
     data: {
-      lastMessageAt: sentAt,
+      lastMessageAt: message.sentAt,
       lastPreview: preview,
+      lastPreviewAuthor: "Bạn",
+      unreadCount: 0,
     },
+  });
+  const conversation = updated ?? await prisma.zaloDeskConversation.findUniqueOrThrow({
+    where: { id: input.conversationId },
   });
 
   const convDto = toConversationDto(conversation);

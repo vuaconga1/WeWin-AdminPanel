@@ -124,7 +124,7 @@ export async function syncGroupChatHistory(opts: {
         zaloMsgId: data.msgId ? String(data.msgId) : undefined,
         cliMsgId: data.cliMsgId ? String(data.cliMsgId) : undefined,
         sentAt: new Date(Number(data.ts ?? Date.now())),
-        isSelf: Boolean(message.isSelf),
+        isSelf: Boolean(message.isSelf) || (fromId !== "" && fromId === opts.api.getOwnId()),
         countAsUnread: false,
         silent: true,
       });

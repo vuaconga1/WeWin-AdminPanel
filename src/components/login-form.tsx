@@ -2,85 +2,26 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff, Globe, Loader2 } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import {
   defaultHomePath,
   isPanelRole,
 } from "@/lib/roles";
 
-type Lang = "vi" | "en";
-
-const COPY: Record<
-  Lang,
-  {
-    loading: string;
-    heading: string;
-    usernameLabel: string;
-    usernamePlaceholder: string;
-    passwordLabel: string;
-    passwordPlaceholder: string;
-    showPassword: string;
-    hidePassword: string;
-    submit: string;
-    submitting: string;
-    switchLang: string;
-    idleMessage: string;
-    errors: Record<string, string>;
-  }
-> = {
-  vi: {
-    loading: "Đang tải…",
-    heading: "Đăng nhập",
-    usernameLabel: "Tên đăng nhập",
-    usernamePlaceholder: "Email hoặc username",
-    passwordLabel: "Mật khẩu",
-    passwordPlaceholder: "Nhập mật khẩu",
-    showPassword: "Hiện mật khẩu",
-    hidePassword: "Ẩn mật khẩu",
-    submit: "Đăng nhập",
-    submitting: "Đang đăng nhập…",
-    switchLang: "Chuyển sang tiếng Anh",
-    idleMessage:
-      "Phiên đã hết hạn do không có hoạt động trong 10 phút. Vui lòng đăng nhập lại.",
-    errors: {
-      ADMIN_REQUIRED: "Tài khoản này không có quyền admin.",
-      FORBIDDEN_ROLE: "Tài khoản không được phép đăng nhập panel.",
-      INVALID_CREDENTIALS: "Email/username hoặc mật khẩu không đúng.",
-      INVALID_EMAIL: "Email không hợp lệ.",
-      EMAIL_TYPO_GMAIL: "Email có vẻ sai (gợi ý: gmail.com).",
-      INVALID_USERNAME: "Username không hợp lệ.",
-      INVALID_INPUT: "Thông tin đăng nhập không hợp lệ.",
-      FETCH_FAILED: "Không kết nối được máy chủ. Thử lại.",
-      LOGIN_FAILED: "Đăng nhập thất bại.",
-    },
-  },
-  en: {
-    loading: "Loading…",
-    heading: "Sign in",
-    usernameLabel: "Username",
-    usernamePlaceholder: "Email or username",
-    passwordLabel: "Password",
-    passwordPlaceholder: "Enter password",
-    showPassword: "Show password",
-    hidePassword: "Hide password",
-    submit: "Sign in",
-    submitting: "Signing in…",
-    switchLang: "Switch to Vietnamese",
-    idleMessage:
-      "Your session expired after 10 minutes of inactivity. Please sign in again.",
-    errors: {
-      ADMIN_REQUIRED: "This account does not have admin access.",
-      FORBIDDEN_ROLE: "This account is not allowed to sign in to the panel.",
-      INVALID_CREDENTIALS: "Incorrect email/username or password.",
-      INVALID_EMAIL: "Invalid email address.",
-      EMAIL_TYPO_GMAIL: "Email looks mistyped (did you mean gmail.com?).",
-      INVALID_USERNAME: "Invalid username.",
-      INVALID_INPUT: "Invalid sign-in details.",
-      FETCH_FAILED: "Unable to reach the server. Please try again.",
-      LOGIN_FAILED: "Sign in failed.",
-    },
-  },
+const ERROR_MESSAGES: Record<string, string> = {
+  ADMIN_REQUIRED: "Tài khoản này không có quyền admin.",
+  FORBIDDEN_ROLE: "Tài khoản không được phép đăng nhập panel.",
+  INVALID_CREDENTIALS: "Email/username hoặc mật khẩu không đúng.",
+  INVALID_EMAIL: "Email không hợp lệ.",
+  EMAIL_TYPO_GMAIL: "Email có vẻ sai (gợi ý: gmail.com).",
+  INVALID_USERNAME: "Username không hợp lệ.",
+  INVALID_INPUT: "Thông tin đăng nhập không hợp lệ.",
+  FETCH_FAILED: "Không kết nối được máy chủ. Thử lại.",
+  LOGIN_FAILED: "Đăng nhập thất bại.",
 };
+
+const IDLE_LOGOUT_MESSAGE =
+  "Phiên đã hết hạn do không có hoạt động trong 20 phút. Vui lòng đăng nhập lại.";
 
 function resolvePostLoginPath(
   role: string | null | undefined,
@@ -88,6 +29,11 @@ function resolvePostLoginPath(
 ): string {
   // Page guards resolve current grants after login; only the default landing uses role.
   return nextPath === "/" ? defaultHomePath(role) : nextPath;
+}
+
+function messageForCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return ERROR_MESSAGES[code] || code;
 }
 
 export function LoginForm() {
@@ -98,24 +44,15 @@ export function LoginForm() {
     return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
   }, [search]);
 
-  const [lang, setLang] = useState<Lang>("vi");
-  const t = COPY[lang];
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(() => {
-    if (search.get("reason") === "idle") return "__IDLE__";
-    return search.get("error");
+  const [error, setError] = useState<string | null>(() => {
+    if (search.get("reason") === "idle") return IDLE_LOGOUT_MESSAGE;
+    return messageForCode(search.get("error"));
   });
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
-
-  const error =
-    errorCode === "__IDLE__"
-      ? t.idleMessage
-      : errorCode
-        ? t.errors[errorCode] || errorCode
-        : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -143,7 +80,7 @@ export function LoginForm() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setErrorCode(null);
+    setError(null);
     setLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -153,7 +90,10 @@ export function LoginForm() {
       });
       const data = (await res.json()) as { code?: string; error?: string };
       if (!res.ok) {
-        setErrorCode(data.code || data.error || "LOGIN_FAILED");
+        setError(
+          messageForCode(data.code || data.error) ||
+            ERROR_MESSAGES.LOGIN_FAILED,
+        );
         return;
       }
       const role = (data as { user?: { role?: string } }).user?.role;
@@ -166,7 +106,7 @@ export function LoginForm() {
       router.replace(dest);
       router.refresh();
     } catch {
-      setErrorCode("FETCH_FAILED");
+      setError(ERROR_MESSAGES.FETCH_FAILED);
     } finally {
       setLoading(false);
     }
@@ -174,49 +114,39 @@ export function LoginForm() {
 
   return (
     <>
-      <div className="relative flex items-center justify-center bg-[#0E2B6F] px-6 py-5">
+      <div className="flex items-center justify-center bg-[#0E2B6F] px-6 py-5">
         <img
           src="/wewin-logo.png"
           alt="WeWIN Education"
           className="h-9 w-auto select-none object-contain"
           draggable={false}
         />
-        <button
-          type="button"
-          onClick={() => setLang((prev) => (prev === "vi" ? "en" : "vi"))}
-          aria-label={t.switchLang}
-          title={t.switchLang}
-          className="absolute right-4 top-1/2 flex -translate-y-1/2 flex-col items-center justify-center rounded-lg bg-white/15 px-2.5 py-1.5 text-[10px] font-bold leading-tight text-white transition hover:bg-white/25"
-        >
-          <Globe className="mb-0.5 h-3.5 w-3.5" aria-hidden />
-          <span>{lang.toUpperCase()}</span>
-        </button>
       </div>
 
       <div className="bg-white px-7 pb-7 pt-6 sm:px-8 sm:pb-8">
         {checking ? (
           <div className="flex items-center justify-center gap-2 py-10 text-sm text-zinc-500">
             <Loader2 className="h-4 w-4 animate-spin text-[#0E2B6F]/60" aria-hidden />
-            <span>{t.loading}</span>
+            <span>Đang tải…</span>
           </div>
         ) : (
           <>
             <h1 className="text-center text-xl font-bold text-zinc-900">
-              {t.heading}
+              Đăng nhập
             </h1>
 
             <form noValidate onSubmit={onSubmit} className="mt-5 space-y-4">
               <label className="block text-sm">
                 <span className="mb-1.5 block font-semibold text-zinc-700">
-                  {t.usernameLabel}
+                  Tên đăng nhập
                 </span>
                 <input
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (errorCode) setErrorCode(null);
+                    if (error) setError(null);
                   }}
-                  placeholder={t.usernamePlaceholder}
+                  placeholder="Email hoặc username"
                   className="w-full rounded-lg border border-zinc-200 bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-[#0E2B6F] focus:ring-2 focus:ring-[#0E2B6F]/15"
                   autoComplete="username"
                   autoFocus
@@ -225,7 +155,7 @@ export function LoginForm() {
 
               <label className="block text-sm">
                 <span className="mb-1.5 block font-semibold text-zinc-700">
-                  {t.passwordLabel}
+                  Mật khẩu
                 </span>
                 <div className="relative">
                   <input
@@ -233,16 +163,16 @@ export function LoginForm() {
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (errorCode) setErrorCode(null);
+                      if (error) setError(null);
                     }}
-                    placeholder={t.passwordPlaceholder}
+                    placeholder="Nhập mật khẩu"
                     className="w-full rounded-lg border border-zinc-200 bg-white py-2.5 pl-3.5 pr-10 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-[#0E2B6F] focus:ring-2 focus:ring-[#0E2B6F]/15"
                     autoComplete="current-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? t.hidePassword : t.showPassword}
+                    aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
                     className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-md text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
                   >
                     {showPassword ? (
@@ -271,10 +201,10 @@ export function LoginForm() {
                 {loading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                    <span>{t.submitting}</span>
+                    <span>Đang đăng nhập…</span>
                   </>
                 ) : (
-                  t.submit
+                  "Đăng nhập"
                 )}
               </button>
             </form>

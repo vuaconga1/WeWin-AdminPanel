@@ -1,5 +1,7 @@
 import { syncDeskAliases } from "@/lib/zalo-desk/alias-sync";
 import "server-only";
+import { invalidateDirectory } from "./friend-service";
+import { publishDeskFriendChange } from "./realtime";
 import "@/lib/zalo-desk/ws-env";
 import { ZaloDeskAccountStatus, ZaloDeskThreadType } from "@prisma/client";
 import { LoginQRCallbackEventType, ThreadType, type API } from "zca-js";
@@ -143,6 +145,7 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
     api.listener.removeAllListeners("old_reactions");
     api.listener.removeAllListeners("control_sync_event");
     api.listener.removeAllListeners("poll_event");
+    api.listener.removeAllListeners("friend_event");
     api.listener.removeAllListeners("closed");
     api.listener.removeAllListeners("disconnected");
     api.listener.removeAllListeners("reconnecting");
@@ -152,6 +155,12 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
   } catch {
     /* EventEmitter may omit removeAllListeners in typed stubs */
   }
+
+  api.listener.on("friend_event", () => {
+    if (getLive(accountId).api !== api) return;
+    invalidateDirectory(api);
+    publishDeskFriendChange(accountId);
+  });
 
   api.listener.on("control_sync_event", event => {
     if (event.act_type === "alias" && getLive(accountId).api === api) {
@@ -221,13 +230,14 @@ function wireListener(api: API, accountId: string, qrLogin: boolean): void {
       const isGroup = message.type === ThreadType.Group;
       const data = message.data ?? {};
       const ownId = api.getOwnId() ?? "";
-      const fromId: string = String(data.uidFrom ?? data.senderId ?? ownId ?? "");
+      const senderId = String(data.uidFrom ?? data.senderId ?? "");
+      const fromId = senderId || ownId;
       const fromName: string = String(data.dName ?? data.displayName ?? fromId);
       const threadId: string = String(message.threadId ?? "");
       if (!threadId) return;
 
       const parsed = await enrichParsedLink(api, parseDeskInbound(data));
-      const isSelf = Boolean(message.isSelf);
+      const isSelf = Boolean(message.isSelf) || (senderId !== "" && senderId === ownId);
 
       // Prefer official sticker asset URLs when connected API can resolve them.
       if (

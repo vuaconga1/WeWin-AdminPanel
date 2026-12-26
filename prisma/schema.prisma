@@ -490,6 +490,320 @@ model WorkspaceWeeklyDispatch {
   @@index([sentAt])
 }
 
+enum WeworkSpaceKind {
+  department
+  project
+}
+
+enum WeworkMemberRole {
+  manager
+  member
+}
+
+enum WeworkTaskStatus {
+  open
+  review
+  done
+  failed
+}
+
+enum WeworkCustomFieldType {
+  text
+  number
+  date
+  select
+}
+
+enum WeworkRecurrenceCadence {
+  week
+  month
+  quarter
+  year
+}
+
+enum WeworkViewLayout {
+  table
+  gantt
+  calendar
+}
+
+/// Base-like department or project. Independent from Workspace teams/projects.
+model WeworkSpace {
+  id                 String            @id @default(cuid())
+  kind               WeworkSpaceKind
+  name               String
+  description        String            @default("") @db.Text
+  ownerEmail         String
+  createdById        String?
+  startDate          DateTime?         @db.Date
+  dueDate            DateTime?         @db.Date
+  archived           Boolean           @default(false)
+  reviewEnabled      Boolean           @default(false)
+  reviewByAssigner   Boolean           @default(true)
+  reviewerEmails     String[]          @default([])
+  reviewSlaHours     Int?
+  allowPercent       Boolean           @default(false)
+  membersSeeAll      Boolean           @default(false)
+  allowAssigneeEdit  Boolean           @default(false)
+  allowDelete        Boolean           @default(true)
+  allowFail          Boolean           @default(false)
+  versionToken       String
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  members            WeworkSpaceMember[]
+  lists              WeworkTaskList[]
+  tasks              WeworkTask[]
+  fields             WeworkCustomField[]
+  activities         WeworkActivity[]
+
+  @@index([kind, archived, name])
+  @@index([ownerEmail])
+  @@index([archived, updatedAt])
+}
+
+model WeworkSpaceMember {
+  spaceId String
+  email   String
+  role    WeworkMemberRole @default(member)
+  space   WeworkSpace      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@id([spaceId, email])
+  @@index([email])
+}
+
+model WeworkTaskList {
+  id        String      @id @default(cuid())
+  spaceId   String
+  space     WeworkSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  name      String
+  position  Int         @default(0)
+  closed    Boolean     @default(false)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  tasks     WeworkTask[]
+
+  @@index([spaceId, position])
+}
+
+model WeworkTask {
+  id               String           @id @default(cuid())
+  spaceId          String
+  space            WeworkSpace      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  listId           String
+  list             WeworkTaskList   @relation(fields: [listId], references: [id], onDelete: Restrict)
+  parentId         String?
+  parent           WeworkTask?      @relation("WeworkSubtasks", fields: [parentId], references: [id], onDelete: SetNull)
+  children         WeworkTask[]     @relation("WeworkSubtasks")
+  name             String
+  description      String           @default("") @db.Text
+  createdById      String?
+  assignerEmail    String
+  assigneeEmail    String
+  startDate        DateTime?        @db.Date
+  dueDate          DateTime?        @db.Date
+  dueTime          String?
+  status           WeworkTaskStatus @default(open)
+  starred          Boolean          @default(false)
+  important        Boolean          @default(false)
+  urgent           Boolean          @default(false)
+  progressPercent  Int              @default(0)
+  resultText       String           @default("") @db.Text
+  submittedAt      DateTime?
+  completedAt      DateTime?
+  reviewDueAt      DateTime?
+  versionToken     String
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  followers        WeworkTaskFollower[]
+  checklists       WeworkChecklist[]
+  comments         WeworkComment[]
+  attachments      WeworkAttachment[]
+  fieldValues      WeworkCustomFieldValue[]
+  blockedBy        WeworkTaskDependency[] @relation("WeworkBlocked")
+  blocking         WeworkTaskDependency[] @relation("WeworkBlocking")
+  recurrence       WeworkRecurrence?
+  mails            WeworkAssignmentMail[]
+
+  @@index([spaceId, listId, status, dueDate])
+  @@index([assigneeEmail, status, dueDate])
+  @@index([assignerEmail, status])
+  @@index([spaceId, updatedAt])
+  @@index([parentId])
+  @@index([createdById])
+}
+
+model WeworkTaskFollower {
+  taskId String
+  email  String
+  task   WeworkTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, email])
+  @@index([email])
+}
+
+model WeworkChecklist {
+  id        String               @id @default(cuid())
+  taskId    String
+  task      WeworkTask           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title     String
+  position  Int                  @default(0)
+  items     WeworkChecklistItem[]
+
+  @@index([taskId, position])
+}
+
+model WeworkChecklistItem {
+  id            String          @id @default(cuid())
+  checklistId   String
+  checklist     WeworkChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  title         String
+  done          Boolean         @default(false)
+  assigneeEmail String?
+  position      Int             @default(0)
+
+  @@index([checklistId, position])
+}
+
+model WeworkComment {
+  id          String     @id @default(cuid())
+  taskId      String
+  task        WeworkTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorEmail String
+  body        String     @db.Text
+  createdAt   DateTime   @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model WeworkActivity {
+  id         String      @id @default(cuid())
+  spaceId    String
+  space      WeworkSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  taskId     String?
+  actorEmail String
+  kind       String
+  summary    String
+  createdAt  DateTime    @default(now())
+
+  @@index([spaceId, createdAt])
+  @@index([taskId, createdAt])
+}
+
+model WeworkCustomField {
+  id       String                 @id @default(cuid())
+  spaceId  String
+  space    WeworkSpace            @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  name     String
+  type     WeworkCustomFieldType
+  options  String[]               @default([])
+  forResult Boolean               @default(false)
+  position Int                    @default(0)
+  values   WeworkCustomFieldValue[]
+
+  @@index([spaceId, position])
+}
+
+model WeworkCustomFieldValue {
+  fieldId String
+  taskId  String
+  value   String              @db.Text
+  field   WeworkCustomField   @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  task    WeworkTask          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([fieldId, taskId])
+  @@index([taskId])
+}
+
+model WeworkAttachment {
+  id          String     @id @default(cuid())
+  taskId      String
+  task        WeworkTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  driveFileId String?
+  /// Empty when the file lives on Google Drive.
+  data        Bytes
+  createdAt   DateTime   @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model WeworkTaskDependency {
+  taskId      String
+  dependsOnId String
+  task        WeworkTask @relation("WeworkBlocked", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn   WeworkTask @relation("WeworkBlocking", fields: [dependsOnId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, dependsOnId])
+  @@index([dependsOnId])
+}
+
+model WeworkRecurrence {
+  id         String                   @id @default(cuid())
+  taskId     String                   @unique
+  task       WeworkTask               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  cadence    WeworkRecurrenceCadence
+  nextRunAt  DateTime
+  lastRunAt  DateTime?
+  lastPeriod String                   @default("")
+  active     Boolean                  @default(true)
+
+  @@index([nextRunAt])
+  @@index([active, nextRunAt])
+}
+
+model WeworkDelegation {
+  fromEmail String
+  toEmail   String
+  createdAt DateTime @default(now())
+
+  @@id([fromEmail, toEmail])
+  @@index([toEmail])
+}
+
+model WeworkTemplate {
+  id          String          @id @default(cuid())
+  name        String
+  kind        WeworkSpaceKind
+  createdById String?
+  payload     Json
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([kind, name])
+}
+
+model WeworkSavedView {
+  id        String           @id @default(cuid())
+  userEmail String
+  name      String
+  layout    WeworkViewLayout @default(table)
+  scope     String
+  groupBy   String           @default("due")
+  filters   Json
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([userEmail, updatedAt])
+}
+
+model WeworkAssignmentMail {
+  id       String     @id @default(cuid())
+  taskId   String
+  task     WeworkTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  email    String
+  actor    String
+  taskName String
+  due      String
+  kind     String     @default("assign")
+  attempts Int        @default(0)
+  sendAt   DateTime   @default(now())
+
+  @@unique([taskId, email, kind])
+  @@index([sendAt, id])
+}
+
 /// IT Help Desk — bug tickets reported by staff, handled by IT (ADMIN).
 enum TicketStatus {
   open
@@ -844,7 +1158,9 @@ model ZaloDeskConversation {
   avatarUrl     String?
   lastMessageAt DateTime
   lastPreview   String             @db.VarChar(500)
+  lastPreviewAuthor String?        @db.VarChar(120)
   unreadCount   Int                @default(0)
+  unresolved    Boolean            @default(false)
   /// Zalo global msg id the peer has seen, when the library reports it.
   peerSeenMsgId String?
   /// Zalo global msg id the peer has received, when the library reports it.
@@ -855,6 +1171,7 @@ model ZaloDeskConversation {
 
   @@unique([accountId, threadId])
   @@index([accountId, lastMessageAt(sort: Desc)])
+  @@index([accountId, unresolved, id])
 }
 
 model ZaloDeskMessage {
@@ -955,4 +1272,16 @@ model MessengerMessage {
   @@unique([conversationId, mid])
   @@index([conversationId, sentAt])
   @@index([sentAt])
+}
+
+/// Company tax-code lookup cache for the public /xuat-hoa-don form.
+model TaxLookupCache {
+  /// 10 digits, or 13 digits including the branch suffix.
+  taxCode   String   @id
+  name      String
+  address   String
+  status    String?
+  fetchedAt DateTime @default(now())
+
+  @@index([fetchedAt])
 }

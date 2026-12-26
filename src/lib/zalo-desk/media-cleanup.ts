@@ -26,10 +26,13 @@ export async function purgeExpiredDeskMediaUrls(opts?: {
 
   const rows = await prisma.zaloDeskMessage.findMany({
     where: {
-      mediaUrl: { not: null },
+      OR: [
+        { mediaUrl: { not: null } },
+        { mediaType: "contact", thumbUrl: { not: null } },
+      ],
       sentAt: { lt: cutoff },
     },
-    select: { id: true },
+    select: { id: true, mediaType: true },
     take,
     orderBy: { sentAt: "asc" },
   });
@@ -38,10 +41,16 @@ export async function purgeExpiredDeskMediaUrls(opts?: {
     return { cleared: 0, olderThanDays };
   }
 
-  const result = await prisma.zaloDeskMessage.updateMany({
-    where: { id: { in: rows.map((r) => r.id) } },
-    data: { mediaUrl: null },
-  });
+  const contacts = rows.filter(row => row.mediaType === "contact").map(row => row.id);
+  const other = rows.filter(row => row.mediaType !== "contact").map(row => row.id);
+  const results = await prisma.$transaction([
+    ...(contacts.length ? [prisma.zaloDeskMessage.updateMany({
+      where: { id: { in: contacts }, mediaType: "contact" }, data: { mediaUrl: null, thumbUrl: null },
+    })] : []),
+    ...(other.length ? [prisma.zaloDeskMessage.updateMany({
+      where: { id: { in: other } }, data: { mediaUrl: null },
+    })] : []),
+  ]);
 
-  return { cleared: result.count, olderThanDays };
+  return { cleared: results.reduce((sum, result) => sum + result.count, 0), olderThanDays };
 }

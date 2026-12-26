@@ -22,6 +22,7 @@ export const ZALO_DESK_SOCKET_EVENTS = {
   messageNew: "message:new",
   typing: "typing",
   pollChange: "poll:change",
+  friendChange: "friend:change",
   joinConversation: "conversation:join",
   leaveConversation: "conversation:leave",
   joinAccount: "account:join",
@@ -80,8 +81,10 @@ export type ZaloDeskConversationDto = {
   nickname?: string | null;
   avatarUrl: string | null;
   preview: string;
+  previewAuthor?: string | null;
   updatedAt: string;
   unread: number;
+  unresolved: boolean;
   /** Synced from Zalo pin list (getPinConversations) — not persisted in Desk DB. */
   pinned?: boolean;
   /**
@@ -105,7 +108,7 @@ export type ZaloDeskMessageDto = {
   body: string;
   mediaUrl: string | null;
   mediaType: string | null;
-  /** Preview image for a link card. Null for text and file messages. */
+  /** Card preview image. For contacts this is the QR image supplied by Zalo. */
   thumbUrl: string | null;
   sentAt: string;
   /** Zalo global msg id — required for react / delete / quote / pin. */

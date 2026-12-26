@@ -19,6 +19,7 @@ export const ZALO_SOCKET_EVENTS = {
 } as const;
 
 export type ZaloConversationListItemDto = {
+  lastInboundAt?: string | null;
   id: string;
   oaId: string;
   userId: string;

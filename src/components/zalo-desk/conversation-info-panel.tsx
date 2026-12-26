@@ -1,5 +1,7 @@
 "use client";
 
+import { FriendButton, FriendContext, requestJson } from "./desk-friends";
+
 import { deskAction } from "@/lib/zalo-desk/action-permission";
 import type { WriteAction } from "@/lib/page-access";
 
@@ -22,6 +24,7 @@ import {
   Pin,
   PinOff,
   Settings2,
+  Search,
   StickyNote,
   Trash2,
   UserMinus,
@@ -31,6 +34,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -166,6 +170,7 @@ type View =
   | "createGroup";
 
 type Props = {
+  friendRevision: number;
   permissions: Record<WriteAction, boolean>;
   polls: PollControls;
   openBoard: boolean;
@@ -325,6 +330,7 @@ async function postAction(
 }
 
 export function ConversationInfoPanel({
+  friendRevision,
   permissions,
   polls,
   openBoard,
@@ -728,6 +734,7 @@ export function ConversationInfoPanel({
         ) : view === "main" ? (
           <>
             <div className="flex flex-col items-center px-4 pb-4 pt-5">
+              {!isGroup && <FriendButton view={{ kind: "profile", peer: { id: conv.threadId, name: conv.title, avatar: conv.avatarUrl } }} label="Thông tin tài khoản" />}
               <DeskThreadAvatar
                 name={fallback.title}
                 avatarUrl={conv.avatarUrl}
@@ -1105,6 +1112,10 @@ export function ConversationInfoPanel({
           </>
         ) : view === "members" ? (
           <MembersView
+            accountId={conv.accountId}
+            memberCount={memberCount}
+            canInvite={permissions.create}
+            revision={friendRevision}
             members={members}
             hasMore={hasMoreMembers}
             loadingMore={membersLoading}
@@ -1317,6 +1328,10 @@ export function ConversationInfoPanel({
 }
 
 function MembersView({
+  accountId,
+  memberCount,
+  canInvite,
+  revision,
   members,
   hasMore,
   loadingMore,
@@ -1331,6 +1346,10 @@ function MembersView({
   onRemoveDeputy,
   onAdd,
 }: {
+  accountId: string;
+  memberCount: number | null;
+  canInvite: boolean;
+  revision: number;
   members: DeskProfile[];
   hasMore: boolean;
   loadingMore: boolean;
@@ -1345,11 +1364,53 @@ function MembersView({
   onRemoveDeputy: (id: string) => void;
   onAdd: () => void;
 }) {
+  const open = useContext(FriendContext);
+  const [query, setQuery] = useState("");
+  const [relations, setRelations] = useState<Record<string, string>>({});
+  const connected = online && Boolean(open);
+  const memberIds = useMemo(
+    () => members.filter((m) => !m.isSelf).map((m) => m.id),
+    [members],
+  );
+  useEffect(() => {
+    let live = true;
+    setRelations({});
+    if (!connected || !canInvite) return;
+    async function load() {
+      for (let offset = 0; live && offset < memberIds.length; offset += 200) {
+        const ids = memberIds.slice(offset, offset + 200);
+        const result = await requestJson(
+          `/api/zalo-desk/accounts/${accountId}/friend-actions`,
+          { action: "memberRelations", ids },
+        );
+        if (live)
+          setRelations((prev) => ({
+            ...prev,
+            ...Object.fromEntries(
+              ids.map((id) => [id, result.relations[id] || "available"]),
+            ),
+          }));
+      }
+    }
+    // Member profiles remain accessible if the bulk relationship lookup fails.
+    void load().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [accountId, memberIds, revision, canInvite, connected]);
+  const search = (name: string) =>
+    name
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replaceAll("đ", "d");
+  const term = search(query.trim());
+  const visible = members.filter((m) => search(m.displayName).includes(term));
   return (
     <div className="pb-4">
       <div className="flex items-center justify-between px-4 py-3">
         <span className="text-[13px] text-zinc-500">
-          {members.length} đang hiển thị
+          Danh sách thành viên ({memberCount ?? members.length})
         </span>
         <button
           type="button"
@@ -1364,72 +1425,121 @@ function MembersView({
       {actionError ? (
         <p className="px-4 pb-2 text-[12px] text-rose-600">{actionError}</p>
       ) : null}
+      <label className="mx-4 mb-2 flex items-center gap-2 rounded-lg border border-wewin-border px-3 focus-within:border-wewin-accent-blue">
+        <Search size={15} className="text-zinc-500" />
+        <input
+          type="search"
+          aria-label="Tìm kiếm thành viên"
+          placeholder="Tìm kiếm thành viên"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="min-w-0 flex-1 py-2 text-sm outline-none"
+        />
+      </label>
+      {!visible.length && (
+        <p className="px-4 py-3 text-sm text-zinc-500">
+          {hasMore
+            ? "Chưa tìm thấy trong số thành viên đã tải."
+            : "Không tìm thấy thành viên."}
+        </p>
+      )}
       <ul className="px-2">
-        {members.map((m) => (
-          <li
-            key={m.id}
-            className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[#f7f8fa]"
-          >
-            <ZaloAvatar
-              name={m.displayName}
-              avatarUrl={m.avatarUrl}
-              sizeClass="h-9 w-9"
-              textClass="text-[10px]"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] text-[#081c36]">
-                {m.displayName}
-                {m.isSelf ? (
-                  <span className="ml-1 text-[11px] text-zinc-400">(Bạn)</span>
-                ) : null}
-              </div>
-              {m.role && m.role !== "member" ? (
-                <div className="text-[11px] text-[var(--zd-blue)]">
-                  {m.role === "owner" ? "Trưởng nhóm" : "Phó nhóm"}
-                </div>
-              ) : null}
-            </div>
-            {!m.isSelf && isAdmin && m.role !== "owner" ? (
-              <div className="flex items-center gap-1">
-                {isOwner && m.role === "member" ? (
-                  <button
-                    type="button"
-                    title="Thêm phó nhóm"
-                    disabled={busy}
-                    onClick={() => onAddDeputy(m.id)}
-                    className="rounded p-1 text-zinc-400 hover:bg-white hover:text-[var(--zd-blue)]"
-                  >
-                    <Settings2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-                {isOwner && m.role === "admin" ? (
-                  <button
-                    type="button"
-                    title="Gỡ phó nhóm"
-                    disabled={busy}
-                    onClick={() => onRemoveDeputy(m.id)}
-                    className="rounded p-1 text-zinc-400 hover:bg-white hover:text-amber-600"
-                  >
-                    <Settings2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
+        {visible.map((m) => {
+          const peer = {
+            id: m.id,
+            name: m.displayName,
+            avatar: m.avatarUrl,
+            fromGroup: true,
+          };
+          const relation = relations[m.id];
+          return (
+            <li
+              key={m.id}
+              className="flex flex-wrap items-center gap-1 rounded-lg px-2 py-2 hover:bg-wewin-bg"
+            >
+              <button
+                type="button"
+                disabled={!open}
+                aria-label={`Thông tin tài khoản ${m.displayName}`}
+                onClick={() => open?.({ kind: "profile", peer })}
+                className="flex min-w-20 flex-1 items-center gap-2.5 text-left"
+              >
+                <ZaloAvatar
+                  name={m.displayName}
+                  avatarUrl={m.avatarUrl}
+                  sizeClass="h-9 w-9"
+                />
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-semibold text-wewin-navy">
+                    {m.displayName}
+                    {m.isSelf && " (Bạn)"}
+                  </span>
+                  {m.role && m.role !== "member" && (
+                    <span className="block text-[11px] text-zinc-500">
+                      {m.role === "owner" ? "Trưởng nhóm" : "Phó nhóm"}
+                    </span>
+                  )}
+                </span>
+              </button>
+              {!m.isSelf && canInvite && relation === "available" && (
                 <button
                   type="button"
-                  title="Xóa khỏi nhóm"
-                  disabled={busy}
-                  onClick={() => {
-                    if (confirm(`Xóa ${m.displayName} khỏi nhóm?`)) {
-                      onRemove(m.id);
-                    }
-                  }}
-                  className="rounded p-1 text-zinc-400 hover:bg-white hover:text-rose-600"
+                  className="shrink-0 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-wewin-accent-blue hover:bg-blue-100"
+                  onClick={() => open?.({ kind: "invite", peer })}
                 >
-                  <UserMinus className="h-3.5 w-3.5" />
+                  Kết bạn
                 </button>
-              </div>
-            ) : null}
-          </li>
-        ))}
+              )}
+              {(relation === "sent" || relation === "received") && (
+                <button
+                  className="rounded-lg px-2 py-1.5 text-xs text-wewin-navy"
+                  onClick={() => open?.({ kind: "profile", peer })}
+                >
+                  {relation === "sent" ? "Đã gửi" : "Lời mời"}
+                </button>
+              )}
+              {!m.isSelf && isAdmin && m.role !== "owner" ? (
+                <div className="flex items-center gap-1">
+                  {isOwner && m.role === "member" ? (
+                    <button
+                      type="button"
+                      title="Thêm phó nhóm"
+                      disabled={busy}
+                      onClick={() => onAddDeputy(m.id)}
+                      className="rounded p-1 text-zinc-400 hover:bg-white hover:text-[var(--zd-blue)]"
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                  {isOwner && m.role === "admin" ? (
+                    <button
+                      type="button"
+                      title="Gỡ phó nhóm"
+                      disabled={busy}
+                      onClick={() => onRemoveDeputy(m.id)}
+                      className="rounded p-1 text-zinc-400 hover:bg-white hover:text-amber-600"
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    title="Xóa khỏi nhóm"
+                    disabled={busy}
+                    onClick={() => {
+                      if (confirm(`Xóa ${m.displayName} khỏi nhóm?`)) {
+                        onRemove(m.id);
+                      }
+                    }}
+                    className="rounded p-1 text-zinc-400 hover:bg-white hover:text-rose-600"
+                  >
+                    <UserMinus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
       {hasMore ? (
         <button

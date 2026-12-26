@@ -1,6 +1,10 @@
 "use client";
 
-import { Contact, CreditCard, MapPin, Smile } from "lucide-react";
+import { useState } from "react";
+import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
+import { FriendButton } from "./desk-friends";
+
+import { CreditCard, MapPin, Smile } from "lucide-react";
 import type { DeskMessageMeta, DeskQuoteMeta } from "@/lib/zalo-desk/message-meta";
 import { stickerCdnUrl } from "@/lib/zalo-desk/sticker-url";
 
@@ -25,6 +29,7 @@ type CardProps = {
   mediaType: string;
   mediaUrl: string | null;
   thumbUrl: string | null;
+  contactQrLookup?: string;
   body: string;
   meta?: DeskMessageMeta | null;
   inbound: boolean;
@@ -34,10 +39,57 @@ type CardProps = {
   onPreview?: (url: string, title: string) => void;
 };
 
+function DeskContactCard({ contact, body, avatar, storedQr, lookup }: {
+  contact: DeskMessageMeta["contact"];
+  body: string;
+  avatar: string | null;
+  storedQr: string | null;
+  lookup?: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [storedFailed, setStoredFailed] = useState(false);
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const name = contact?.name || body || "Danh thiếp";
+  const useStored = Boolean(storedQr && !storedFailed);
+  let qr = useStored ? storedQr : lookup;
+  if (!useStored && qr && attempt) qr += `&retry=${attempt}`;
+  return (
+    <section className="w-64 max-w-full overflow-hidden rounded-xl border border-wewin-border bg-white text-wewin-navy">
+      <div className="flex items-center gap-3 bg-wewin-accent-blue-bg px-3 py-2.5">
+        <ZaloAvatar name={name} avatarUrl={avatar} sizeClass="size-10" />
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold">{name}</p>
+          {contact?.phone && <p className="text-xs text-zinc-600">{contact.phone}</p>}
+        </div>
+      </div>
+      <div className="flex flex-col items-center gap-3 p-3">
+        {contact?.uid && <FriendButton view={{ kind: "profile", peer: { id: contact.uid, name, avatar } }} label="Nhắn tin / Kết bạn" />}
+        {qr && !lookupFailed ? (
+          <button type="button" className="min-w-0 max-w-full rounded-lg border border-wewin-border bg-white p-2 focus-visible:ring-2"
+            aria-label={expanded ? "Thu nhỏ mã QR" : "Phóng to mã QR"} aria-expanded={expanded}
+            title={expanded ? "Thu nhỏ mã QR" : "Phóng to để quét bằng Zalo"}
+            onClick={() => setExpanded(value => !value)}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={qr} alt={`Mã QR Zalo của ${name}`} loading="lazy" referrerPolicy="no-referrer"
+              className={`${expanded ? "w-56" : "w-48"} aspect-square max-w-full object-contain [image-rendering:pixelated]`}
+              onError={() => useStored ? setStoredFailed(true) : setLookupFailed(true)} />
+          </button>
+        ) : <div className="text-center text-xs text-zinc-500">
+          Chưa tải được QR
+          {lookup && <button type="button" className="block w-full py-1 font-semibold text-wewin-accent-blue"
+            onClick={() => { setLookupFailed(false); setAttempt(value => value + 1); }}>Thử lại</button>}
+        </div>}
+      </div>
+    </section>
+  );
+}
+
 export function DeskSpecialCard({
   mediaType,
   mediaUrl,
   thumbUrl,
+  contactQrLookup,
   body,
   meta,
   inbound,
@@ -148,32 +200,9 @@ export function DeskSpecialCard({
   }
 
   if (mediaType === "contact") {
-    const contact = meta?.contact;
-    return (
-      <div className="flex min-w-[200px] max-w-[260px] items-center gap-2.5 rounded-xl border border-[#dce1e6] bg-white px-3 py-2.5">
-        {mediaUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={mediaUrl}
-            alt=""
-            className="h-10 w-10 rounded-full object-cover"
-            referrerPolicy="no-referrer"
-          />
-        ) : (
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#f0f2f5] text-[#005ae0]">
-            <Contact className="h-4 w-4" />
-          </span>
-        )}
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-medium text-[#081c36]">
-            {contact?.name || body || "Danh thiếp"}
-          </p>
-          {contact?.phone ? (
-            <p className="text-[12px] text-zinc-500">{contact.phone}</p>
-          ) : null}
-        </div>
-      </div>
-    );
+    return <DeskContactCard key={JSON.stringify([meta?.contact?.uid, thumbUrl, contactQrLookup])}
+      contact={meta?.contact} body={body} avatar={mediaUrl === thumbUrl ? null : mediaUrl}
+      storedQr={thumbUrl} lookup={meta?.contact?.uid ? contactQrLookup : undefined} />;
   }
 
   if (mediaType === "bank") {

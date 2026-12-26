@@ -35,6 +35,7 @@ export type DeskComposerHandle = {
   setSelectionRange: (start: number, end: number) => void;
   replaceRange: (start: number, end: number, insert: string) => void;
   clear: () => void;
+  prependDraft: (prefix: string) => void;
   serialize: () => { text: string; styles: DeskStyleRange[] };
   readonly selectionStart: number;
   readonly selectionEnd: number;
@@ -43,7 +44,6 @@ export type DeskComposerHandle = {
 type Props = {
   text: string;
   placeholder: string;
-  busy: boolean;
   expanded: boolean;
   formatOpen: boolean;
   onToggleFormat: () => void;
@@ -200,7 +200,6 @@ export const DeskComposer = forwardRef<DeskComposerHandle, Props>(function DeskC
   {
     text,
     placeholder,
-    busy,
     expanded,
     formatOpen,
     onToggleFormat,
@@ -238,6 +237,14 @@ export const DeskComposer = forwardRef<DeskComposerHandle, Props>(function DeskC
       if (!root) return;
       root.innerHTML = "";
       lastText.current = "";
+    },
+    prependDraft: (prefix) => {
+      const root = editorRef.current;
+      if (!root) return;
+      const empty = !root.textContent && !lastText.current;
+      root.prepend(document.createTextNode(prefix));
+      lastText.current = serializeEditor(root).text;
+      if (empty && document.activeElement === root) setCaret(root, prefix.length, prefix.length);
     },
     serialize: () => {
       const root = editorRef.current;
@@ -382,7 +389,7 @@ export const DeskComposer = forwardRef<DeskComposerHandle, Props>(function DeskC
         role="textbox"
         aria-multiline="true"
         aria-placeholder={placeholder}
-        contentEditable={!busy}
+        contentEditable
         suppressContentEditableWarning
         data-placeholder={placeholder}
         onInput={emitChange}

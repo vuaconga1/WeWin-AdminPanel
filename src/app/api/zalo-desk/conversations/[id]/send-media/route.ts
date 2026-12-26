@@ -10,7 +10,6 @@ import { ZaloDeskThreadType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
-import { checkSendRateLimit } from "@/lib/zalo-desk/rate-limit";
 import {
   ZALO_DESK_MAX_MEDIA_BYTES,
   ZALO_DESK_MAX_VIDEO_BYTES,
@@ -70,9 +69,6 @@ export async function POST(request: Request, ctx: Ctx) {
 
   const access = await assertAccountAccess(auth.user, conversation.accountId);
   if (!access.ok) return jsonError(access.code, access.status);
-
-  const rate = checkSendRateLimit(conversation.accountId);
-  if (rate) return jsonError(rate, 429);
 
   let form: FormData;
   try {

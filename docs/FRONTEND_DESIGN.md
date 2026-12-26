@@ -1,5 +1,7 @@
 # WeWIN Admin Panel — Frontend Design Guide
 
+Quản lý công việc `/wework`: Công việc của tôi có tab Giao cho tôi / Tôi giao đi / Đang theo dõi / Trong dự án được xem. Kanban cột theo nhóm công việc. Một việc một người nhận; giao nhiều người tạo nhiều việc. Token WeWIN, light-only.
+
 Workspace Công việc: form dùng checkbox nhiều phòng ban nhận việc, không có trường chọn trạng thái. Thẻ Kanban hiển thị ngày bắt đầu, ngày/giờ kết thúc và nút báo hoàn thành; các cột là Chưa bắt đầu, Đang thực hiện, Trễ deadline, Hoàn thành. Công việc đã báo hoàn thành hiện nhãn chờ admin xác nhận và chỉ admin có nút duyệt; mọi thao tác hoàn thành có bước xác nhận rõ phạm vi toàn bộ người được giao.
 
 Tài liệu này mô tả phong cách giao diện hiện tại của **WeWIN Admin Panel** để designer / frontend giữ layout, màu sắc và cảm giác thương hiệu đồng nhất khi làm màn mới hoặc sản phẩm anh em trong hệ WeWIN.
@@ -115,6 +117,7 @@ Luôn hỗ trợ tiếng Việt (font đã load subset `vietnamese`).
 | **Mobile nav** | Drawer trái `max 280px` + overlay `navy/40` |
 | **Main** | `flex-1`, content `max-w-[1400px]` |
 | **Login** | Không shell; card giữa màn `max-w-lg`, `min-h-screen` center |
+| **Xuất hóa đơn** | `/xuat-hoa-don` công khai, không shell; form một cột `max-w-[640px]`, thẻ trắng, CTA navy |
 
 ### Header nội dung (trái → phải)
 
@@ -266,9 +269,19 @@ Khung nội dung chung dùng lề `clamp(10px, 1.8vw, 24px)`. Workspace và Zalo
 
 - Form giao việc chuyển từ hai cột sang một cột ở chiều rộng màn hình 680px trở xuống. Giữ tiêu đề và hàng nút Hủy, Lưu ngoài vùng cuộn của nội dung.
 - Zalo Desk cho phép thu gọn danh sách hội thoại khi đang xem tin nhắn trên màn hình rộng. Ở vùng hiển thị dưới 680px, nút quay lại chuyển từ cuộc trò chuyện về danh sách.
+- Tab **Messenger** mở mục **Cá nhân**. Bản Windows đặt cửa sổ WebView2 riêng trong vùng nội dung, tự mở Facebook Messages. Trình duyệt thông thường có nút mở popup theo tọa độ và kích thước vùng Messenger, giữ tham chiếu để dùng lại cửa sổ khi bấm tiếp hoặc quay lại tab Chat. Nút bấm thử đưa cửa sổ lên trước và căn lại vị trí, không tự giành focus khi điều hướng. Popup vẫn tách riêng, không cố định với trang và trình duyệt có thể giới hạn tọa độ, focus, tái sử dụng cửa sổ hoặc giữ thanh địa chỉ. Nếu popup bị chặn, hiển thị hướng dẫn và liên kết mở tab mới. Mục **Fanpage** giữ hộp thư API và chỉ hiển thị biểu mẫu cấu hình khi người có quyền chọn **Thêm Fanpage** hoặc **+**.
+- Zalo Desk có ba bộ lọc **Tất cả**, **Chưa đọc** và **Chưa giải quyết**. Người có quyền cập nhật dùng nút **⋮** bên phải từng hội thoại để đánh dấu hoặc gỡ dấu. Hội thoại chưa giải quyết có nền xanh lá nhạt, thêm vạch xanh khi đang mở. Đọc hoặc trả lời tin nhắn vẫn giữ dấu.
+- Trong hội thoại cá nhân, sự kiện xác nhận kết bạn hiển thị ở giữa dòng thời gian cùng avatar. Hồ sơ hiển thị tên gợi nhớ, thông tin Zalo chia sẻ và tối đa sáu ảnh gần nhất còn lưu trong hội thoại của nick đang xem. Nút gọi qua điện thoại xuất hiện khi hồ sơ có số liên lạc khả dụng.
+- Mục **Danh sách bạn bè** trên thanh bên Zalo Desk cho tìm theo tên hoặc số điện thoại, sắp xếp theo tên và mở hồ sơ. Trong nhóm, bấm tên để xem hồ sơ hoặc **Kết bạn** để soạn lời mời tối đa 150 ký tự. Tùy chọn chặn xem nhật ký cần quyền cập nhật và chỉ áp dụng khi gửi lời mời.
+- Trong hồ sơ bạn bè hoặc hồ sơ của nick đang dùng, chọn **Chia sẻ danh thiếp**, chọn hội thoại cá nhân hoặc nhóm rồi bấm **Gửi danh thiếp**. Trên thanh soạn tin, nút **Danh thiếp** cạnh kẹp giấy chọn danh thiếp để gửi vào hội thoại đang mở. Cả hai thao tác cần nick trực tuyến và quyền gửi tin.
+- Danh thiếp trong tin nhắn có mã QR để quét bằng Zalo trên điện thoại. QR nằm dưới nút nhắn tin, rộng mặc định 192px, có khoảng trắng bao quanh và tự co theo khung chat hẹp. Bấm mã để phóng to lên tối đa 224px hoặc thu nhỏ về kích thước mặc định. Với tin cũ có ID liên hệ, Desk có thể lấy lại mã khi nick trực tuyến.
+- Danh sách hội thoại Desk giữ nguyên dòng xem trước khi chuyển giữa các cuộc trò chuyện. Tên người gửi trong nhóm hoặc “Bạn” đứng trước “đã gửi hình ảnh”, “đã gửi video” hoặc “đã gửi file” kèm tên file nếu có. Ảnh và video có lời nhắn thì ưu tiên hiện lời nhắn.
 - Hộp thoại **Chuyển tiếp tin nhắn** liệt kê hội thoại từ người liên hệ gần nhất đến cũ nhất và có ô **Tìm theo tên**.
 - Ô soạn tin Zalo Desk bám layout Zalo PC: thanh icon sticker, ảnh, tệp phía trên; ô nhập một dòng phía dưới, nút gửi bên phải. **Shift + Enter** xuống dòng, **Enter** gửi. Khi ô trống, nút thích gửi 👍.
 - Khi người dùng gõ từ khóa ngắn giống Zalo (ví dụ `huhu`), Desk hiện hàng sticker gợi ý phía trên thanh soạn tin. Gợi ý lấy từ tìm sticker Zalo, bấm sticker để gửi, nút cuối mở bảng sticker.
+- Nút 👍 ở góc dưới bên phải tin nhắn mở bảng cảm xúc khi bấm. Di chuột lên tin nhắn chỉ hiện các thao tác như trả lời và chuyển tiếp.
+- Nút **Gửi nhiều người** cạnh tên kênh OA và Desk mở danh sách hội thoại cá nhân của nick hiện tại. Chọn người nhận, soạn tin văn bản, xem lại rồi xác nhận gửi riêng từng người. Có thể dừng sau tin đang gửi. Bảng kết quả tách tin đã gửi, bị từ chối, cần kiểm tra và chưa gửi.
+- Trong nhóm, gõ `@` để tìm và cuộn danh sách thành viên. Chọn **@all · Mọi người** bằng chuột, Tab hoặc Enter để nhắc cả nhóm. Hỗ trợ tìm bằng `@all`, `@mọi người` và `@moi nguoi`. Khi đang gửi, ô soạn vẫn nhận nội dung tiếp theo.
 - Nút **A** trên thanh soạn tin hoặc **Ctrl + Shift + X** bật thanh định dạng: đậm, nghiêng, gạch dưới, gạch ngang, màu đỏ/cam/vàng/xanh, cỡ chữ, xóa định dạng, danh sách, thụt lề, hoàn tác/làm lại và mở rộng ô soạn. Khi gửi, Desk chuyển nội dung thành chữ thường kèm khoảng style Zalo. Tin quá dài được tự chia thành nhiều đoạn nhỏ rồi gửi lần lượt, giống Zalo gốc.
 - Trong thông tin hội thoại 1–1, tài khoản có quyền cập nhật dùng **Đổi tên** để đặt hoặc xóa tên gợi nhớ trên Zalo khi đang kết nối. Nút bảng màu **Hiển thị khi trả lời** trên thanh công cụ Zalo Desk mở phần chỉnh biệt danh và màu của nhân viên đang đăng nhập. Để trống biệt danh hoặc chọn màu **Tự động** để dùng giá trị mặc định.
 - Tin thiệp, vị trí, danh thiếp, ngân hàng và OA hiện thành thẻ trong luồng chat. Tin link hiện URL, lời nhắn, tiêu đề đậm, mô tả và tên miền trong cùng bóng chat. Danh sách hội thoại chỉ hiện lời nhắn của link, hoặc tiêu đề khi không có lời nhắn. Trích dẫn nằm trên nội dung tin. Tin thu hồi giữ chỗ với dòng **Tin nhắn đã được thu hồi**. Cảm xúc hiện dưới bóng tin. Tin gửi cuối cùng hiện **Đã gửi**, **Đã nhận** hoặc **Đã xem**. Khi đối phương đang nhập, Desk hiện dòng đang soạn tin phía trên ô gửi. Tên và màu nhân viên trên tin gửi từ Desk được giữ nguyên.
@@ -334,6 +347,14 @@ Chế độ xem dùng trang Buổi học, không dùng ô nhập bị vô hiệu
 | `src/components/fastbots-chats.tsx` | List/filter/detail pattern phụ |
 
 Khi thiết kế Figma / wireframe: đặt **navy `#0D1B3E`** và **gold `#D4AF37`** làm cặp brand cố định; surface sáng `#F3F5F8` / trắng; radius 12–16px cho panel; nav active dạng pill gradient navy→gold.
+
+### Contracts → Tư vấn luật và hợp đồng
+
+Gợi ý mở đầu gồm tư vấn luật, rà soát trước khi ký, soạn điều khoản và kiểm tra hóa đơn. Hiển thị dòng “Rủi ro cao” và “Rủi ro trung bình” bằng khung có biểu tượng cảnh báo, giữ nguyên văn bản khi gửi lại hội thoại. Khi API trả `LEGAL_OUT_OF_SCOPE`, giữ bản nháp để người dùng bổ sung vấn đề pháp lý. Không đưa câu hỏi bị từ chối vào lịch sử.
+
+Trang Contracts đặt các tab lên `PanelTopbar` (kicker `Contracts`) trong khung nền gradient đồng bộ với Dashboard, Workspace và IT Help Desk. Tab `legal` dùng biểu tượng cân và ẩn bộ lọc thời gian. Khung trò chuyện hỗ trợ kéo thả và dán (paste) mọi loại tệp, nhiều tệp cùng lúc, và dán lại cùng một ảnh nhiều lần, trong giới hạn dung lượng của Claude, tải khi mở tab và giữ lịch sử trong bộ nhớ khi chuyển qua lại giữa các tab Contracts. Ảnh đính kèm hiện bản xem trước, không hiện tên tệp hay dung lượng; tài liệu khác vẫn hiện tên và dung lượng. Luôn hiển thị lưu ý về dữ liệu gửi cho Anthropic và giới hạn tư vấn AI. Hiển thị nguồn theo từng câu trả lời, cảnh báo khi thiếu trích dẫn hoặc phản hồi bị ngắt.
+
+Khi có ngữ cảnh LEGAL DEPARTMENT, hiển thị tên bộ tài liệu ở tiêu đề, lưu ý gửi ngữ cảnh cho Anthropic và danh sách tệp đã gửi theo từng phản hồi. Tách danh sách này khỏi nguồn web được trích dẫn. Khi chưa kết nối, ghi rõ trạng thái ở tiêu đề.
 
 ### Zalo và WeWIN Agent
 

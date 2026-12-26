@@ -2,9 +2,10 @@ import "server-only";
 import { ThreadType, type API, type Message, type Reaction } from "zca-js";
 import { prisma } from "@/lib/db";
 import { withSyncTimeout } from "./sync-timeout";
+import { parseDeskMessageMeta } from "./message-meta";
 
 type Pair = { msgId: string; cliMsgId: string };
-type Target = { threadId: string; threadType: ThreadType };
+type Target = { threadId: string; threadType: ThreadType; accountId?: string };
 type Reference = Pair & { threadId: string; sender?: string };
 
 // addReaction converts IDs to numbers. Never send a rounded or synthetic ID.
@@ -79,9 +80,41 @@ function lookup(api: API, key: string, fetchRefs: () => Promise<Reference[]>) {
   return pending;
 }
 
-async function recentRefs(api: API, { threadId, threadType }: Target) {
+// preloadConversations contains only recent previews. Offline messages can still
+// supply the original IDs for rows imported from a phone.
+async function offlineRefs(api: API, type: ThreadType, accountId?: string) {
+  if (typeof api.listener.requestOldMessages !== "function") return [];
+  const refs: Reference[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < 3; i++) {
+    // The listener event has no request ID. Do not compete with reconnect catch-up.
+    if (accountId && globalThis.__zaloDeskHistorySync?.has(accountId)) break;
+    const page = await new Promise<{ rows: Message[]; more: boolean } | null>(resolve => {
+      const finish = (value: { rows: Message[]; more: boolean } | null) => {
+        clearTimeout(timer);
+        api.listener.off("old_messages", receive);
+        resolve(value);
+      };
+      const receive = (rows: Message[], kind: ThreadType, more?: boolean) => {
+        if (kind === type) finish({ rows, more: Boolean(more) });
+      };
+      const timer = setTimeout(() => finish(null), 1100);
+      api.listener.on("old_messages", receive);
+      try { api.listener.requestOldMessages(type, cursor); } catch { finish(null); }
+    });
+    if (!page?.rows.length) break;
+    refs.push(...messageRefs(page.rows, type));
+    const last = page.rows.at(-1)?.data;
+    const next = String(last?.actionId || last?.msgId || "");
+    if (!page.more || !next || next === cursor) break;
+    cursor = next;
+  }
+  return refs;
+}
+
+async function recentRefs(api: API, { threadId, threadType, accountId }: Target) {
   const group = threadType === ThreadType.Group;
-  const [messages, reactions] = await Promise.all([
+  const [messages, reactions, offline] = await Promise.all([
     lookup(api, group ? `group:${threadId}` : "dm", async () => {
       const rows = group
         ? (await api.getGroupChatHistory(threadId, { count: 100, maxPages: 2 })).groupMsgs
@@ -89,11 +122,12 @@ async function recentRefs(api: API, { threadId, threadType }: Target) {
       return messageRefs(rows, threadType);
     }),
     lookup(api, `reactions:${threadType}`, () => oldReactions(api, threadType)),
+    lookup(api, `offline:${threadType}`, () => offlineRefs(api, threadType, accountId)),
   ]);
-  return [...messages, ...reactions].filter(ref => ref.threadId === threadId);
+  return [...messages, ...reactions, ...offline].filter(ref => ref.threadId === threadId);
 }
 
-const select = { id: true, conversationId: true, fromId: true, zaloMsgId: true, cliMsgId: true } as const;
+const select = { id: true, conversationId: true, fromId: true, zaloMsgId: true, cliMsgId: true, sentAt: true } as const;
 type Row = { id: string; conversationId: string; fromId: string; zaloMsgId: string | null; cliMsgId: string | null };
 
 async function completeIds(row: Row, refs: Reference[]) {
@@ -145,6 +179,21 @@ export async function resolveDeskReactionIds(api: API, target: Target & { conver
     where: { conversationId: row.conversationId, cliMsgId: row.cliMsgId, id: { not: row.id } },
     select: { id: true },
   })) return missing;
+  // Incoming quotes can outlive the limited SDK history. Use only a verified
+  // pair, never a client-supplied outbound quote or a match on text alone.
+  const replies = await prisma.zaloDeskMessage.findMany({
+    where: { conversationId: row.conversationId, sentAt: { gte: row.sentAt }, direction: "IN" },
+    orderBy: { sentAt: "asc" },
+    select: { meta: true },
+    take: 100,
+  });
+  const quotes = replies.flatMap(reply => {
+    const quote = parseDeskMessageMeta(reply.meta)?.quote;
+    const ids = quote && pair(quote.zaloMsgId, quote.cliMsgId);
+    return ids && quote.fromId === row.fromId ? [{ ...ids, threadId: target.threadId, sender: quote.fromId }] : [];
+  });
+  const local = await completeIds(row, quotes);
+  if (local) return { ok: true, ...local } as const;
   const refs = await recentRefs(api, target);
   const repaired = await completeIds(row, refs);
   if (repaired) return { ok: true, ...repaired } as const;

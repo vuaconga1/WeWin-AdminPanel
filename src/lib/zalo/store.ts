@@ -1,4 +1,5 @@
 import "server-only";
+import { ZALO_OA_CS_WINDOW_MS } from "./consultation";
 import { Prisma } from "@prisma/client";
 import { notifyOaTabs } from "@/lib/sidebar-notices-realtime";
 import { prisma } from "@/lib/db";
@@ -25,7 +26,6 @@ const PROFILE_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 export const ZALO_OA_IMAGE_MAX_BYTES = 1_048_576;
 export const ZALO_OA_GIF_MAX_BYTES = 5_242_880;
 export const ZALO_OA_FILE_MAX_BYTES = 5_242_880;
-export const ZALO_OA_CS_WINDOW_MS = 48 * 60 * 60 * 1000;
 const ZALO_OA_IMAGE_MIME = new Set(["image/jpeg", "image/jpg", "image/png"]);
 const ZALO_OA_FILE_EXT = new Set(["pdf", "doc", "docx", "csv"]);
 const ZALO_OA_FILE_MIME = new Set([
@@ -79,6 +79,7 @@ function parseEventTime(raw: string | undefined): Date {
 }
 
 export type ZaloConversationListItem = {
+  lastInboundAt?: string | null;
   id: string;
   oaId: string;
   userId: string;
@@ -183,6 +184,7 @@ export function mapThreadMessage(m: {
 }
 
 function mapListRow(row: {
+  lastInboundAt?: Date | null;
   id: string;
   oaId: string;
   userId: string;
@@ -197,6 +199,7 @@ function mapListRow(row: {
     oaId: row.oaId,
     userId: row.userId,
     customerName: row.displayName,
+    ...(row.lastInboundAt !== undefined ? { lastInboundAt: row.lastInboundAt?.toISOString() ?? null } : {}),
     avatarUrl: row.avatarUrl,
     preview: row.lastMessagePreview,
     updatedAt: row.lastMessageAt.toISOString(),
@@ -677,6 +680,7 @@ export async function listZaloConversations(opts: {
     orderBy: { lastMessageAt: "desc" },
     take,
     select: {
+      lastInboundAt: true,
       id: true,
       oaId: true,
       userId: true,
@@ -772,7 +776,7 @@ export type OaSendTarget = {
 export async function loadOaSendTarget(
   conversationId: string,
 ): Promise<{ conversation: OaSendTarget; accessToken: string }> {
-  void getZaloServerConfig();
+  const { oaId } = getZaloServerConfig();
   const [conversation, accessToken] = await Promise.all([
     prisma.zaloConversation.findUnique({
       where: { id: conversationId },
@@ -787,15 +791,9 @@ export async function loadOaSendTarget(
     }),
     getValidAccessToken(),
   ]);
-  if (!conversation) throw new Error("CONVERSATION_NOT_FOUND");
+  if (!conversation || conversation.oaId !== oaId) throw new Error("CONVERSATION_NOT_FOUND");
   if (!accessToken) throw new Error("ZALO_NOT_AUTHORIZED");
   return { conversation, accessToken };
-}
-
-export function assertOaCsWindow(conversation: OaSendTarget): void {
-  if (!isOaCsWindowOpen(conversation.lastInboundAt)) {
-    throw new Error("CS_WINDOW_CLOSED");
-  }
 }
 
 export async function persistOutboundOaMessage(opts: {
@@ -879,7 +877,6 @@ export async function sendZaloReply(opts: {
   if (text.length > 2000) throw new Error("TEXT_TOO_LONG");
 
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const quoteLookup = (opts.quoteMessageId || "").trim() || null;
   let quoteMessageId: string | null = null;
@@ -953,7 +950,6 @@ export async function sendZaloImage(opts: {
 
   const caption = (opts.caption || "").trim().slice(0, 2000);
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const form = new FormData();
   const contentType = mime === "image/jpg" ? "image/jpeg" : mime;

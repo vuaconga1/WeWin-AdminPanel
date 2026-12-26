@@ -170,6 +170,7 @@ function prefetchTarget(href: string): PrefetchTarget | null {
     return { url: "/api/dashboard", ttlMs: 45_000 };
   }
   if (path === "/workspace") return { url: "/api/workspace/board", ttlMs: 30_000 };
+  if (path === "/wework") return { url: "/api/wework/bootstrap", ttlMs: 30_000 };
   // Tickets list keys include month/filters — prefetching bugs?page=1 never hits
   // the panel cache and only congests soft-nav RSC.
   return null;

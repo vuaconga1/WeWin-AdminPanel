@@ -7,6 +7,27 @@ export type DeskMember = {
 
 export type DeskMention = { uid: string; pos: number; len: number };
 
+// zca-js serializes this UID as a type-1 group mention.
+export const EVERYONE_UID = "-1";
+
+function searchKey(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+}
+
+export function mentionSuggestions(members: DeskMember[], input: string): DeskMember[] {
+  const query = searchKey(input);
+  const matches = members.filter(m => !m.isSelf && readableName(m.displayName) &&
+    searchKey(m.displayName).includes(query));
+  const alias = ["all", "mọi người"].find(name => searchKey(name).startsWith(query));
+  if (alias && (!query || matches.length || query === searchKey(alias))) {
+    const everyone = { id: EVERYONE_UID, displayName: query ? alias : "mọi người", avatarUrl: null };
+    // Keep a person as the default for partial names such as @a.
+    if (query === searchKey(alias)) matches.unshift(everyone);
+    else matches.splice(Math.min(1, matches.length), 0, everyone);
+  }
+  return matches;
+}
+
 export function readableName(name?: string) {
   const value = name?.trim();
   return value && !/^(?:\d{6,}|unknown|me)$/i.test(value) ? value : "";

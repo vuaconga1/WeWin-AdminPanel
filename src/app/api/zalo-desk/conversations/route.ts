@@ -54,6 +54,8 @@ function pinsWithinBudget(api: API): Promise<Set<string> | "timeout"> {
 }
 
 const querySchema = conversationsQuerySchema.extend({
+  unresolved: z.literal("1").optional(),
+  afterId: z.string().cuid().optional(),
   /** Soft-pull friends + groups once — runs after the list is returned. */
   syncFriends: z
     .enum(["0", "1", "true", "false"])
@@ -62,6 +64,15 @@ const querySchema = conversationsQuerySchema.extend({
 });
 
 export async function GET(request: Request) {
+  try {
+    return await listConversations(request);
+  } catch (error) {
+    console.error("[zalo-desk] conversation list failed", error instanceof Error ? error.name : "unknown");
+    return jsonError("LOAD_CONV_FAILED", 500);
+  }
+}
+
+async function listConversations(request: Request) {
   const started = performance.now();
   const auth = await requireZaloDeskApi();
   if (!auth.ok) return auth.response;
@@ -70,6 +81,8 @@ export async function GET(request: Request) {
   const parsed = querySchema.safeParse({
     accountId: url.searchParams.get("accountId") || undefined,
     take: url.searchParams.get("take") || undefined,
+    unresolved: url.searchParams.get("unresolved") ?? undefined,
+    afterId: url.searchParams.get("afterId") ?? undefined,
     q: url.searchParams.get("q") || undefined,
     since: url.searchParams.get("since") || undefined,
     syncFriends: url.searchParams.get("syncFriends") || undefined,
@@ -78,6 +91,25 @@ export async function GET(request: Request) {
 
   const access = await assertAccountAccess(auth.user, parsed.data.accountId);
   if (!access.ok) return jsonError(access.code, access.status);
+
+  if (parsed.data.unresolved) {
+    const { accountId, take, afterId } = parsed.data;
+    const rows = await prisma.zaloDeskConversation.findMany({
+      where: { accountId, unresolved: true, ...(afterId ? { id: { gt: afterId } } : {}) },
+      orderBy: { id: "asc" },
+      take: take + 1,
+      select: {
+        id: true, accountId: true, threadId: true, threadType: true, title: true,
+        nickname: true, avatarUrl: true, lastPreview: true, lastPreviewAuthor: true, lastMessageAt: true,
+        unreadCount: true, unresolved: true, peerSeenMsgId: true, peerDeliveredMsgId: true,
+      },
+    });
+    return jsonResponse({
+      ok: true,
+      conversations: rows.slice(0, take).map(toConversationDto),
+      next: rows.length > take ? rows[take - 1]!.id : null,
+    }, started, { headers: NO_STORE });
+  }
 
   if (parsed.data.syncFriends) {
     scheduleDirectorySync(parsed.data.accountId);

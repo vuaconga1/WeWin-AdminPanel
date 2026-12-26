@@ -3,7 +3,6 @@ import { TextStyle, ThreadType, type API, type Style } from "zca-js";
 import { prisma } from "@/lib/db";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
-import { checkSendRateLimit } from "@/lib/zalo-desk/rate-limit";
 import { sendTextBodySchema } from "@/lib/zalo-desk/schemas";
 import {
   splitDeskTextMessage,
@@ -151,14 +150,6 @@ export async function POST(request: Request, ctx: Ctx) {
 
   for (let index = 0; index < chunks.length; index += 1) {
     const chunk = chunks[index]!;
-    const rate = checkSendRateLimit(conversation.accountId);
-    if (rate) {
-      return jsonError(rate, 429, {
-        messages: sent.map((row) => row.message),
-        sentCount: sent.length,
-      });
-    }
-
     let acceptedByZalo = false;
     try {
       const result = await sendChunk({

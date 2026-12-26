@@ -10,12 +10,17 @@ async function main() {
     cliMsgId: "123" as string | null, zaloMsgId: null as string | null,
   };
   let duplicate = false;
+  let storedQuotes: unknown[] = [];
   const db = {
     findFirst: async ({ where }) => {
       if (where.id?.not) return duplicate ? { id: "other" } : null;
       return where.id === row.id && where.conversationId === row.conversationId ? { ...row } : null;
     },
     findMany: async ({ where }) => {
+      if (where.direction === "IN") {
+        assert.equal(where.conversationId, row.conversationId);
+        return storedQuotes;
+      }
       assert.deepEqual(where.conversation, { accountId: "desk", threadId: "peer", threadType: "USER" });
       return where.cliMsgId.in.includes(row.cliMsgId) ? [{ ...row }] : [];
     },
@@ -83,6 +88,23 @@ async function main() {
   row.zaloMsgId = null;
   const quote = { ...message("789", "456"), data: { quote: { globalMsgId: 456, cliMsgId: 123, ownerId: "peer" } } };
   assert.deepEqual(await resolveDeskReactionIds(session([quote]), target), ok);
+  row.zaloMsgId = null;
+  row.cliMsgId = "123";
+  const history = session([]);
+  const cursors: unknown[] = [];
+  Object.assign(history.listener, {
+    requestOldMessages(type: ThreadType, cursor: string | null) {
+      cursors.push(cursor);
+      history.listener.emit("old_messages", cursor ? [message("456")] : [message("987", "555")], type, !cursor);
+    },
+  });
+  assert.deepEqual(await resolveDeskReactionIds(history, target), ok);
+  assert.deepEqual(cursors, [null, "987"]);
+  assert.equal(history.listener.listenerCount("old_messages"), 0);
+  row.zaloMsgId = null;
+  storedQuotes = [{ meta: { quote: { body: "test", fromId: "peer", zaloMsgId: "456", cliMsgId: "123" } } }];
+  assert.deepEqual(await resolveDeskReactionIds(session([]), target), ok);
+  storedQuotes = [];
   row.cliMsgId = "bak:placeholder";
   const group = { ...message("456", "123", "group"), type: ThreadType.Group };
   assert.deepEqual(await resolveDeskReactionIds(session([group]), {

@@ -105,7 +105,34 @@ function normalizeContent(content: unknown): Record<string, unknown> | null {
   return asRecord(content);
 }
 
-/** Phone / legacy sticker payloads: `["10601,25594"]` or `[10601, 25594]`. */
+/** Phone sticker token used by Zalo mobile backups: `[^10601,25594^]`. */
+function caretStickerMatch(
+  match: RegExpExecArray | null,
+): { cateId?: number; stickerId: number } | null {
+  if (!match) return null;
+  const cateId = Number(match[1]);
+  const stickerId = Number(match[2]);
+  if (!Number.isSafeInteger(stickerId) || stickerId <= 0) return null;
+  return {
+    cateId: Number.isSafeInteger(cateId) ? cateId : undefined,
+    stickerId,
+  };
+}
+
+function parseCaretSticker(
+  value: string,
+): { cateId?: number; stickerId: number } | null {
+  return caretStickerMatch(/^\[?\^(\d+)\s*,\s*(\d+)\^\]?$/.exec(value.trim()));
+}
+
+/** BinNet / framed phone blobs can wrap the same `[^cate,eid^]` token. */
+export function findCaretSticker(
+  value: string,
+): { cateId?: number; stickerId: number } | null {
+  return parseCaretSticker(value) ?? caretStickerMatch(/\[\^(\d+)\s*,\s*(\d+)\^\]/.exec(value));
+}
+
+/** Phone / legacy sticker payloads: `["10601,25594"]`, `[10601, 25594]`, or `[^10601,25594^]`. */
 function parseStickerTuple(
   content: unknown,
 ): { cateId?: number; stickerId: number } | null {
@@ -114,6 +141,8 @@ function parseStickerTuple(
     parts = content;
   } else if (typeof content === "string") {
     const trimmed = content.trim();
+    const caret = parseCaretSticker(trimmed);
+    if (caret) return caret;
     if (trimmed.startsWith("[")) {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
@@ -305,6 +334,13 @@ function paramsLooksVideo(obj: Record<string, unknown>): boolean {
   );
 }
 
+function stickerIdFromHref(url: string | undefined): number | undefined {
+  const match = url ? /[?&]eid=(\d+)/i.exec(url) : null;
+  if (!match) return undefined;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
 function stickerResult(
   stickerId: number,
   cateId?: number,
@@ -454,12 +490,14 @@ function parseSpecialDeskMessage(
     };
   }
 
+  const card = parseParamsJson(fields?.msgInfo);
   const contactUid = fieldText(
+    card?.contactUid != null ? String(card.contactUid) : "",
     fields?.contactUid != null ? String(fields.contactUid) : "",
     params?.contactUid != null ? String(params.contactUid) : "",
   );
   const contactAction = String(fields?.action ?? params?.action ?? "").toLowerCase();
-  const qrCodeUrl = pickUrl("image", fields?.qrCodeUrl, params?.qrCodeUrl);
+  const qrCodeUrl = pickUrl("image", fields?.qrCodeUrl, params?.qrCodeUrl, card?.qrCodeUrl);
   if (
     contactUid ||
     qrCodeUrl ||
@@ -467,11 +505,12 @@ function parseSpecialDeskMessage(
     contactAction.includes("recommended.user")
   ) {
     const name = fieldText(fields?.title, fields?.dName, fields?.displayName, params?.name);
-    const phone = fieldText(fields?.phone, fields?.phoneNumber, params?.phone);
+    const phone = fieldText(fields?.phone, fields?.phoneNumber, params?.phone, card?.phone);
     return {
       body: name || "Danh thiếp",
       mediaType: "contact",
-      mediaUrl: pickUrl("image", fields?.qrCodeUrl, fields?.thumb, fields?.href),
+      mediaUrl: pickUrl("image", fields?.avatar, fields?.thumb, fields?.href),
+      thumbUrl: qrCodeUrl,
       meta: { contact: { uid: contactUid || undefined, name: name || undefined, phone: phone || undefined } },
     };
   }
@@ -676,10 +715,16 @@ export function parseDeskMessageContent(data: {
         url,
       );
     }
-    const tuple = parseStickerTuple(/^\d+,\d+$/.test(scalar) ? [scalar] : content);
+    const tuple = parseStickerTuple(/^\d+,\d+$/.test(scalar) ? [scalar] : content)
+      ?? parseStickerTuple(obj?.params)
+      ?? parseStickerTuple(params?.params)
+      ?? (typeof content === "string" ? findCaretSticker(content) : null)
+      ?? (typeof obj?.params === "string" ? findCaretSticker(obj.params) : null);
     if (tuple) {
-      return stickerResult(tuple.stickerId, tuple.cateId);
+      return stickerResult(tuple.stickerId, tuple.cateId, undefined, url);
     }
+    const hrefId = stickerIdFromHref(url);
+    if (hrefId) return stickerResult(hrefId, undefined, undefined, url);
     return { body: "[Sticker]", mediaType: "sticker", mediaUrl: url };
   }
 

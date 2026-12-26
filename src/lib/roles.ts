@@ -61,6 +61,7 @@ export function isTeachingAllowedPath(path: string): boolean {
     bare === "/my-classes" ||
     /^\/my-classes\/[a-zA-Z0-9_-]+$/.test(bare) ||
     bare === "/workspace" ||
+    bare === "/wework" ||
     bare === "/working-schedule" ||
     bare === "/tickets"
   );
@@ -106,6 +107,7 @@ export function isAccountantAllowedPath(path: string): boolean {
     bare === "/" ||
     bare.startsWith("/admin/sale-pipeline") ||
     bare === "/workspace" ||
+    bare === "/wework" ||
     bare === "/contracts" ||
     bare.startsWith("/contracts/")
   );

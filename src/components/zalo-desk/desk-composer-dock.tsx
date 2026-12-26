@@ -1,5 +1,7 @@
 "use client";
 
+import { FriendButton } from "./desk-friends";
+
 import {
   forwardRef,
   useEffect,
@@ -20,7 +22,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
-import type { DeskMember, DeskMention } from "@/lib/zalo-desk/mentions";
+import { EVERYONE_UID, type DeskMember, type DeskMention } from "@/lib/zalo-desk/mentions";
 import {
   deskStickerKeywordCandidate,
   stickerKeywordSet,
@@ -45,7 +47,7 @@ export type DeskComposerSendPayload = {
 export type DeskComposerDockHandle = {
   focus: () => void;
   clear: () => void;
-  setDraft: (value: string) => void;
+  restoreDraft: (value: string, spans: DeskMention[]) => void;
   serialize: () => { text: string; styles: DeskStyleRange[] };
   mentionsPayload: () => DeskMention[];
   receiveMembers: (rows: DeskMember[], more: boolean) => void;
@@ -127,11 +129,12 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
         setStickerSuggest([]);
         mentions.clear();
       },
-      setDraft: (value) => {
-        composerRef.current?.clear();
-        setText(value);
-        setStickerSuggest([]);
-        mentions.clear();
+      restoreDraft: (value, spans) => {
+        const current = composerRef.current?.serialize().text ?? "";
+        const prefix = current ? value + "\n" : value;
+        composerRef.current?.prependDraft(prefix);
+        setText(prefix + current);
+        mentions.restore(spans, prefix.length);
       },
       serialize: () => composerRef.current?.serialize() ?? { text, styles: [] },
       mentionsPayload: () => mentions.payload,
@@ -190,7 +193,13 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
       };
     }, [text, stickerKeywords, stickerOpen, accountId]);
 
+    const suggestionList = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      suggestionList.current?.children[mentions.active]?.scrollIntoView({ block: "nearest" });
+    }, [mentions.active, mentions.open]);
+
     function submit() {
+      if (busy) return;
       const serialized = composerRef.current?.serialize() ?? { text, styles: [] };
       onSend({
         text: serialized.text || text,
@@ -235,7 +244,7 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
         ) : null}
         {attachSlot}
         {mentions.open && !stickerOpen ? (
-          <div className="absolute bottom-full left-2 right-2 z-10 mb-1 max-h-60 overflow-auto rounded-lg border border-[#dce1e6] bg-white p-1 shadow-lg">
+          <div ref={suggestionList} className="absolute bottom-full left-2 right-2 z-10 mb-1 max-h-60 overflow-auto rounded-lg border border-[#dce1e6] bg-white p-1 shadow-lg">
             {mentions.suggestions.map((member, i) => (
               <button
                 key={member.id}
@@ -251,10 +260,15 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
                   avatarUrl={member.avatarUrl}
                   sizeClass="h-7 w-7"
                 />
-                {member.displayName}
+                {member.id === EVERYONE_UID ? "@all · Mọi người" : member.displayName}
               </button>
             ))}
-            {!mentions.suggestions.length ? (
+            {mentions.failed ? (
+              <button type="button" className="p-2 text-sm text-wewin-accent-blue"
+                onMouseDown={e => e.preventDefault()} onClick={mentions.retry}>
+                Tải lại danh sách thành viên
+              </button>
+            ) : !mentions.suggestions.length || mentions.loading ? (
               <p className="p-2 text-sm text-zinc-500">
                 {mentions.loading ? "Đang tải thành viên…" : "Không tìm thấy thành viên"}
               </p>
@@ -293,6 +307,7 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
           >
             <Paperclip className="h-[18px] w-[18px]" />
           </button>
+          <FriendButton view={{ kind: "card" }} label="Gửi danh thiếp" />
           {groupId ? (
             <button
               type="button"
@@ -311,6 +326,7 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
             <button
               type="button"
               title="Nhắc tên thành viên"
+              onMouseDown={e => e.preventDefault()}
               className="grid h-8 w-8 place-items-center rounded-md text-[15px] font-medium text-[#5a6a80] hover:bg-[#f0f2f5]"
               onClick={() => {
                 setStickerOpen(false);
@@ -318,13 +334,7 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
                 const pos = input?.selectionStart ?? text.length;
                 const prefix = text.slice(0, pos);
                 const insert = prefix && !/\s$/.test(prefix) ? " @" : "@";
-                const caret = pos + insert.length;
-                mentions.change(
-                  prefix + insert + text.slice(input?.selectionEnd ?? pos),
-                  caret,
-                );
-                input?.focus();
-                requestAnimationFrame(() => input?.setSelectionRange(caret, caret));
+                input?.replaceRange(pos, input.selectionEnd, insert);
               }}
             >
               @
@@ -353,7 +363,6 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
             <DeskComposer
               ref={composerRef}
               text={text}
-              busy={busy}
               expanded={composerExpanded}
               formatOpen={formatOpen}
               placeholder={`Nhập ${groupId ? "@, " : ""}tin nhắn tới ${conversationTitle}`}
@@ -404,7 +413,11 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
             <button
               type="button"
               disabled={busy || (!text.trim() && pendingCount === 0)}
-              onClick={() => submit()}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                composerRef.current?.focus();
+                submit();
+              }}
               className="mb-0.5 grid h-8 w-8 place-items-center rounded-full text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-40"
               title="Gửi"
             >
@@ -418,6 +431,7 @@ export const DeskComposerDock = forwardRef<DeskComposerDockHandle, Props>(
             <button
               type="button"
               disabled={busy}
+              onMouseDown={event => event.preventDefault()}
               onClick={() => onSendLike()}
               className="mb-0.5 grid h-8 w-8 place-items-center rounded-full text-[var(--zd-blue)] hover:bg-[var(--zd-blue-soft)] disabled:opacity-40"
               title="Gửi thích"

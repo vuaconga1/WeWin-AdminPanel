@@ -5,7 +5,6 @@ import { prisma } from "@/lib/db";
 import { assertAccountAccess } from "@/lib/zalo-desk/access";
 import { NO_STORE, jsonError, requireZaloDeskApi } from "@/lib/zalo-desk/http";
 import { stickerCdnUrl } from "@/lib/zalo-desk/media-parse";
-import { checkSendRateLimit } from "@/lib/zalo-desk/rate-limit";
 import { sendStickerBodySchema } from "@/lib/zalo-desk/schemas";
 import { getLiveApi, restoreAccount, retireRejectedSession } from "@/lib/zalo-desk/session-manager";
 import { recordOutboundMessage } from "@/lib/zalo-desk/store";
@@ -27,9 +26,6 @@ export async function POST(request: Request, ctx: Ctx) {
 
   const access = await assertAccountAccess(auth.user, conversation.accountId);
   if (!access.ok) return jsonError(access.code, access.status);
-
-  const rate = checkSendRateLimit(conversation.accountId);
-  if (rate) return jsonError(rate, 429);
 
   let body: unknown;
   try {

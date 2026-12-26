@@ -57,11 +57,16 @@ export async function POST(request: Request, ctx: Ctx) {
   const action = parsed.data;
 
   try {
-    if (action.action === "react") {
+    if (action.action === "react" || action.action === "checkReaction") {
       const ids = await resolveDeskReactionIds(api, {
+        accountId: conversation.accountId,
         conversationId: conversation.id, messageId: action.messageId,
         threadId: conversation.threadId, threadType,
       });
+      if (action.action === "checkReaction") {
+        if (!ids.ok && ids.code === "MESSAGE_NOT_FOUND") return jsonError(ids.code, 404);
+        return NextResponse.json({ ok: true, available: ids.ok }, { headers: NO_STORE });
+      }
       if (!ids.ok) {
         if (ids.code === "MESSAGE_NOT_FOUND") return jsonError(ids.code, 404);
         return jsonError(ids.code, 409, {
@@ -262,7 +267,7 @@ export async function POST(request: Request, ctx: Ctx) {
         return jsonError("UNKNOWN_ACTION", 400);
     }
   } catch (err) {
-    if (action.action === "react") {
+    if (action.action === "react" || action.action === "checkReaction") {
       if (await retireRejectedSession(conversation.accountId, api, err)) {
         return jsonError("ZALO_SESSION_EXPIRED", 409);
       }

@@ -4,6 +4,31 @@
  * (e.g. recommended.misscall JSON). Keep labels human-readable for UI + storage.
  */
 
+import type { ZaloDeskMessageDto } from "./realtime-events";
+
+/** Older Desk imports retained the friendship event as plain text. */
+export function deskFriendNotice(
+  message: Pick<ZaloDeskMessageDto, "body" | "direction" | "fromName" | "mediaType" | "mediaUrl" | "meta" | "recalled">,
+  peerName: string,
+) {
+  if (message.recalled || message.meta?.quote) return null;
+  const card = message.meta?.ecard;
+  const typed = message.mediaType === "ecard" && card?.kind === "friend";
+  if (typed && card.stickerId) return null;
+  if (!typed && (message.direction !== "IN" || message.mediaType || message.mediaUrl)) return null;
+  const text = (typed ? card.title : message.body).normalize("NFC").trim().replace(/[.!]$/, "");
+  const accepted = "đã đồng ý kết bạn";
+  if (typed && text.toLocaleLowerCase("vi") === accepted) return `${peerName} ${accepted}`;
+  const match = /^(?:Bạn vừa kết bạn với (.+)|(.+) đã đồng ý kết bạn)$/u.exec(text);
+  if (!match) return null;
+  const name = (match[1] || match[2]).toLocaleLowerCase("vi");
+  // An older notice can use the short name while the conversation now shows the full name.
+  const matchesPeer = [peerName, message.fromName].some(raw =>
+    ` ${raw.normalize("NFC").trim().toLocaleLowerCase("vi")} `.includes(` ${name} `),
+  );
+  return typed || matchesPeer ? text : null;
+}
+
 export type DeskCallKind = "missed" | "voice" | "video" | "zalo";
 
 export type DeskCallInfo = {
@@ -239,4 +264,27 @@ export function splitDeskFileBody(body: string) {
     name: deskOriginalFileName(label.replace(/^\[File\]\s*/i, "").trim() || "Tệp"),
     caption: newline < 0 ? "" : body.slice(newline + 1),
   };
+}
+
+/** Conversation list only. Keep captions and the original message body intact. */
+export function deskMediaSnippet(body: string, mediaType?: string | null, author = "") {
+  const text = body.trim();
+  const sender = author ? author + " đã gửi " : "Đã gửi ";
+  if (/^\[(?:image|ảnh|hình ảnh)\]$/i.test(text)) return sender + "hình ảnh";
+  if (/^\[video\]$/i.test(text)) return sender + "video";
+  if (mediaType !== "file" && !/^\[file\](?:\s|$)/i.test(text)) return "";
+  const detail = text.replace(/^\[file\]\s*/i, "").replace(/\r?\n/g, " · ").trim();
+  return sender + "file" + (detail ? " · " + deskOriginalFileName(detail) : "");
+}
+
+/** Use the same saved summary for every row, including the open conversation. */
+export function deskConversationSnippet(preview: string, author?: string | null, phoneImport = false) {
+  const media = deskMediaSnippet(preview, undefined, author || "");
+  if (media) return media;
+  if (author && /^Đã gửi (?:hình ảnh|video|file(?: · .*)?)$/u.test(preview)) {
+    return author + " đã gửi " + preview.slice("Đã gửi ".length);
+  }
+  const text = preview === "[Sticker]" ? "Sticker"
+    : formatDeskMessageBody(preview, phoneImport ? "phone-sync" : undefined).display;
+  return author && text ? author + ": " + text : text;
 }

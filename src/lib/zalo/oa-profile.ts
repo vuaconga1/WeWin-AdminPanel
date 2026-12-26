@@ -1,4 +1,5 @@
 import "server-only";
+import { ZALO_OA_CS_WINDOW_MS } from "./consultation";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getValidAccessToken } from "@/lib/zalo/oauth";
@@ -10,7 +11,6 @@ import {
 } from "@/lib/zalo/oa-http";
 import {
   isOaCsWindowOpen,
-  ZALO_OA_CS_WINDOW_MS,
 } from "@/lib/zalo/store";
 
 const USER_DETAIL = "https://openapi.zalo.me/v3.0/oa/user/detail";

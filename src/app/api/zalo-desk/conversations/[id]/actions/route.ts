@@ -9,7 +9,7 @@ import {
   ReminderRepeatMode,
 } from "zca-js";
 import { prisma } from "@/lib/db";
-import { requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
+import { loadConversationForDesk, requireLiveConversation } from "@/lib/zalo-desk/conversation-live";
 import { saveDeskAlias } from "@/lib/zalo-desk/alias-sync";
 import { deskAction } from "@/lib/zalo-desk/action-permission";
 import { NO_STORE, jsonError, requireZaloDeskApi, scopeDeskAccess } from "@/lib/zalo-desk/http";
@@ -52,6 +52,17 @@ export async function POST(request: Request, ctx: Ctx) {
   const action = parsed.data;
 
   try {
+    if (action.action === "setUnresolved") {
+      const loaded = await loadConversationForDesk(scoped.user, id);
+      if (!loaded.ok) return jsonError(loaded.code, loaded.status);
+      const row = await prisma.zaloDeskConversation.update({
+        where: { id, accountId: loaded.conversation.accountId },
+        data: { unresolved: action.unresolved },
+      });
+      const conversation = toConversationDto(row);
+      publishDeskConversationUpsert(conversation);
+      return NextResponse.json({ ok: true, conversation }, { headers: NO_STORE });
+    }
     const live = await requireLiveConversation(scoped.user, id);
     if (!live.ok) return jsonError(live.code, live.status);
     const { conversation, api, threadType } = live;
@@ -279,6 +290,7 @@ export async function POST(request: Request, ctx: Ctx) {
             title,
             lastMessageAt: now,
             lastPreview: "Nhóm mới tạo",
+            lastPreviewAuthor: null,
           },
         });
         const dto = toConversationDto(row);

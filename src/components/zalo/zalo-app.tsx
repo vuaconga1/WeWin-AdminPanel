@@ -35,6 +35,8 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { consultationNotice } from "@/lib/zalo/consultation";
+import { MultiSend } from "./multi-send";
 import { ZaloAvatar } from "@/components/zalo/zalo-avatar";
 import { ZaloConnectDialog } from "@/components/zalo/zalo-connect-dialog";
 import { ZaloOaInfoPanel } from "@/components/zalo/zalo-oa-info-panel";
@@ -205,7 +207,7 @@ function sendErrorText(code: string | null): string | null {
   if (code === "INVALID_IMAGE_TYPE") return "Chỉ hỗ trợ JPG/PNG/GIF.";
   if (code === "INVALID_FILE_TYPE") return "Chỉ hỗ trợ PDF, DOC, DOCX, CSV.";
   if (code === "CS_WINDOW_CLOSED") {
-    return "Hết cửa sổ tư vấn 48 giờ. Gửi mẫu ZBS nếu OA đã có mẫu duyệt.";
+    return "Zalo đã đóng cửa sổ tư vấn. Bạn có thể dùng mẫu ZBS đã duyệt.";
   }
   if (code === "PHONE_REQUIRED") return "Hồ sơ chưa có số điện thoại để gửi ZNS.";
   return `Gửi thất bại: ${code}`;
@@ -736,9 +738,9 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
     if (before !== null && unreadTotal < before) refreshSidebarNotices();
   }, [unreadTotal]);
 
-  const csWindowOpen = convInfo ? convInfo.csWindowOpen : false;
+  const csNotice = consultationNotice(convInfo?.id === selectedId
+    ? convInfo?.lastInboundAt : list.find(row => row.id === selectedId)?.lastInboundAt);
   const canReply = canSend && zalo.authorized && Boolean(selectedId);
-  const canReplyCs = canReply && csWindowOpen;
   const recentStickers = useMemo(() => {
     const seen = new Set<string>();
     const rows: { id: string; url: string }[] = [];
@@ -789,7 +791,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }
 
   async function sendText(text: string) {
-    if (!selectedId || !canReplyCs || sending) return;
+    if (!selectedId || !canReply || sending) return;
     const conversationId = selectedId;
     const optimisticId = `local_${Date.now()}`;
     const optimisticAt = new Date().toISOString();
@@ -862,7 +864,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }
 
   async function sendMedia(file: File, caption: string, kind: "image" | "gif" | "file") {
-    if (!selectedId || !canReplyCs || sending) return;
+    if (!selectedId || !canReply || sending) return;
     const conversationId = selectedId;
     const optimisticId = `local_img_${Date.now()}`;
     const optimisticAt = new Date().toISOString();
@@ -943,7 +945,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }
 
   async function sendSticker(stickerId: string) {
-    if (!selectedId || !canReplyCs || sending) return;
+    if (!selectedId || !canReply || sending) return;
     setStickerOpen(false);
     setSendError(null);
     setSending(true);
@@ -979,7 +981,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
   }
 
   async function sendReaction(messageId: string, icon: string) {
-    if (!selectedId || !canReplyCs || sending) return;
+    if (!selectedId || !canReply || sending) return;
     setReactFor(null);
     try {
       const res = await fetch(
@@ -1010,7 +1012,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
 
   async function onSend(e?: FormEvent) {
     e?.preventDefault();
-    if (!canReplyCs || sending) return;
+    if (!canReply || sending) return;
     const text = draft.trim();
     if (pendingMedia) {
       await sendMedia(pendingMedia.file, text, pendingMedia.kind);
@@ -1117,6 +1119,8 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
           <div className="mb-3 flex items-center justify-between px-1">
             <h1 className="text-[17px] font-semibold text-[#081c36]">Zalo OA</h1>
             <div className="flex items-center gap-1">
+              {canSend && <MultiSend key={zalo.oaId} channel="oa" accountId={zalo.oaId}
+                name={String(oaAccount?.oa?.name || "Zalo OA")} disabled={!zalo.authorized} />}
               <button
                 type="button"
                 title="Đồng bộ tin cũ"
@@ -1181,7 +1185,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
           </p>
           {historySyncError ? (
             <p className="mt-1 px-1 text-[11px] text-amber-800">
-              Đồng bộ tin cũ chưa xong: {historySyncError}
+              {historySyncError === "ZALO_NOT_AUTHORIZED" ? "Cần cấp quyền OA để đồng bộ tin cũ." : "Đồng bộ tin cũ chưa xong: " + historySyncError}
             </p>
           ) : null}
           {socketStatus === "offline" && zalo.authorized ? (
@@ -1436,7 +1440,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                               ? " · Đã nhận"
                               : ""}
                         </p>
-                        {canReplyCs && msg.zaloMsgId ? (
+                        {canReply && msg.zaloMsgId ? (
                           <span className="flex items-center gap-0.5">
                             <button
                               type="button"
@@ -1486,6 +1490,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                 <p className="flex items-center gap-1.5 px-3 pt-2 text-[11px] font-medium text-amber-800">
                   <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   Cần ủy quyền OA để gửi tin.
+                  {isAdmin && zalo.configured && <a className="underline" href={zalo.oauthStartPath}>Cấp quyền OA</a>}
                 </p>
               ) : null}
               {sendErrorLabel ? (
@@ -1493,10 +1498,9 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   {sendErrorLabel}
                 </p>
               ) : null}
-              {!csWindowOpen ? (
+              {canReply && csNotice ? (
                 <p className="px-3 pt-2 text-[11px] font-medium text-amber-800">
-                  Hết cửa sổ tư vấn 48 giờ. Chỉ gửi được mẫu ZBS
-                  {convInfo?.zns.available ? " hoặc ZNS" : ""}.
+                  {csNotice}
                 </p>
               ) : null}
               {quoteMsg ? (
@@ -1552,7 +1556,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   </button>
                 </div>
               ) : null}
-              {stickerOpen && canReplyCs ? (
+              {stickerOpen && canReply ? (
                 <ZaloOaStickerPanel
                   recent={recentStickers}
                   onPick={(id) => void sendSticker(id)}
@@ -1601,7 +1605,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                 <div className="flex h-9 items-center gap-0 px-2 pt-1">
                   <button
                     type="button"
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     title="Sticker"
                     onClick={() => setStickerOpen((v) => !v)}
                     className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
@@ -1610,7 +1614,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   </button>
                   <button
                     type="button"
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     title="Gửi ảnh JPG/PNG/GIF"
                     onClick={() => fileInputRef.current?.click()}
                     className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
@@ -1619,7 +1623,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   </button>
                   <button
                     type="button"
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     title="Đính kèm PDF/DOC/CSV (≤5MB)"
                     onClick={() => docInputRef.current?.click()}
                     className="grid h-8 w-8 place-items-center rounded-md text-[#5a6a80] hover:bg-[#f0f2f5] disabled:opacity-50"
@@ -1628,7 +1632,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   </button>
                   <button
                     type="button"
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     title="Xin thông tin khách"
                     onClick={() =>
                       setTemplateMode((cur) =>
@@ -1641,7 +1645,7 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                   </button>
                   <button
                     type="button"
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     title="Tin danh sách"
                     onClick={() =>
                       setTemplateMode((cur) => (cur === "list" ? null : "list"))
@@ -1683,20 +1687,18 @@ export function ZaloApp({ zalo, isAdmin = false, canSend, active = true }: Props
                     placeholder={
                       !canSend
                         ? "Bạn không có quyền gửi tin nhắn"
-                        : !csWindowOpen
-                          ? "Hết 48 giờ — dùng mẫu ZBS"
-                          : canReply
-                            ? `Nhập tin nhắn tới ${selected.customerName}`
-                            : "Chờ kết nối OA…"
+                        : canReply
+                          ? `Nhập tin nhắn tới ${selected.customerName}`
+                          : "Chờ kết nối OA…"
                     }
-                    disabled={!canReplyCs || sending}
+                    disabled={!canReply || sending}
                     maxLength={2000}
                     className="max-h-36 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-[1.45] text-[#081c36] outline-none placeholder:text-[#8a94a6] disabled:opacity-60"
                   />
                   <button
                     type="submit"
                     disabled={
-                      !canReplyCs ||
+                      !canReply ||
                       sending ||
                       (!draft.trim() && !pendingMedia)
                     }

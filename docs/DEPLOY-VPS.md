@@ -10,7 +10,7 @@ Database: **PostgreSQL 18 on the same VPS** (`127.0.0.1:5432`, DB/role `wewin_ad
 
 1. **DNS (PaVietnam / ns1.pavietnam.vn):** set A record `admin` → **`27.0.15.229`**.
 2. SSL: run `bash /var/www/wewin-admin/scripts/vps-await-dns-and-ssl.sh` (log: `/var/log/wewin-admin-ssl-cutover.log`).
-3. Smoke: `https://admin.wewin.edu.vn/login`, `/api/webhooks/zalo`, `/zalo`.
+3. Smoke: `https://admin.wewin.edu.vn/login`, `/xuat-hoa-don`, `/api/webhooks/zalo`, `/zalo`.
 4. Zalo Developers: keep callback/webhook on `https://admin.wewin.edu.vn/...` (same hostname).
 
 ### Pre-DNS smoke (from VPS)
@@ -53,6 +53,7 @@ System crontab (Asia/Ho_Chi_Minh):
 ```cron
 5 0 * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://admin.wewin.edu.vn/api/cron/cleanup-ticket-photos >/dev/null 2>&1
 20 3 * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://admin.wewin.edu.vn/api/cron/cleanup-zalo-desk-media >/dev/null 2>&1
+15 * * * * curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://admin.wewin.edu.vn/api/cron/wework-recurrence >/dev/null 2>&1
 ```
 
 Desk media cron clears stale `mediaUrl` on old messages (default 30 days); chat text rows stay.

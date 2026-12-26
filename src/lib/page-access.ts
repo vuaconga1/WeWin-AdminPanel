@@ -50,11 +50,18 @@ export function pageGroups(account: PageAccount): PageGroup[] {
       rule("workspace.timeline", "Timeline", operator),
       rule("workspace.teams", "Team & nhân sự", admin || role === "OFFICE", workspaceAdmin ? WRITE_ACTIONS : ["update"]),
     ] },
+    { label: "Quản lý công việc", href: "/wework", items: [
+      rule("wework.my-tasks", "Công việc của tôi", panel, ["update"]),
+      rule("wework.spaces", "Phòng ban / dự án", panel, ["create", "update", "delete"]),
+      rule("wework.reports", "Báo cáo", panel),
+      rule("wework.settings", "Thiết lập", admin, WRITE_ACTIONS),
+    ] },
     { label: "Học vụ", href: "/academic", items: [rule("academic", "Học vụ", canViewAcademic(role))] },
     { label: "Contracts", href: "/contracts", items: [
       rule("contracts.overview", "Tổng quan", canViewContracts(role)),
       rule("contracts.contracts", "Hợp đồng", canViewContracts(role)),
       rule("contracts.partners", "Đối tác", canViewContracts(role)),
+      rule("contracts.legal", "Tư vấn luật và hợp đồng", canViewContracts(role)),
     ] },
     { label: "IT Ticket", href: "/tickets", items: [
       rule("tickets.all", "Tổng quan", general),

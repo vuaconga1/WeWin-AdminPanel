@@ -30,7 +30,8 @@ type PageProps = {
 };
 
 export default async function ZaloPage({ searchParams }: PageProps) {
-  const user = await requirePanelPage("/zalo");
+  const sp = await searchParams;
+  const user = await requirePanelPage(sp.tab === "messenger" ? "/zalo?tab=messenger" : "/zalo");
 
   const products = listProducts();
   const env = getZaloEnvConfig();
@@ -54,7 +55,6 @@ export default async function ZaloPage({ searchParams }: PageProps) {
     user.role === "ADMIN" ||
     canWrite(user, "zalo.personal", "create") ||
     canWrite(user, "zalo.messenger", "create");
-  const sp = await searchParams;
   const initialTab = parseZaloHubTab(sp.tab, {
     canOa,
     canCampus,

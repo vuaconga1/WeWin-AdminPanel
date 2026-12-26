@@ -50,6 +50,7 @@ type ActiveNav =
   | "my-classes"
   | "contracts"
   | "workspace"
+  | "wework"
   | "tickets"
   | "zalo"
   | "zalo-oa"
@@ -291,6 +292,14 @@ export function AdminShell({
                 icon: <Briefcase className="h-4 w-4 shrink-0" aria-hidden />,
                 notice: notices?.workspace,
                 noticeKind: "workspace",
+              })
+            : null}
+          {canSee(user, "wework")
+            ? renderNavItem({
+                href: "/wework",
+                itemActive: active === "wework",
+                title: t(m, "navWework"),
+                icon: <ClipboardList className="h-4 w-4 shrink-0" aria-hidden />,
               })
             : null}
           {canSee(user, "academic")

@@ -24,7 +24,7 @@ async function main() {
   const tamperedBody = Buffer.from(JSON.stringify({ id: "session-test-user", username: "session-test", role: "ADMIN" })).toString("base64url");
   assert.equal(decodeSession(`${tamperedBody}.${token.split(".")[1]}`), null);
   assert.equal(decodeSession("invalid"), null);
-  for (const path of ["/", "/my-classes", "/my-classes/NTL-WW00101", "/workspace", "/working-schedule", "/tickets", "/tickets?tab=bugs"]) assert.equal(isTeachingAllowedPath(path), true, path);
+  for (const path of ["/", "/my-classes", "/my-classes/NTL-WW00101", "/workspace", "/wework", "/working-schedule", "/tickets", "/tickets?tab=bugs"]) assert.equal(isTeachingAllowedPath(path), true, path);
   for (const path of ["/academic","/my-classes-other","/my-classes/../academic"]) assert.equal(isTeachingAllowedPath(path), false);
   for (const path of ["/contracts", "/admin", "/p/ielts", "/zalo", "/classes", "/classes-other", "//example.com"]) assert.equal(isTeachingAllowedPath(path), false, path);
   for (const role of ["ADMIN", "OFFICE", "ACA", "MARKETING", "LEADER", "ACCOUNTANT"]) {
@@ -47,7 +47,7 @@ async function main() {
     const sidebar = html.match(/<nav class="mt-2[\s\S]*?<\/nav>/)?.[0];
     assert.ok(sidebar, "Sidebar rendered");
     const links = [...sidebar.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
-    assert.deepEqual(links, ["/", "/my-classes", "/working-schedule", "/workspace", "/tickets"]);
+    assert.deepEqual(links, ["/", "/my-classes", "/working-schedule", "/workspace", "/wework", "/tickets"]);
     const legacy = await fetch(base + "/?tab=working-schedule", { headers, redirect: "manual" });
     if (legacy.status === 200) assert.match(await legacy.text(), /url=\/working-schedule/);
     else assert.equal(legacy.headers.get("location"),"/working-schedule");
@@ -70,7 +70,7 @@ async function main() {
     for (const path of ["/admin/academic/view", "/api/admin/academic"]) {
       assert.equal((await fetch(base + path, {headers})).status,403);
     }
-    for (const path of ["/my-classes", "/workspace", "/api/workspace/board", "/working-schedule", "/tickets", "/admin/working-schedule/view"]) {
+    for (const path of ["/my-classes", "/workspace", "/wework", "/api/workspace/board", "/api/wework/bootstrap", "/working-schedule", "/tickets", "/admin/working-schedule/view"]) {
       const response = await fetch(`${base}${path}`, { headers });
       assert.equal(response.status, 200, `${role} ${path}`);
       await response.text();

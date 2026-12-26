@@ -1,7 +1,6 @@
 import "server-only";
 import { imageSize } from "image-size";
 import {
-  assertOaCsWindow,
   isOaFileAllowed,
   loadOaSendTarget,
   mapThreadMessage,
@@ -47,7 +46,6 @@ export async function sendZaloGif(opts: {
   if (opts.bytes.length <= 0) throw new Error("EMPTY_FILE");
   if (opts.bytes.length > ZALO_OA_GIF_MAX_BYTES) throw new Error("GIF_TOO_LARGE");
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   let width = 1;
   let height = 1;
@@ -119,7 +117,6 @@ export async function sendZaloFile(opts: {
     throw new Error("INVALID_FILE_TYPE");
   }
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const safeName =
     opts.filename.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "file.pdf";
@@ -166,7 +163,6 @@ export async function sendZaloSticker(opts: {
   const stickerId = opts.stickerId.trim();
   if (!isOaStickerId(stickerId)) throw new Error("INVALID_STICKER");
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const sent = await zaloOaPostJson(SEND_CS, accessToken, {
     recipient: { user_id: conversation.userId },
@@ -202,7 +198,6 @@ export async function reactZaloMessage(opts: {
 }): Promise<ZaloThreadMessage> {
   if (!isOaReactIcon(opts.icon)) throw new Error("INVALID_REACTION");
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
   const row = await prisma.zaloMessage.findFirst({
     where: {
       conversationId: conversation.id,
@@ -247,7 +242,6 @@ export async function sendZaloRequestUserInfo(opts: {
   const imageUrl = opts.imageUrl.trim();
   if (!title || !subtitle || !imageUrl) throw new Error("INVALID_TEMPLATE");
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const sent = await zaloOaPostJson(SEND_CS, accessToken, {
     recipient: { user_id: conversation.userId },
@@ -343,7 +337,6 @@ export async function sendZaloListTemplate(opts: {
   });
 
   const { conversation, accessToken } = await loadOaSendTarget(opts.conversationId);
-  assertOaCsWindow(conversation);
 
   const sent = await zaloOaPostJson(SEND_CS, accessToken, {
     recipient: { user_id: conversation.userId },

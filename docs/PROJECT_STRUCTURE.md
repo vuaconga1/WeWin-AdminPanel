@@ -1,5 +1,7 @@
 # WeWIN Admin Panel — Project Structure Guide
 
+Bản Windows tùy chọn trong [desktop/WeWin](../desktop/WeWin/README.md) chạy WeWIN và Messenger cá nhân trong hai WebView2 độc lập.
+
 Tài liệu này mô tả **cấu trúc repo** và **ranh giới module** để AI / kỹ sư biết đặt code đúng chỗ khi thêm màn hình, API hoặc tích hợp sản phẩm. Đọc kèm [`AGENTS.md`](../AGENTS.md), [`EPES-WeWIN-Standard.md`](./EPES-WeWIN-Standard.md), [`EPES-CHECKLIST.md`](./EPES-CHECKLIST.md), [`FRONTEND_DESIGN.md`](./FRONTEND_DESIGN.md).
 
 Nguồn chân lý trong code: `package.json` (version), `prisma/schema.prisma`, `src/app/`, `src/lib/`, `src/server/`.
@@ -42,7 +44,7 @@ src/lib/                     Logic dùng chung (server + một số client helpe
   client-cache.ts            TTL + in-flight dedupe (chỉ "use client")
   aggregate-*.ts             BFF dashboard / placement
   *-attempts.ts              Hub fetchers (timeout bắt buộc)
-  tickets/, workspace/, …    Domain services + Zod schemas
+  tickets/, workspace/, wework/  Domain services + Zod schemas
 
 src/server/                  Module sync/view nặng hoặc tách biệt
   academic/                  Snapshot học vụ + metrics
@@ -129,12 +131,15 @@ Không tin `role` / `userId` từ body client. Lấy từ session đã verify.
 |---|---|---|
 | Hub home / products | `hub-home`, `*-panel`, `p/[product]` | `/api/dashboard`, `/api/placement`, `*-attempts`, `dailytalk-admin` |
 | Tickets | `components/tickets/` | `src/lib/tickets/*`, `/api/tickets/**`, cron cleanup Drive |
+| Contracts → Tư vấn luật và hợp đồng | `components/contracts/legal-assistant.tsx`, `/contracts?tab=legal` | `POST /api/contracts/legal`, `src/lib/contracts/legal-service.ts` (Anthropic), `legal-context.ts` (tài liệu LEGAL DEPARTMENT theo tài khoản) |
 | Workspace / HR | `components/workspace/` | `src/lib/workspace/*`, `/api/workspace/**` |
+| Quản lý công việc | `components/wework/`, `/wework` | `src/lib/wework/*`, `/api/wework/**`, cron `/api/cron/wework-recurrence` |
 | FastBots Chat History | `fastbots-chats` on `/zalo?tab=history` | `src/lib/fastbots/*`, webhook + admin hub routes |
 | Academic | admin academic view | `src/server/academic/*`, `/api/admin/academic`, internal sync |
 | Teaching | `HubHome teachingOnly`, `/my-classes`, `/working-schedule` | `src/server/class-web`, `docs/class-web`, connector độc lập |
 | Sale pipeline | admin sale-pipeline view | `sale-pipeline-server.mjs`, internal sync |
 | Working schedule | admin working-schedule view | `working-schedule-server.mjs`, internal sync |
+| Public invoice requests | `src/app/xuat-hoa-don`, `components/invoice/register-form` | `/api/public/register`, `/api/public/tax-lookup`, `src/lib/invoice/*` |
 | Accounts / auth logs | `admin-accounts`, `admin-auth-logs` | `/api/admin/users`, `/api/admin/auth-events` |
 | Chat / Zalo OA / Desk / Messenger (ADMIN+OFFICE) | `components/zalo/zalo-hub.tsx`, `/zalo?tab=oa\|xvnt\|ntl\|personal\|messenger\|history` | OA: `src/lib/zalo/*`, `/api/zalo/**`, webhook `/api/webhooks/zalo` · Desk: `src/lib/zalo-desk/*`, `/api/zalo-desk/**` · Messenger: `src/lib/messenger/*`, `/api/messenger/**`, webhook `/api/webhooks/messenger` |
 | Hiển thị nhân viên trả lời Zalo Desk | `components/zalo-desk/desk-operator-profile-dialog.tsx` | `/api/zalo-desk/operator-profile`, `lib/zalo-desk/operator-profile.ts` |

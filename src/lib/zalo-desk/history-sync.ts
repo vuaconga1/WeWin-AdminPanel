@@ -42,6 +42,7 @@ async function ingestHistoryMessage(
   accountId: string,
   message: Message,
   cutoffMs: number,
+  ownId: string,
   stickerUrls?: Map<number, string>,
 ): Promise<"ok" | "skip" | "too_old"> {
   const data = message.data ?? {};
@@ -54,8 +55,8 @@ async function ingestHistoryMessage(
   if (!threadId) return "skip";
 
   const isGroup = message.type === ThreadType.Group;
-  const isSelf = Boolean(message.isSelf);
   const fromId = String(data.uidFrom ?? data.userId ?? "");
+  const isSelf = Boolean(message.isSelf) || (fromId !== "" && fromId === ownId);
   const fromName = String(data.dName ?? fromId);
   const parsed = parseDeskInbound(data);
   const stickerUrl = parsed.stickerId ? stickerUrls?.get(parsed.stickerId) : undefined;
@@ -144,6 +145,7 @@ export async function startConnectHistoryCatchUp(accountId: string, api: API): P
   const { signal } = run;
   syncMap().set(accountId, run);
   const cutoff = Date.now() - historyDays() * 86_400_000;
+  const ownId = api.getOwnId() ?? "";
   let inserted = 0;
   let failed = 0;
   const deadline = setTimeout(() => run.abort(), 90_000);
@@ -181,7 +183,7 @@ export async function startConnectHistoryCatchUp(accountId: string, api: API): P
     for (const message of messages) {
       if (signal.aborted) break;
       try {
-        const result = await ingestHistoryMessage(accountId, message, cutoff, stickerUrls);
+        const result = await ingestHistoryMessage(accountId, message, cutoff, ownId, stickerUrls);
         if (result === "ok") inserted++;
         if (result === "too_old") tooOld = true;
       } catch {
